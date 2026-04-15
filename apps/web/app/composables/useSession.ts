@@ -4,6 +4,10 @@ type SessionUser = {
   email: string
   displayName: string
   role: string
+  duelRating: number
+  duelWins: number
+  duelLosses: number
+  duelDraws: number
   solvedCount: number
   acceptedCount: number
   submissionCount: number

@@ -70,6 +70,18 @@ const userTierDefinitions: UserTierDefinition[] = [
   { label: 'Bronze', minScore: 0 },
 ];
 
+const duelTierDefinitions: UserTierDefinition[] = [
+  { label: 'Eternity', minScore: 3200 },
+  { label: 'Demigod', minScore: 2700 },
+  { label: 'Mithril', minScore: 2300 },
+  { label: 'Meteorite', minScore: 2000 },
+  { label: 'Diamond', minScore: 1700 },
+  { label: 'Platinum', minScore: 1400 },
+  { label: 'Gold', minScore: 1200 },
+  { label: 'Silver', minScore: 1000 },
+  { label: 'Bronze', minScore: 0 },
+];
+
 export function getProblemScoring(difficulty?: number | null) {
   const normalizedDifficulty = normalizeDifficulty(difficulty);
   const profile =
@@ -87,6 +99,14 @@ export function getUserTier(score?: number | null): TierFamily {
   const normalizedScore = Math.max(0, Math.trunc(score ?? 0));
   return (
     userTierDefinitions.find((tier) => normalizedScore >= tier.minScore)?.label ??
+    'Bronze'
+  );
+}
+
+export function getDuelTier(rating?: number | null): TierFamily {
+  const normalizedRating = Math.max(0, Math.trunc(rating ?? 0));
+  return (
+    duelTierDefinitions.find((tier) => normalizedRating >= tier.minScore)?.label ??
     'Bronze'
   );
 }

@@ -58,6 +58,10 @@ type AuthResponse = {
     email: string;
     displayName: string;
     role: UserRole;
+    duelRating: number;
+    duelWins: number;
+    duelLosses: number;
+    duelDraws: number;
     solvedCount: number;
     acceptedCount: number;
     submissionCount: number;
@@ -395,6 +399,10 @@ function serializeUser(user: {
   email: string;
   displayName: string;
   role: UserRole;
+  duelRating: number;
+  duelWins: number;
+  duelLosses: number;
+  duelDraws: number;
   solvedCount: number;
   acceptedCount: number;
   submissionCount: number;
@@ -405,6 +413,10 @@ function serializeUser(user: {
     email: user.email,
     displayName: user.displayName,
     role: user.role,
+    duelRating: user.duelRating,
+    duelWins: user.duelWins,
+    duelLosses: user.duelLosses,
+    duelDraws: user.duelDraws,
     solvedCount: user.solvedCount,
     acceptedCount: user.acceptedCount,
     submissionCount: user.submissionCount,

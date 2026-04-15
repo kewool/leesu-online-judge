@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Trophy } from 'lucide-vue-next'
+import { Swords, Trophy } from 'lucide-vue-next'
 
 definePageMeta({ title: '랭킹' })
 
@@ -8,27 +8,38 @@ const { getTierClass } = useUi()
 
 await fetchMe()
 
-const { data } = await useAsyncData('ranking-page', () => useApi<any>('/rankings/users'))
+const [{ data: problemRankingData }, { data: duelRankingData }] = await Promise.all([
+  useAsyncData('ranking-page-problems', () => useApi<any>('/rankings/users')),
+  useAsyncData('ranking-page-duels', () => useApi<any>('/rankings/duels')),
+])
 
+const rankingMode = ref<'problem' | 'duel'>('problem')
 const search = ref('')
 const page = ref(1)
 const itemsPerPage = 20
 
-const rankings = computed(() => data.value?.items ?? [])
-
-const filteredRankings = computed(() => {
-  const keyword = search.value.trim().toLowerCase()
-  if (!keyword) return rankings.value
-
-  return rankings.value.filter((entry: any) =>
-    entry.displayName.toLowerCase().includes(keyword) ||
-    entry.handle.toLowerCase().includes(keyword),
-  )
-})
+const rankings = computed(() =>
+  rankingMode.value === 'problem'
+    ? problemRankingData.value?.items ?? []
+    : duelRankingData.value?.items ?? [],
+)
 
 const currentUserRank = computed(() =>
   rankings.value.find((entry: any) => entry.handle === user.value?.handle),
 )
+
+const filteredRankings = computed(() => {
+  const keyword = search.value.trim().toLowerCase()
+  if (!keyword) {
+    return rankings.value
+  }
+
+  return rankings.value.filter((entry: any) => {
+    const displayName = String(entry.displayName ?? '').toLowerCase()
+    const handle = String(entry.handle ?? '').toLowerCase()
+    return displayName.includes(keyword) || handle.includes(keyword)
+  })
+})
 
 const total = computed(() => filteredRankings.value.length)
 const paginatedRankings = computed(() => {
@@ -36,7 +47,7 @@ const paginatedRankings = computed(() => {
   return filteredRankings.value.slice(start, start + itemsPerPage)
 })
 
-watch(search, () => {
+watch([search, rankingMode], () => {
   page.value = 1
 })
 </script>
@@ -50,6 +61,27 @@ watch(search, () => {
         <h1 class="text-3xl font-bold">랭킹</h1>
       </div>
 
+      <div class="mb-6">
+        <div class="ui-tabs-list">
+          <button
+            type="button"
+            :class="['ui-tabs-trigger', rankingMode === 'problem' ? 'ui-tabs-trigger-active' : '']"
+            @click="rankingMode = 'problem'"
+          >
+            <Trophy class="h-4 w-4" />
+            문제 풀이 랭킹
+          </button>
+          <button
+            type="button"
+            :class="['ui-tabs-trigger', rankingMode === 'duel' ? 'ui-tabs-trigger-active' : '']"
+            @click="rankingMode = 'duel'"
+          >
+            <Swords class="h-4 w-4" />
+            1vs1 랭킹
+          </button>
+        </div>
+      </div>
+
       <div v-if="currentUserRank" class="mb-6 border border-border bg-muted/50 p-4">
         <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex items-center gap-4">
@@ -61,14 +93,21 @@ watch(search, () => {
           </div>
           <div class="flex flex-wrap items-center gap-4">
             <span
-              :class="['ui-badge ui-badge-outline', getTierClass(currentUserRank.userTier)]"
+              :class="[
+                'ui-badge ui-badge-outline',
+                getTierClass(rankingMode === 'problem' ? currentUserRank.userTier : currentUserRank.duelTier),
+              ]"
             >
-              <Trophy class="mr-1 h-3 w-3" />
-              {{ currentUserRank.userTier }}
+              <component :is="rankingMode === 'problem' ? Trophy : Swords" class="mr-1 h-3 w-3" />
+              {{ rankingMode === 'problem' ? currentUserRank.userTier : currentUserRank.duelTier }}
             </span>
             <div class="text-left sm:text-right">
-              <p class="font-mono font-bold">{{ currentUserRank.score }}</p>
-              <p class="text-xs text-muted-foreground">점수</p>
+              <p class="font-mono font-bold">
+                {{ rankingMode === 'problem' ? currentUserRank.score : currentUserRank.duelRating }}
+              </p>
+              <p class="text-xs text-muted-foreground">
+                {{ rankingMode === 'problem' ? '점수' : '레이팅' }}
+              </p>
             </div>
           </div>
         </div>
@@ -89,12 +128,27 @@ watch(search, () => {
             <tr class="border-b">
               <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">순위</th>
               <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">사용자</th>
-              <th class="h-12 w-28 px-4 text-left align-middle font-medium text-muted-foreground">티어</th>
-              <th class="h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground">점수</th>
-              <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">해결</th>
+              <th class="h-12 w-32 px-4 text-left align-middle font-medium text-muted-foreground">티어</th>
+              <th class="h-12 w-28 px-4 text-right align-middle font-medium text-muted-foreground">
+                {{ rankingMode === 'problem' ? '점수' : '레이팅' }}
+              </th>
+              <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">
+                {{ rankingMode === 'problem' ? '해결' : '승리' }}
+              </th>
+              <th
+                v-if="rankingMode === 'duel'"
+                class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell"
+              >
+                패배
+              </th>
             </tr>
           </thead>
           <tbody>
+            <tr v-if="paginatedRankings.length === 0">
+              <td :colspan="rankingMode === 'duel' ? 6 : 5" class="py-8 text-center text-muted-foreground">
+                표시할 랭킹이 없습니다.
+              </td>
+            </tr>
             <tr
               v-for="entry in paginatedRankings"
               :key="entry.handle"
@@ -118,14 +172,27 @@ watch(search, () => {
                 </NuxtLink>
               </td>
               <td class="p-4 align-middle">
-                <span :class="['ui-badge ui-badge-outline', getTierClass(entry.userTier)]">
-                  <Trophy class="mr-1 h-3 w-3" />
-                  {{ entry.userTier }}
+                <span
+                  :class="[
+                    'ui-badge ui-badge-outline',
+                    getTierClass(rankingMode === 'problem' ? entry.userTier : entry.duelTier),
+                  ]"
+                >
+                  <component :is="rankingMode === 'problem' ? Trophy : Swords" class="mr-1 h-3 w-3" />
+                  {{ rankingMode === 'problem' ? entry.userTier : entry.duelTier }}
                 </span>
               </td>
-              <td class="p-4 text-right align-middle font-mono">{{ entry.score }}</td>
+              <td class="p-4 text-right align-middle font-mono">
+                {{ rankingMode === 'problem' ? entry.score : entry.duelRating }}
+              </td>
               <td class="hidden p-4 text-right align-middle text-muted-foreground md:table-cell">
-                {{ entry.solvedCount }}
+                {{ rankingMode === 'problem' ? entry.solvedCount : entry.duelWins }}
+              </td>
+              <td
+                v-if="rankingMode === 'duel'"
+                class="hidden p-4 text-right align-middle text-muted-foreground lg:table-cell"
+              >
+                {{ entry.duelLosses }}
               </td>
             </tr>
           </tbody>

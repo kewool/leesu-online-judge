@@ -2,10 +2,12 @@ import { Controller, Get, Injectable, Param } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Public } from '../common/auth';
 import { MainPrismaService } from '../common/prisma.service';
+import { DuelsService } from './duels.domain';
 import {
   RANK_WEIGHT_EXPONENT,
   RANKED_PROBLEM_LIMIT,
   buildProblemScoreCase,
+  getDuelTier,
   getUserTier,
 } from './scoring';
 
@@ -21,9 +23,22 @@ type GlobalRankingRow = {
   scoredProblemCount: number;
 };
 
+type DuelRankingRow = {
+  handle: string;
+  displayName: string;
+  duelRating: number;
+  duelWins: number;
+  duelLosses: number;
+  duelDraws: number;
+  countryCode: string | null;
+};
+
 @Injectable()
 export class RankingsService {
-  constructor(private readonly prisma: MainPrismaService) {}
+  constructor(
+    private readonly prisma: MainPrismaService,
+    private readonly duelsService: DuelsService,
+  ) {}
 
   async globalUsers() {
     const problemScoreCase = buildProblemScoreCase('p."difficulty"');
@@ -125,6 +140,36 @@ export class RankingsService {
       })),
     };
   }
+
+  async duelUsers() {
+    await this.duelsService.synchronizeOutstandingDuels();
+
+    const items = await this.prisma.user.findMany({
+      select: {
+        handle: true,
+        displayName: true,
+        duelRating: true,
+        duelWins: true,
+        duelLosses: true,
+        duelDraws: true,
+        countryCode: true,
+      },
+      orderBy: [
+        { duelRating: 'desc' },
+        { duelWins: 'desc' },
+        { duelLosses: 'asc' },
+        { handle: 'asc' },
+      ],
+    });
+
+    return {
+      items: items.map((item, index) => ({
+        ...item,
+        duelTier: getDuelTier(item.duelRating),
+        rank: index + 1,
+      })),
+    };
+  }
 }
 
 @Controller('rankings')
@@ -141,5 +186,11 @@ export class RankingsController {
   @Get('contests/:slug')
   async contest(@Param('slug') slug: string) {
     return this.rankingsService.contest(slug);
+  }
+
+  @Public()
+  @Get('duels')
+  async duelUsers() {
+    return this.rankingsService.duelUsers();
   }
 }

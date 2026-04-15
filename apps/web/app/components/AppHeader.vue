@@ -14,6 +14,7 @@ const navLinks = [
   { href: '/ranking', label: '랭킹' },
   { href: '/workbooks', label: '문제집' },
   { href: '/board', label: '게시판' },
+  { href: '/duels', label: '1vs1' },
 ]
 
 const currentHandle = computed(() => user.value?.handle ?? '')

@@ -112,6 +112,10 @@ export class UsersService {
         countryCode: true,
         role: true,
         rating: true,
+        duelRating: true,
+        duelWins: true,
+        duelLosses: true,
+        duelDraws: true,
         solvedCount: true,
         acceptedCount: true,
         submissionCount: true,
@@ -161,6 +165,10 @@ export class UsersService {
         school: true,
         countryCode: true,
         rating: true,
+        duelRating: true,
+        duelWins: true,
+        duelLosses: true,
+        duelDraws: true,
         solvedCount: true,
         acceptedCount: true,
         submissionCount: true,
@@ -449,6 +457,8 @@ export class UsersService {
             authoredProblems: true,
             groupsOwned: true,
             contestHosts: true,
+            duelMatchesAsPlayerA: true,
+            duelMatchesAsPlayerB: true,
           },
         },
       },
@@ -461,7 +471,9 @@ export class UsersService {
     if (
       user._count.authoredProblems > 0 ||
       user._count.groupsOwned > 0 ||
-      user._count.contestHosts > 0
+      user._count.contestHosts > 0 ||
+      user._count.duelMatchesAsPlayerA > 0 ||
+      user._count.duelMatchesAsPlayerB > 0
     ) {
       throw new ForbiddenException(
         'This account owns protected resources and cannot be deleted automatically.',
@@ -477,6 +489,7 @@ export class UsersService {
       await tx.refreshToken.deleteMany({ where: { userId } });
       await tx.contestParticipant.deleteMany({ where: { userId } });
       await tx.groupMember.deleteMany({ where: { userId } });
+      await tx.duelQueueEntry.deleteMany({ where: { userId } });
       await tx.auditLog.deleteMany({ where: { actorId: userId } });
       await tx.rejudgeTask.deleteMany({ where: { createdById: userId } });
       await tx.user.delete({ where: { id: userId } });
@@ -590,6 +603,10 @@ const adminUserListSelect = {
   displayName: true,
   role: true,
   rating: true,
+  duelRating: true,
+  duelWins: true,
+  duelLosses: true,
+  duelDraws: true,
   solvedCount: true,
   acceptedCount: true,
   submissionCount: true,
@@ -623,6 +640,10 @@ function serializeAdminUser(
     displayName: string;
     role: UserRole;
     rating: number;
+    duelRating: number;
+    duelWins: number;
+    duelLosses: number;
+    duelDraws: number;
     solvedCount: number;
     acceptedCount: number;
     submissionCount: number;
@@ -670,6 +691,10 @@ function serializeAdminUser(
     displayName: user.displayName,
     role: user.role,
     rating: user.rating,
+    duelRating: user.duelRating,
+    duelWins: user.duelWins,
+    duelLosses: user.duelLosses,
+    duelDraws: user.duelDraws,
     solvedCount: user.solvedCount,
     acceptedCount: user.acceptedCount,
     submissionCount: user.submissionCount,
