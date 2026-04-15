@@ -179,6 +179,15 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException('Submission does not exist.');
     }
 
+    if (!job.data.rejudgeTaskId) {
+      const cachedSubmission = await this.findReusableSubmission(submission);
+      if (cachedSubmission) {
+        await this.applyCachedResult(submission, cachedSubmission);
+        await this.updateQueueMetrics();
+        return;
+      }
+    }
+
     const manifest = await this.storage.getProblemJson<ProblemManifest>(
       submission.problem.bundleManifestKey,
     );
@@ -250,6 +259,46 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     } finally {
       await this.updateQueueMetrics();
     }
+  }
+
+  private async findReusableSubmission(submission: {
+    id: string;
+    problemId: string;
+    languageKey: string;
+    sourceHash: string | null;
+    judgeFingerprint: string | null;
+  }) {
+    if (!submission.sourceHash || !submission.judgeFingerprint) {
+      return null;
+    }
+
+    return this.mainPrisma.submission.findFirst({
+      where: {
+        id: {
+          not: submission.id,
+        },
+        problemId: submission.problemId,
+        languageKey: submission.languageKey,
+        sourceHash: submission.sourceHash,
+        judgeFingerprint: submission.judgeFingerprint,
+        finishedAt: {
+          not: null,
+        },
+        NOT: {
+          verdict: SubmissionVerdict.SYSTEM_ERROR,
+        },
+      },
+      include: {
+        testcaseResults: {
+          orderBy: {
+            caseIndex: 'asc',
+          },
+        },
+      },
+      orderBy: {
+        finishedAt: 'desc',
+      },
+    });
   }
 
   private async runCases(
@@ -636,6 +685,144 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           score: aggregate.score,
           runtimeMs: aggregate.runtimeMs,
           memoryKb: aggregate.memoryKb,
+        },
+      });
+      await this.redis.publishEvent({
+        type: 'notification.created',
+        userId: submission.userId,
+        payload: notification,
+      });
+    });
+  }
+
+  private async applyCachedResult(
+    submission: {
+      id: string;
+      userId: string;
+      problemId: string;
+      contestId: string | null;
+      submittedAt: Date;
+      problem: {
+        createdById: string;
+      };
+      user: {
+        role: UserRole;
+      };
+    },
+    cachedSubmission: {
+      verdict: SubmissionVerdict;
+      score: number;
+      runtimeMs: number | null;
+      memoryKb: number | null;
+      compilerOutput: string | null;
+      stdoutPreview: string | null;
+      stderrPreview: string | null;
+      testcaseResults: Array<{
+        caseIndex: number;
+        verdict: SubmissionVerdict;
+        runtimeMs: number | null;
+        memoryKb: number | null;
+        score: number;
+        stdoutPreview: string | null;
+        stderrPreview: string | null;
+        checkerMessage: string | null;
+      }>;
+    },
+  ) {
+    const finishedAt = new Date();
+
+    await this.mainPrisma.$transaction(async (tx) => {
+      await tx.submissionCaseResult.deleteMany({
+        where: { submissionId: submission.id },
+      });
+
+      if (cachedSubmission.testcaseResults.length > 0) {
+        await tx.submissionCaseResult.createMany({
+          data: cachedSubmission.testcaseResults.map((item) => ({
+            submissionId: submission.id,
+            caseIndex: item.caseIndex,
+            verdict: item.verdict,
+            runtimeMs: item.runtimeMs,
+            memoryKb: item.memoryKb,
+            score: item.score,
+            stdoutPreview: item.stdoutPreview,
+            stderrPreview: item.stderrPreview,
+            checkerMessage: item.checkerMessage,
+          })),
+        });
+      }
+
+      await tx.submission.update({
+        where: { id: submission.id },
+        data: {
+          status: SubmissionStatus.COMPLETED,
+          verdict: cachedSubmission.verdict,
+          score: cachedSubmission.score,
+          runtimeMs: cachedSubmission.runtimeMs,
+          memoryKb: cachedSubmission.memoryKb,
+          compilerOutput: cachedSubmission.compilerOutput,
+          stdoutPreview: cachedSubmission.stdoutPreview,
+          stderrPreview: cachedSubmission.stderrPreview,
+          cacheHit: true,
+          startedAt: finishedAt,
+          finishedAt,
+        },
+      });
+
+      await syncUserAndProblemStats(tx, submission.userId, submission.problemId);
+      if (submission.contestId) {
+        await syncContestStats(tx, submission.contestId);
+      }
+
+      if (
+        cachedSubmission.verdict === SubmissionVerdict.ACCEPTED &&
+        (submission.userId === submission.problem.createdById ||
+          submission.user.role === UserRole.ADMIN ||
+          submission.user.role === UserRole.MODERATOR)
+      ) {
+        const currentProblem = await tx.problem.findUnique({
+          where: { id: submission.problemId },
+          select: {
+            judgeDataStatus: true,
+            verificationRequiredAt: true,
+          },
+        });
+
+        if (
+          currentProblem &&
+          currentProblem.judgeDataStatus === ProblemJudgeDataStatus.READY &&
+          submission.submittedAt >= currentProblem.verificationRequiredAt
+        ) {
+          await tx.problem.update({
+            where: { id: submission.problemId },
+            data: {
+              verificationStatus: ProblemVerificationStatus.VERIFIED,
+              verifiedAt: finishedAt,
+              verifiedSubmissionId: submission.id,
+            },
+          });
+        }
+      }
+
+      const notification = await tx.notification.create({
+        data: {
+          userId: submission.userId,
+          type: 'SUBMISSION',
+          title: '채점이 완료되었습니다.',
+          body: `제출 ${submission.id}의 결과는 ${cachedSubmission.verdict} 입니다.`,
+          href: `/submissions/${submission.id}`,
+        },
+      });
+
+      await this.redis.publishEvent({
+        type: 'submission.updated',
+        userId: submission.userId,
+        payload: {
+          submissionId: submission.id,
+          verdict: cachedSubmission.verdict,
+          score: cachedSubmission.score,
+          runtimeMs: cachedSubmission.runtimeMs,
+          memoryKb: cachedSubmission.memoryKb,
         },
       });
       await this.redis.publishEvent({

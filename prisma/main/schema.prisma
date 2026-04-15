@@ -423,10 +423,13 @@ model Submission {
   problemId          String
   contestId          String?
   sourceCode         String             @db.Text
+  sourceHash         String?            @db.VarChar(64)
+  judgeFingerprint   String?            @db.VarChar(64)
   sourceStorageKey   String?
   languageKey        String
   status             SubmissionStatus   @default(QUEUED)
   verdict            SubmissionVerdict  @default(PENDING)
+  cacheHit           Boolean            @default(false)
   score              Int                @default(0)
   runtimeMs          Float?
   memoryKb           Int?
@@ -445,6 +448,8 @@ model Submission {
   @@index([problemId, verdict])
   @@index([userId, submittedAt])
   @@index([contestId, submittedAt])
+  @@index([problemId, languageKey, sourceHash, judgeFingerprint, finishedAt])
+  @@index([userId, problemId, languageKey, sourceHash, judgeFingerprint, status])
 }
 
 model SubmissionCaseResult {

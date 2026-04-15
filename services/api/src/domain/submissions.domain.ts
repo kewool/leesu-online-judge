@@ -12,6 +12,7 @@ import {
   Query,
   UnauthorizedException,
 } from '@nestjs/common';
+import { createHash } from 'crypto';
 import {
   ProblemJudgeDataStatus,
   ProblemVisibility,
@@ -71,6 +72,20 @@ export class SubmissionsService {
 
     const problem = await this.prisma.problem.findUnique({
       where: { number: dto.problemNumber },
+      select: {
+        id: true,
+        number: true,
+        title: true,
+        createdById: true,
+        judgeDataStatus: true,
+        visibility: true,
+        judgeStrategy: true,
+        timeLimitMs: true,
+        memoryLimitKb: true,
+        outputLimitKb: true,
+        bundleManifestKey: true,
+        verificationRequiredAt: true,
+      },
     });
     if (!problem) {
       throw new NotFoundException('Problem does not exist.');
@@ -98,6 +113,46 @@ export class SubmissionsService {
       throw new NotFoundException('Contest does not exist.');
     }
 
+    const sourceHash = hashSubmissionSource(dto.sourceCode);
+    const judgeFingerprint = buildJudgeFingerprint(problem);
+
+    const inFlightDuplicate = await this.prisma.submission.findFirst({
+      where: {
+        userId: user.sub,
+        problemId: problem.id,
+        languageKey: dto.languageKey,
+        sourceHash,
+        judgeFingerprint,
+        status: {
+          in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
+        },
+      },
+      include: {
+        problem: {
+          select: {
+            number: true,
+            title: true,
+          },
+        },
+        user: {
+          select: {
+            handle: true,
+            displayName: true,
+          },
+        },
+      },
+      orderBy: {
+        submittedAt: 'desc',
+      },
+    });
+
+    if (inFlightDuplicate) {
+      return {
+        submission: serializeSubmission(inFlightDuplicate, true),
+        deduplicated: true,
+      };
+    }
+
     const submission = await this.prisma.$transaction(async (tx) => {
       const created = await tx.submission.create({
         data: {
@@ -105,6 +160,8 @@ export class SubmissionsService {
           problemId: problem.id,
           contestId: contest?.id,
           sourceCode: dto.sourceCode,
+          sourceHash,
+          judgeFingerprint,
           languageKey: dto.languageKey,
           status: SubmissionStatus.QUEUED,
           verdict: SubmissionVerdict.PENDING,
@@ -399,6 +456,7 @@ function serializeSubmission(
     userId: string;
     languageKey: string;
     sourceCode: string;
+    cacheHit?: boolean;
     status: SubmissionStatus;
     verdict: SubmissionVerdict;
     score: number;
@@ -430,6 +488,7 @@ function serializeSubmission(
     id: submission.id,
     languageKey: submission.languageKey,
     sourceCode: includeSource ? submission.sourceCode : undefined,
+    cacheHit: submission.cacheHit ?? false,
     status: submission.status,
     verdict: submission.verdict,
     score: submission.score,
@@ -458,4 +517,33 @@ function parseOptionalProblemNumber(value: string | undefined) {
   }
 
   return parsed;
+}
+
+function hashSubmissionSource(sourceCode: string) {
+  return createHash('sha256').update(sourceCode, 'utf8').digest('hex');
+}
+
+function buildJudgeFingerprint(problem: {
+  id: string;
+  judgeStrategy: string;
+  timeLimitMs: number;
+  memoryLimitKb: number;
+  outputLimitKb: number;
+  bundleManifestKey: string;
+  verificationRequiredAt: Date;
+}) {
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        problemId: problem.id,
+        judgeStrategy: problem.judgeStrategy,
+        timeLimitMs: problem.timeLimitMs,
+        memoryLimitKb: problem.memoryLimitKb,
+        outputLimitKb: problem.outputLimitKb,
+        bundleManifestKey: problem.bundleManifestKey,
+        verificationRequiredAt: problem.verificationRequiredAt.toISOString(),
+      }),
+      'utf8',
+    )
+    .digest('hex');
 }
