@@ -1,0 +1,36 @@
+{
+  "name": "online-judge-platform",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "services/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run prisma:generate && npm run build --workspace api && npm run build --workspace orchestrator && npm run build --workspace web",
+    "dev:web": "npm run dev --workspace web",
+    "dev:api": "npm run start:dev --workspace api",
+    "dev:orchestrator": "npm run start:dev --workspace orchestrator",
+    "dev": "concurrently -n web,api,orchestrator -c cyan,green,yellow \"npm run dev:web\" \"npm run dev:api\" \"npm run dev:orchestrator\"",
+    "lint": "npm run lint --workspace api && npm run lint --workspace orchestrator",
+    "prisma:generate": "prisma generate --schema prisma/main/schema.prisma && prisma generate --schema prisma/judge/schema.prisma",
+    "db:push": "prisma db push --schema prisma/main/schema.prisma && prisma db push --schema prisma/judge/schema.prisma",
+    "db:seed": "tsx scripts/seed.ts",
+    "storage:seed": "tsx scripts/seed-storage.ts",
+    "setup": "npm ci && npm run prisma:generate",
+    "test": "npm run test --workspace api && npm run test --workspace orchestrator",
+    "compose:up": "docker compose up --build -d",
+    "compose:down": "docker compose down -v"
+  },
+  "devDependencies": {
+    "@aws-sdk/client-s3": "^3.901.0",
+    "@prisma/client": "^5.22.0",
+    "bcryptjs": "^3.0.2",
+    "concurrently": "^9.1.2",
+    "dotenv": "^16.6.1",
+    "prisma": "^5.22.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

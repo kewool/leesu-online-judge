@@ -1,0 +1,16 @@
+.git
+.gitignore
+node_modules
+apps/web/.output
+apps/web/.nuxt
+services/api/dist
+services/orchestrator/dist
+coverage
+storage
+front mockup
+apps/web/.env
+services/api/.env
+services/orchestrator/.env
+infra/bootstrap/.env
+infra/judge0/.env
+infra/platform/*.env

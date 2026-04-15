@@ -1,0 +1,198 @@
+<script setup lang="ts">
+import { ChevronDown, LogOut, Menu, Settings, Shield, User, X } from 'lucide-vue-next'
+
+const route = useRoute()
+const mobileMenuOpen = ref(false)
+const userMenuOpen = ref(false)
+const menuRoot = ref<HTMLElement | null>(null)
+const { user, fetchMe, logout } = useSession()
+
+const navLinks = [
+  { href: '/problems', label: '문제' },
+  { href: '/categories', label: '분류' },
+  { href: '/submissions', label: '채점 현황' },
+  { href: '/ranking', label: '랭킹' },
+  { href: '/workbooks', label: '문제집' },
+  { href: '/board', label: '게시판' },
+]
+
+const currentHandle = computed(() => user.value?.handle ?? '')
+const currentLabel = computed(() => user.value?.displayName || user.value?.handle || '')
+const currentInitial = computed(() => currentHandle.value.slice(0, 1).toUpperCase() || 'U')
+const isStaff = computed(() => user.value?.role === 'ADMIN' || user.value?.role === 'MODERATOR')
+
+function closeMenus() {
+  mobileMenuOpen.value = false
+  userMenuOpen.value = false
+}
+
+async function handleLogout() {
+  await logout()
+  closeMenus()
+}
+
+function handleDocumentClick(event: MouseEvent) {
+  const target = event.target as Node | null
+  if (menuRoot.value && target && !menuRoot.value.contains(target)) {
+    userMenuOpen.value = false
+  }
+}
+
+onMounted(async () => {
+  await fetchMe()
+  document.addEventListener('click', handleDocumentClick)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', handleDocumentClick)
+})
+
+watch(
+  () => route.fullPath,
+  () => {
+    closeMenus()
+  },
+)
+</script>
+
+<template>
+  <header ref="menuRoot" class="sticky top-0 z-50 border-b border-border bg-background">
+    <div class="mx-auto max-w-7xl px-4">
+      <div class="flex h-14 items-center justify-between">
+        <NuxtLink to="/" class="text-lg font-bold tracking-tight">AlgoHub</NuxtLink>
+
+        <nav class="hidden items-center gap-1 md:flex">
+          <NuxtLink
+            v-for="link in navLinks"
+            :key="link.href"
+            :to="link.href"
+            class="px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {{ link.label }}
+          </NuxtLink>
+          <NuxtLink
+            v-if="isStaff"
+            to="/admin/users"
+            class="px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+          >
+            운영
+          </NuxtLink>
+        </nav>
+
+        <div class="hidden items-center gap-2 md:flex">
+          <template v-if="user">
+            <button
+              type="button"
+              class="ui-button ui-button-ghost ui-button-size-sm gap-2"
+              @click.stop="userMenuOpen = !userMenuOpen"
+            >
+              <span class="ui-avatar size-6 text-xs">{{ currentInitial }}</span>
+              <span class="text-sm">{{ currentLabel }}</span>
+              <ChevronDown class="h-3 w-3" />
+            </button>
+
+            <div
+              v-if="userMenuOpen"
+              class="absolute right-4 top-[52px] z-50 w-52 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+            >
+              <NuxtLink
+                :to="`/profile/${currentHandle}`"
+                class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
+              >
+                <User class="h-4 w-4" />
+                프로필
+              </NuxtLink>
+              <NuxtLink
+                to="/settings"
+                class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
+              >
+                <Settings class="h-4 w-4" />
+                설정
+              </NuxtLink>
+              <NuxtLink
+                v-if="isStaff"
+                to="/admin/users"
+                class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
+              >
+                <Shield class="h-4 w-4" />
+                사용자 관리
+              </NuxtLink>
+              <div class="my-1 h-px bg-border" />
+              <button
+                type="button"
+                class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-destructive outline-none transition-colors hover:bg-accent"
+                @click="handleLogout"
+              >
+                <LogOut class="h-4 w-4" />
+                로그아웃
+              </button>
+            </div>
+          </template>
+
+          <template v-else>
+            <NuxtLink to="/login" class="ui-button ui-button-ghost ui-button-size-sm">
+              로그인
+            </NuxtLink>
+            <NuxtLink to="/register" class="ui-button ui-button-default ui-button-size-sm">
+              회원가입
+            </NuxtLink>
+          </template>
+        </div>
+
+        <button
+          type="button"
+          class="p-2 md:hidden"
+          :aria-label="mobileMenuOpen ? '메뉴 닫기' : '메뉴 열기'"
+          :aria-expanded="mobileMenuOpen"
+          aria-controls="mobile-navigation"
+          @click="mobileMenuOpen = !mobileMenuOpen"
+        >
+          <X v-if="mobileMenuOpen" class="h-5 w-5" />
+          <Menu v-else class="h-5 w-5" />
+        </button>
+      </div>
+
+      <div v-if="mobileMenuOpen" id="mobile-navigation" class="border-t border-border py-4 md:hidden">
+        <nav class="flex flex-col gap-1">
+          <NuxtLink
+            v-for="link in navLinks"
+            :key="link.href"
+            :to="link.href"
+            class="px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
+          >
+            {{ link.label }}
+          </NuxtLink>
+          <NuxtLink
+            v-if="isStaff"
+            to="/admin/users"
+            class="px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
+          >
+            운영
+          </NuxtLink>
+        </nav>
+
+        <div class="mt-4 flex flex-col gap-2 border-t border-border px-3 pt-4">
+          <template v-if="user">
+            <NuxtLink :to="`/profile/${currentHandle}`" class="py-2 text-sm">프로필</NuxtLink>
+            <NuxtLink to="/settings" class="py-2 text-sm">설정</NuxtLink>
+            <NuxtLink v-if="isStaff" to="/admin/users" class="py-2 text-sm">사용자 관리</NuxtLink>
+            <button type="button" class="py-2 text-left text-sm text-destructive" @click="handleLogout">
+              로그아웃
+            </button>
+          </template>
+
+          <template v-else>
+            <div class="flex gap-2">
+              <NuxtLink to="/login" class="ui-button ui-button-ghost ui-button-size-sm flex-1">
+                로그인
+              </NuxtLink>
+              <NuxtLink to="/register" class="ui-button ui-button-default ui-button-size-sm flex-1">
+                회원가입
+              </NuxtLink>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  </header>
+</template>

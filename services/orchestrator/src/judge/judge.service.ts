@@ -1,0 +1,878 @@
+import {
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import {
+  Prisma,
+  ProblemJudgeDataStatus,
+  ProblemVerificationStatus,
+  SubmissionStatus,
+  SubmissionVerdict,
+  UserRole,
+} from '@prisma/client';
+import {
+  JudgeBatchState,
+  JudgeExecutionStage,
+  JudgeExecutionState,
+} from '../../../../packages/generated/judge-client';
+import { Job, Queue, Worker } from 'bullmq';
+import type Redis from 'ioredis';
+import { orchestratorConfig } from '../common/config';
+import { Judge0Client } from '../common/judge0.client';
+import { JudgePrismaService } from '../common/judge-prisma.service';
+import { MainPrismaService } from '../common/main-prisma.service';
+import { OrchestratorRedisService } from '../common/redis.service';
+import { StorageService } from '../common/storage.service';
+import type { ProblemManifest } from './judge.interface';
+
+type SubmissionJobData = {
+  submissionId: string;
+  rejudgeTaskId?: string;
+};
+
+type FinalizedCase = {
+  caseIndex: number;
+  verdict: SubmissionVerdict;
+  runtimeMs: number | null;
+  memoryKb: number | null;
+  score: number;
+  stdoutPreview?: string;
+  stderrPreview?: string;
+  checkerMessage?: string;
+  compilerOutput?: string;
+};
+
+@Injectable()
+export class JudgeService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(JudgeService.name);
+  private queue!: Queue<SubmissionJobData>;
+  private worker!: Worker<SubmissionJobData>;
+  private workerConnection!: Redis;
+
+  constructor(
+    private readonly mainPrisma: MainPrismaService,
+    private readonly judgePrisma: JudgePrismaService,
+    private readonly redis: OrchestratorRedisService,
+    private readonly storage: StorageService,
+    private readonly judge0: Judge0Client,
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    this.queue = new Queue<SubmissionJobData>('submission-evaluation', {
+      connection: this.redis.judgeConnection,
+    });
+    this.workerConnection = this.redis.judgeConnection.duplicate();
+    this.worker = new Worker<SubmissionJobData>(
+      'submission-evaluation',
+      async (job) => this.processSubmissionJob(job),
+      {
+        connection: this.workerConnection,
+        concurrency: 4,
+      },
+    );
+    this.worker.on('failed', (job, error) => {
+      this.logger.error(
+        `Submission job failed: ${job?.data.submissionId ?? 'unknown'}`,
+        error.stack,
+      );
+    });
+    await this.updateQueueMetrics();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await Promise.all([
+      this.worker?.close(),
+      this.queue?.close(),
+      this.workerConnection?.quit(),
+    ]);
+  }
+
+  async enqueueSubmission(submissionId: string, rejudgeTaskId?: string) {
+    const submission = await this.mainPrisma.submission.findUnique({
+      where: { id: submissionId },
+      select: { id: true },
+    });
+
+    if (!submission) {
+      throw new NotFoundException('Submission does not exist.');
+    }
+
+    await this.queue.add(
+      'evaluate',
+      {
+        submissionId,
+        rejudgeTaskId,
+      },
+      {
+        jobId: `submission:${submissionId}:${Date.now()}`,
+      },
+    );
+    await this.updateQueueMetrics();
+
+    return { queued: true, submissionId };
+  }
+
+  async enqueueRejudge(taskId: string) {
+    const task = await this.mainPrisma.rejudgeTask.findUnique({
+      where: { id: taskId },
+    });
+    if (!task) {
+      throw new NotFoundException('Rejudge task does not exist.');
+    }
+
+    const submissions = task.submissionId
+      ? await this.mainPrisma.submission.findMany({
+          where: { id: task.submissionId },
+          select: { id: true },
+        })
+      : await this.mainPrisma.submission.findMany({
+          where: task.problemId ? { problemId: task.problemId } : undefined,
+          select: { id: true },
+        });
+
+    await this.mainPrisma.rejudgeTask.update({
+      where: { id: task.id },
+      data: {
+        status: 'RUNNING',
+        startedAt: new Date(),
+      },
+    });
+
+    for (const submission of submissions) {
+      await this.enqueueSubmission(submission.id, task.id);
+    }
+
+    await this.mainPrisma.rejudgeTask.update({
+      where: { id: task.id },
+      data: {
+        status: 'COMPLETED',
+        finishedAt: new Date(),
+      },
+    });
+
+    return {
+      queued: submissions.length,
+      taskId,
+    };
+  }
+
+  private async processSubmissionJob(job: Job<SubmissionJobData>) {
+    const submission = await this.mainPrisma.submission.findUnique({
+      where: { id: job.data.submissionId },
+      include: {
+        user: true,
+        problem: true,
+        contest: {
+          select: {
+            id: true,
+            startAt: true,
+          },
+        },
+      },
+    });
+
+    if (!submission) {
+      throw new NotFoundException('Submission does not exist.');
+    }
+
+    const manifest = await this.storage.getProblemJson<ProblemManifest>(
+      submission.problem.bundleManifestKey,
+    );
+
+    if (manifest.strategy === 'INTERACTIVE') {
+      throw new InternalServerErrorException(
+        'Interactive judge manifests are not supported by the current runner.',
+      );
+    }
+
+    await this.mainPrisma.submission.update({
+      where: { id: submission.id },
+      data: {
+        status: SubmissionStatus.RUNNING,
+        verdict: SubmissionVerdict.RUNNING,
+        startedAt: new Date(),
+      },
+    });
+
+    const judgeBatch = await this.judgePrisma.judgeBatch.upsert({
+      where: { submissionId: submission.id },
+      create: {
+        submissionId: submission.id,
+        problemNumber: submission.problem.number,
+        strategy: manifest.strategy,
+        state: JudgeBatchState.DISPATCHING,
+        manifestSnapshot: manifest as Prisma.JsonObject,
+      },
+      update: {
+        strategy: manifest.strategy,
+        state: JudgeBatchState.DISPATCHING,
+        manifestSnapshot: manifest as Prisma.JsonObject,
+        errorMessage: null,
+        executions: {
+          deleteMany: {},
+        },
+      },
+    });
+
+    try {
+      const finalizedCases = await this.runCases(submission, manifest, judgeBatch.id);
+      await this.finalizeSubmission(submission, judgeBatch.id, finalizedCases);
+      await this.judgePrisma.judgeBatch.update({
+        where: { id: judgeBatch.id },
+        data: {
+          state: JudgeBatchState.COMPLETED,
+        },
+      });
+    } catch (error) {
+      await this.judgePrisma.judgeBatch.update({
+        where: { id: judgeBatch.id },
+        data: {
+          state: JudgeBatchState.FAILED,
+          errorMessage:
+            error instanceof Error ? error.message : 'Unknown judge failure',
+        },
+      });
+      await this.mainPrisma.submission.update({
+        where: { id: submission.id },
+        data: {
+          status: SubmissionStatus.FAILED,
+          verdict: SubmissionVerdict.SYSTEM_ERROR,
+          compilerOutput:
+            error instanceof Error ? error.message : 'Unknown judge failure',
+          finishedAt: new Date(),
+        },
+      });
+      throw error;
+    } finally {
+      await this.updateQueueMetrics();
+    }
+  }
+
+  private async runCases(
+    submission: Awaited<ReturnType<MainPrismaService['submission']['findUnique']>> & {
+      user: { id: string };
+      problem: {
+        id: string;
+        number: number;
+        bundleManifestKey: string;
+        timeLimitMs: number;
+        memoryLimitKb: number;
+      };
+    },
+    manifest: ProblemManifest,
+    judgeBatchId: string,
+  ): Promise<FinalizedCase[]> {
+    const casePayloads = await Promise.all(
+      manifest.cases.map(async (testcase) => {
+        const [stdin, expectedOutput] = await Promise.all([
+          this.storage.getProblemText(testcase.inputKey),
+          testcase.outputKey
+            ? this.storage.getProblemText(testcase.outputKey)
+            : Promise.resolve(undefined),
+        ]);
+        return {
+          testcase,
+          stdin,
+          expectedOutput,
+        };
+      }),
+    );
+
+    const programRequests = casePayloads.map(({ testcase, stdin, expectedOutput }) => ({
+      language_id: this.resolveLanguageId(submission.languageKey),
+      source_code: this.judge0.encodeText(submission.sourceCode)!,
+      stdin: this.judge0.encodeText(stdin),
+      expected_output:
+        manifest.strategy === 'STANDARD'
+          ? this.judge0.encodeText(expectedOutput)
+          : undefined,
+      cpu_time_limit:
+        (testcase.timeLimitMs ?? submission.problem.timeLimitMs) / 1000,
+      wall_time_limit:
+        ((testcase.timeLimitMs ?? submission.problem.timeLimitMs) * 2) / 1000,
+      memory_limit: testcase.memoryLimitKb ?? submission.problem.memoryLimitKb,
+      redirect_stderr_to_stdout: false,
+      enable_network: false,
+    }));
+
+    const tokens = await this.judge0.submitBatch(programRequests);
+    await this.judgePrisma.judgeExecution.createMany({
+      data: casePayloads.map(({ testcase, stdin, expectedOutput }, index) => ({
+        batchId: judgeBatchId,
+        caseIndex: testcase.index,
+        stage: JudgeExecutionStage.PROGRAM,
+        state: JudgeExecutionState.SENT,
+        languageKey: submission.languageKey,
+        token: tokens[index]?.token,
+        stdinKey: testcase.inputKey,
+        expectedKey: testcase.outputKey,
+        sourceHash: hashSource(submission.sourceCode),
+      })),
+    });
+
+    const programResults = await this.pollForResults(tokens.map((item) => item.token));
+    const cases = await Promise.all(
+      programResults.map(async (programResult, index) => {
+        const testcase = casePayloads[index]!.testcase;
+        await this.updateExecutionRecord(
+          judgeBatchId,
+          testcase.index,
+          JudgeExecutionStage.PROGRAM,
+          submission.languageKey,
+          programResult,
+        );
+
+        if (manifest.strategy === 'SPECIAL') {
+          return this.runSpecialChecker(
+            submission,
+            manifest,
+            judgeBatchId,
+            testcase.index,
+            casePayloads[index]!.stdin,
+            casePayloads[index]!.expectedOutput,
+            testcase.score,
+            programResult,
+          );
+        }
+
+        return this.toFinalizedCase(testcase.index, testcase.score, programResult);
+      }),
+    );
+
+    return cases.sort((left, right) => left.caseIndex - right.caseIndex);
+  }
+
+  private async runSpecialChecker(
+    submission: {
+      languageKey: string;
+      sourceCode: string;
+    },
+    manifest: ProblemManifest,
+    judgeBatchId: string,
+    caseIndex: number,
+    stdin: string,
+    expectedOutput: string | undefined,
+    score: number,
+    programResult: Awaited<ReturnType<JudgeService['pollForResults']>>[number],
+  ): Promise<FinalizedCase> {
+    const preliminary = this.toFinalizedCase(caseIndex, score, programResult);
+    if (preliminary.verdict !== SubmissionVerdict.ACCEPTED) {
+      return preliminary;
+    }
+
+    const checker = manifest.checker;
+    if (!checker) {
+      throw new InternalServerErrorException(
+        'Special judge manifest is missing checker configuration.',
+      );
+    }
+
+    const checkerSource = checker.sourceCode
+      ? checker.sourceCode
+      : await this.storage.getProblemText(checker.sourceKey!);
+    const additionalFiles = await this.judge0.buildAdditionalFiles({
+      'input.txt': stdin,
+      'expected.txt': expectedOutput ?? '',
+      'actual.txt': programResult.stdout ?? '',
+    });
+
+    const checkerTokens = await this.judge0.submitBatch([
+      {
+        language_id: this.resolveLanguageId(checker.languageKey),
+        source_code: this.judge0.encodeText(checkerSource)!,
+        additional_files: additionalFiles,
+        cpu_time_limit: 2,
+        wall_time_limit: 4,
+        memory_limit: 65536,
+        enable_network: false,
+      },
+    ]);
+
+    await this.judgePrisma.judgeExecution.create({
+      data: {
+        batchId: judgeBatchId,
+        caseIndex,
+        stage: JudgeExecutionStage.CHECKER,
+        state: JudgeExecutionState.SENT,
+        languageKey: checker.languageKey,
+        token: checkerTokens[0]?.token,
+      },
+    });
+
+    const checkerResult = (await this.pollForResults([checkerTokens[0]!.token]))[0]!;
+    await this.updateExecutionRecord(
+      judgeBatchId,
+      caseIndex,
+      JudgeExecutionStage.CHECKER,
+      checker.languageKey,
+      checkerResult,
+    );
+
+    const checkerVerdict = this.toFinalizedCase(caseIndex, score, checkerResult);
+    return {
+      ...preliminary,
+      verdict: checkerVerdict.verdict,
+      score:
+        checkerVerdict.verdict === SubmissionVerdict.ACCEPTED ? score : 0,
+      checkerMessage: checkerResult.stdout?.trim(),
+    };
+  }
+
+  private async pollForResults(tokens: string[]) {
+    const startedAt = Date.now();
+    let results = await this.judge0.fetchBatch(tokens);
+
+    while (results.some((result) => isPendingStatus(result.status_id, result.status?.id))) {
+      if (Date.now() - startedAt > orchestratorConfig.defaults.pollTimeoutMs) {
+        throw new InternalServerErrorException('Judge0 polling timed out.');
+      }
+
+      await wait(orchestratorConfig.defaults.pollIntervalMs);
+      results = await this.judge0.fetchBatch(tokens);
+      await this.judgePrisma.judgeBatch.updateMany({
+        where: {
+          executions: {
+            some: {
+              token: {
+                in: tokens,
+              },
+            },
+          },
+        },
+        data: {
+          state: JudgeBatchState.RUNNING,
+          pollAttempts: {
+            increment: 1,
+          },
+        },
+      });
+    }
+
+    return results.map((result) => ({
+      ...result,
+      stdout: this.judge0.decodeText(result.stdout),
+      stderr: this.judge0.decodeText(result.stderr),
+      compile_output: this.judge0.decodeText(result.compile_output),
+      message: this.judge0.decodeText(result.message),
+    }));
+  }
+
+  private async updateExecutionRecord(
+    batchId: string,
+    caseIndex: number,
+    stage: JudgeExecutionStage,
+    languageKey: string,
+    result: Awaited<ReturnType<JudgeService['pollForResults']>>[number],
+  ) {
+    await this.judgePrisma.judgeExecution.update({
+      where: {
+        batchId_caseIndex_stage: {
+          batchId,
+          caseIndex,
+          stage,
+        },
+      },
+      data: {
+        languageKey,
+        state: JudgeExecutionState.COMPLETED,
+        statusId: result.status?.id ?? result.status_id,
+        statusDescription: result.status?.description,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        compileOutput: result.compile_output ?? result.message,
+        timeSeconds:
+          result.time === null || result.time === undefined
+            ? null
+            : Number(result.time),
+        memoryKb: result.memory,
+        exitCode: result.exit_code,
+        exitSignal: result.exit_signal,
+      },
+    });
+  }
+
+  private toFinalizedCase(
+    caseIndex: number,
+    score: number,
+    result: Awaited<ReturnType<JudgeService['pollForResults']>>[number],
+  ): FinalizedCase {
+    const verdict = mapJudgeVerdict(
+      result.status?.id ?? result.status_id,
+      result.status?.description,
+      result.stderr,
+      result.compile_output,
+    );
+
+    return {
+      caseIndex,
+      verdict,
+      runtimeMs:
+        result.time === null || result.time === undefined
+          ? null
+          : Math.round(Number(result.time) * 1000),
+      memoryKb: result.memory ?? null,
+      score: verdict === SubmissionVerdict.ACCEPTED ? score : 0,
+      stdoutPreview: result.stdout ?? undefined,
+      stderrPreview: result.stderr ?? undefined,
+      compilerOutput: result.compile_output ?? result.message ?? undefined,
+    };
+  }
+
+  private async finalizeSubmission(
+    submission: {
+      id: string;
+      userId: string;
+      problemId: string;
+      contestId: string | null;
+      submittedAt: Date;
+      problem: {
+        createdById: string;
+      };
+      user: {
+        role: UserRole;
+      };
+    },
+    judgeBatchId: string,
+    cases: FinalizedCase[],
+  ) {
+    const aggregate = aggregateVerdict(cases);
+    const finishedAt = new Date();
+
+    await this.mainPrisma.$transaction(async (tx) => {
+      await tx.submissionCaseResult.deleteMany({
+        where: { submissionId: submission.id },
+      });
+
+      if (cases.length > 0) {
+        await tx.submissionCaseResult.createMany({
+          data: cases.map((item) => ({
+            submissionId: submission.id,
+            caseIndex: item.caseIndex,
+            verdict: item.verdict,
+            runtimeMs: item.runtimeMs,
+            memoryKb: item.memoryKb,
+            score: item.score,
+            stdoutPreview: trimPreview(item.stdoutPreview),
+            stderrPreview: trimPreview(item.stderrPreview),
+            checkerMessage: trimPreview(item.checkerMessage),
+          })),
+        });
+      }
+
+      await tx.submission.update({
+        where: { id: submission.id },
+        data: {
+          judgeBatchId,
+          status:
+            aggregate.verdict === SubmissionVerdict.SYSTEM_ERROR
+              ? SubmissionStatus.FAILED
+              : SubmissionStatus.COMPLETED,
+          verdict: aggregate.verdict,
+          score: aggregate.score,
+          runtimeMs: aggregate.runtimeMs,
+          memoryKb: aggregate.memoryKb,
+          compilerOutput: trimPreview(aggregate.compilerOutput),
+          stdoutPreview: trimPreview(aggregate.stdoutPreview),
+          stderrPreview: trimPreview(aggregate.stderrPreview),
+          finishedAt,
+        },
+      });
+
+      await syncUserAndProblemStats(tx, submission.userId, submission.problemId);
+      if (submission.contestId) {
+        await syncContestStats(tx, submission.contestId);
+      }
+
+      if (
+        aggregate.verdict === SubmissionVerdict.ACCEPTED &&
+        (submission.userId === submission.problem.createdById ||
+          submission.user.role === UserRole.ADMIN ||
+          submission.user.role === UserRole.MODERATOR)
+      ) {
+        const currentProblem = await tx.problem.findUnique({
+          where: { id: submission.problemId },
+          select: {
+            judgeDataStatus: true,
+            verificationRequiredAt: true,
+          },
+        });
+
+        if (
+          currentProblem &&
+          currentProblem.judgeDataStatus === ProblemJudgeDataStatus.READY &&
+          submission.submittedAt >= currentProblem.verificationRequiredAt
+        ) {
+          await tx.problem.update({
+            where: { id: submission.problemId },
+            data: {
+              verificationStatus: ProblemVerificationStatus.VERIFIED,
+              verifiedAt: finishedAt,
+              verifiedSubmissionId: submission.id,
+            },
+          });
+        }
+      }
+
+      const notification = await tx.notification.create({
+        data: {
+          userId: submission.userId,
+          type: 'SUBMISSION',
+          title: '채점이 완료되었습니다.',
+          body: `제출 ${submission.id}의 결과는 ${aggregate.verdict} 입니다.`,
+          href: `/submissions/${submission.id}`,
+        },
+      });
+
+      await this.redis.publishEvent({
+        type: 'submission.updated',
+        userId: submission.userId,
+        payload: {
+          submissionId: submission.id,
+          verdict: aggregate.verdict,
+          score: aggregate.score,
+          runtimeMs: aggregate.runtimeMs,
+          memoryKb: aggregate.memoryKb,
+        },
+      });
+      await this.redis.publishEvent({
+        type: 'notification.created',
+        userId: submission.userId,
+        payload: notification,
+      });
+    });
+  }
+
+  private resolveLanguageId(languageKey: string) {
+    const value =
+      orchestratorConfig.judge0.languageIds[
+        languageKey as keyof typeof orchestratorConfig.judge0.languageIds
+      ];
+    if (!value) {
+      throw new InternalServerErrorException(`Unsupported language: ${languageKey}`);
+    }
+    return value;
+  }
+
+  private async updateQueueMetrics() {
+    if (!this.queue) {
+      return;
+    }
+
+    const [waiting, active] = await Promise.all([
+      this.queue.getWaitingCount(),
+      this.queue.getActiveCount(),
+    ]);
+    await Promise.all([
+      this.redis.setMetric('oj:judge:queueDepth', waiting + active),
+      this.redis.setMetric(
+        'oj:judge:avgWaitMs',
+        Math.round((waiting / Math.max(active || 1, 1)) * 1000),
+      ),
+    ]);
+  }
+}
+
+function mapJudgeVerdict(
+  statusId: number | undefined,
+  description: string | undefined,
+  stderr?: string | null,
+  compileOutput?: string | null,
+): SubmissionVerdict {
+  if (statusId === 3) {
+    return SubmissionVerdict.ACCEPTED;
+  }
+  if (statusId === 4) {
+    return SubmissionVerdict.WRONG_ANSWER;
+  }
+  if (statusId === 5) {
+    return SubmissionVerdict.TIME_LIMIT_EXCEEDED;
+  }
+  if (statusId === 6 || compileOutput) {
+    return SubmissionVerdict.COMPILATION_ERROR;
+  }
+  if (statusId && [7, 8, 9, 10, 11, 12].includes(statusId)) {
+    if (description?.toLowerCase().includes('memory')) {
+      return SubmissionVerdict.MEMORY_LIMIT_EXCEEDED;
+    }
+    return SubmissionVerdict.RUNTIME_ERROR;
+  }
+  if (stderr?.toLowerCase().includes('memory')) {
+    return SubmissionVerdict.MEMORY_LIMIT_EXCEEDED;
+  }
+  return SubmissionVerdict.SYSTEM_ERROR;
+}
+
+function aggregateVerdict(cases: FinalizedCase[]) {
+  const firstNonAccepted = cases.find(
+    (item) => item.verdict !== SubmissionVerdict.ACCEPTED,
+  );
+  const score = cases.reduce((total, item) => total + item.score, 0);
+  const runtimeMs = Math.max(...cases.map((item) => item.runtimeMs ?? 0), 0);
+  const memoryKb = Math.max(...cases.map((item) => item.memoryKb ?? 0), 0);
+  const compilerOutput = cases.find((item) => item.compilerOutput)?.compilerOutput;
+  const stdoutPreview = cases.find((item) => item.stdoutPreview)?.stdoutPreview;
+  const stderrPreview = cases.find((item) => item.stderrPreview)?.stderrPreview;
+
+  let verdict: SubmissionVerdict = SubmissionVerdict.ACCEPTED;
+  if (firstNonAccepted) {
+    verdict =
+      score > 0 && firstNonAccepted.verdict !== SubmissionVerdict.SYSTEM_ERROR
+        ? SubmissionVerdict.PARTIAL
+        : firstNonAccepted.verdict;
+  }
+
+  return {
+    verdict,
+    score,
+    runtimeMs: runtimeMs || null,
+    memoryKb: memoryKb || null,
+    compilerOutput,
+    stdoutPreview,
+    stderrPreview,
+  };
+}
+
+async function syncUserAndProblemStats(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  problemId: string,
+) {
+  const [acceptedSubmissions, solvedProblems, problemAcceptedCount] =
+    await Promise.all([
+      tx.submission.count({
+        where: {
+          userId,
+          verdict: SubmissionVerdict.ACCEPTED,
+        },
+      }),
+      tx.submission.findMany({
+        where: {
+          userId,
+          verdict: SubmissionVerdict.ACCEPTED,
+        },
+        distinct: ['problemId'],
+        select: {
+          problemId: true,
+        },
+      }),
+      tx.submission.count({
+        where: {
+          problemId,
+          verdict: SubmissionVerdict.ACCEPTED,
+        },
+      }),
+    ]);
+
+  await Promise.all([
+    tx.user.update({
+      where: { id: userId },
+      data: {
+        acceptedCount: acceptedSubmissions,
+        solvedCount: solvedProblems.length,
+      },
+    }),
+    tx.problem.update({
+      where: { id: problemId },
+      data: {
+        acceptedCount: problemAcceptedCount,
+      },
+    }),
+  ]);
+}
+
+async function syncContestStats(
+  tx: Prisma.TransactionClient,
+  contestId: string,
+) {
+  const participants = await tx.contestParticipant.findMany({
+    where: { contestId },
+    select: {
+      userId: true,
+    },
+  });
+
+  for (const participant of participants) {
+    const submissions = await tx.submission.findMany({
+      where: {
+        contestId,
+        userId: participant.userId,
+      },
+      select: {
+        problemId: true,
+        score: true,
+      },
+    });
+
+    const bestByProblem = new Map<string, number>();
+    submissions.forEach((item) => {
+      const current = bestByProblem.get(item.problemId) ?? 0;
+      if (item.score > current) {
+        bestByProblem.set(item.problemId, item.score);
+      }
+    });
+
+    await tx.contestParticipant.update({
+      where: {
+        contestId_userId: {
+          contestId,
+          userId: participant.userId,
+        },
+      },
+      data: {
+        totalScore: Array.from(bestByProblem.values()).reduce(
+          (total, value) => total + value,
+          0,
+        ),
+      },
+    });
+  }
+
+  const ranked = await tx.contestParticipant.findMany({
+    where: { contestId },
+    orderBy: [{ totalScore: 'desc' }, { penalty: 'asc' }, { joinedAt: 'asc' }],
+    select: {
+      userId: true,
+    },
+  });
+
+  for (const [index, participant] of ranked.entries()) {
+    await tx.contestParticipant.update({
+      where: {
+        contestId_userId: {
+          contestId,
+          userId: participant.userId,
+        },
+      },
+      data: {
+        rank: index + 1,
+      },
+    });
+  }
+}
+
+function hashSource(sourceCode: string) {
+  return Buffer.from(sourceCode).toString('base64').slice(0, 64);
+}
+
+function isPendingStatus(
+  statusId: number | undefined,
+  nestedStatusId: number | undefined,
+) {
+  return [statusId, nestedStatusId].some((value) => value === 1 || value === 2);
+}
+
+function trimPreview(value: string | undefined) {
+  if (!value) {
+    return undefined;
+  }
+
+  return value.slice(0, 4000);
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}

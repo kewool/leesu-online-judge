@@ -1,0 +1,1415 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Injectable,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { Type } from 'class-transformer';
+import {
+  JudgeStrategy,
+  ProblemJudgeDataStatus,
+  ProblemVerificationStatus,
+  ProblemVisibility,
+  Prisma,
+  SubmissionVerdict,
+  UserRole,
+} from '@prisma/client';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import JSZip from 'jszip';
+import {
+  CurrentUser,
+  Public,
+  type AuthenticatedUser,
+} from '../common/auth';
+import { MainPrismaService } from '../common/prisma.service';
+import { StorageService } from '../common/storage.service';
+import { getProblemScoring } from './scoring';
+
+type ProblemExampleInput = {
+  input?: string;
+  output?: string;
+  explanation?: string;
+};
+
+class UpsertProblemDto {
+  @IsString()
+  @MaxLength(200)
+  title!: string;
+
+  @IsEnum(JudgeStrategy)
+  judgeStrategy!: JudgeStrategy;
+
+  @IsOptional()
+  @IsString()
+  summary?: string;
+
+  @IsString()
+  statementMd!: string;
+
+  @IsString()
+  inputSpecMd!: string;
+
+  @IsString()
+  outputSpecMd!: string;
+
+  @IsOptional()
+  @IsString()
+  constraintMd?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  constraints?: string[];
+
+  @IsOptional()
+  @IsArray()
+  examples?: ProblemExampleInput[];
+
+  @IsOptional()
+  @IsString()
+  hintMd?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  source?: string;
+
+  @IsInt()
+  @Min(100)
+  timeLimitMs!: number;
+
+  @IsInt()
+  @Min(32768)
+  memoryLimitKb!: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(64)
+  outputLimitKb?: number;
+
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  tags!: string[];
+}
+
+class UpdateProblemDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  title?: string;
+
+  @IsOptional()
+  @IsEnum(ProblemVisibility)
+  visibility?: ProblemVisibility;
+
+  @IsOptional()
+  @IsEnum(JudgeStrategy)
+  judgeStrategy?: JudgeStrategy;
+
+  @IsOptional()
+  @IsString()
+  summary?: string;
+
+  @IsOptional()
+  @IsString()
+  statementMd?: string;
+
+  @IsOptional()
+  @IsString()
+  inputSpecMd?: string;
+
+  @IsOptional()
+  @IsString()
+  outputSpecMd?: string;
+
+  @IsOptional()
+  @IsString()
+  constraintMd?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  constraints?: string[];
+
+  @IsOptional()
+  @IsArray()
+  examples?: ProblemExampleInput[];
+
+  @IsOptional()
+  @IsString()
+  hintMd?: string;
+
+  @IsOptional()
+  @IsString()
+  source?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(100)
+  timeLimitMs?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(32768)
+  memoryLimitKb?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(64)
+  outputLimitKb?: number;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  tags?: string[];
+}
+
+class UpsertProblemNoteDto {
+  @IsString()
+  contentMd!: string;
+}
+
+class VoteProblemDifficultyDto {
+  @IsInt()
+  @Min(0)
+  @Max(28)
+  tierIndex!: number;
+}
+
+class UpsertProblemJudgeCaseDto {
+  @IsString()
+  input!: string;
+
+  @IsString()
+  output!: string;
+
+  @IsInt()
+  @Min(1)
+  score!: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(100)
+  timeLimitMs?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(32768)
+  memoryLimitKb?: number;
+}
+
+class UpsertProblemJudgeDataDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => UpsertProblemJudgeCaseDto)
+  cases!: UpsertProblemJudgeCaseDto[];
+}
+
+@Injectable()
+export class ProblemsService {
+  constructor(
+    private readonly prisma: MainPrismaService,
+    private readonly storage: StorageService,
+  ) {}
+
+  async list(
+    query: Record<string, string | undefined>,
+    user?: AuthenticatedUser,
+  ) {
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
+    const search = query.search?.trim();
+    const tag = query.tag?.trim();
+    const minDifficulty = query.minDifficulty
+      ? Number(query.minDifficulty)
+      : undefined;
+    const maxDifficulty = query.maxDifficulty
+      ? Number(query.maxDifficulty)
+      : undefined;
+    const onlyMine = query.mine === 'true' || query.mine === '1';
+
+    if (onlyMine && !user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const parsedNumber =
+      search && /^\d+$/.test(search) ? Number(search) : undefined;
+
+    const where: Prisma.ProblemWhereInput = {
+      createdById: onlyMine ? user?.sub : undefined,
+      visibility: onlyMine
+        ? undefined
+        : user &&
+            (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)
+          ? undefined
+          : ProblemVisibility.PUBLIC,
+      OR: search
+        ? [
+            {
+              title: {
+                contains: search,
+                mode: 'insensitive',
+              },
+            },
+            ...(parsedNumber !== undefined
+              ? [
+                  {
+                    number: parsedNumber,
+                  },
+                ]
+              : []),
+          ]
+        : undefined,
+      difficulty:
+        minDifficulty !== undefined || maxDifficulty !== undefined
+          ? {
+              gte: minDifficulty,
+              lte: maxDifficulty,
+            }
+          : undefined,
+      tags: tag
+        ? {
+            some: {
+              tag: {
+                slug: tag,
+              },
+            },
+          }
+        : undefined,
+    };
+
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.problem.findMany({
+        where,
+        orderBy: onlyMine ? [{ updatedAt: 'desc' }] : [{ number: 'asc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: {
+          createdBy: {
+            select: {
+              id: true,
+              handle: true,
+              displayName: true,
+            },
+          },
+          tags: {
+            include: { tag: true },
+          },
+        },
+      }),
+      this.prisma.problem.count({ where }),
+    ]);
+
+    return {
+      items: items.map((problem) => serializeProblem(problem, user)),
+      pagination: {
+        page,
+        pageSize,
+        total,
+      },
+    };
+  }
+
+  async detail(problemNumber: number, user?: AuthenticatedUser) {
+    const problem = await this.getAccessibleProblem(problemNumber, user);
+    const viewerState = await this.getDifficultyVoteState(problem.id, user);
+
+    return {
+      problem: {
+        ...serializeProblem(problem, user),
+        ...viewerState,
+      },
+    };
+  }
+
+  async listTags() {
+    const tags = await this.prisma.problemTag.findMany({
+      orderBy: { name: 'asc' },
+    });
+
+    return { items: tags };
+  }
+
+  async create(actor: AuthenticatedUser | undefined, dto: UpsertProblemDto) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const latest = await this.prisma.problem.findFirst({
+      orderBy: {
+        number: 'desc',
+      },
+      select: {
+        number: true,
+      },
+    });
+
+    const nextNumber = (latest?.number ?? 0) + 1;
+    const storage = resolveProblemStorage(nextNumber);
+
+    const problem = await this.prisma.problem.create({
+      data: {
+        number: nextNumber,
+        title: dto.title,
+        difficulty: 0,
+        visibility: ProblemVisibility.DRAFT,
+        judgeDataStatus: ProblemJudgeDataStatus.EMPTY,
+        verificationStatus: ProblemVerificationStatus.PENDING,
+        judgeStrategy: dto.judgeStrategy,
+        summary: dto.summary,
+        statementMd: dto.statementMd,
+        inputSpecMd: dto.inputSpecMd,
+        outputSpecMd: dto.outputSpecMd,
+        constraintMd: dto.constraintMd,
+        constraints: dto.constraints ?? [],
+        examplesJson: normalizeExamples(dto.examples),
+        hintMd: dto.hintMd,
+        source: dto.source,
+        timeLimitMs: dto.timeLimitMs,
+        memoryLimitKb: dto.memoryLimitKb,
+        outputLimitKb: dto.outputLimitKb ?? 1024,
+        bundleManifestKey: storage.bundleManifestKey,
+        testcaseBundleKey: storage.testcaseBundleKey,
+        assetPrefix: storage.assetPrefix,
+        createdById: actor.sub,
+        tags: {
+          create: dto.tags.map((tag) => ({
+            tag: {
+              connectOrCreate: {
+                where: { slug: slugifyTag(tag) },
+                create: {
+                  slug: slugifyTag(tag),
+                  name: tag,
+                },
+              },
+            },
+          })),
+        },
+      },
+      include: {
+        createdBy: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+        tags: {
+          include: { tag: true },
+        },
+      },
+    });
+
+    return { problem: serializeProblem(problem, actor) };
+  }
+
+  async update(
+    problemNumber: number,
+    actor: AuthenticatedUser | undefined,
+    dto: UpdateProblemDto,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const existing = await this.prisma.problem.findUnique({
+      where: { number: problemNumber },
+      select: {
+        id: true,
+        createdById: true,
+        visibility: true,
+        judgeDataStatus: true,
+        verificationStatus: true,
+        judgeStrategy: true,
+        summary: true,
+        statementMd: true,
+        inputSpecMd: true,
+        outputSpecMd: true,
+        constraintMd: true,
+        constraints: true,
+        examplesJson: true,
+        hintMd: true,
+        source: true,
+        timeLimitMs: true,
+        memoryLimitKb: true,
+        outputLimitKb: true,
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    const canManage =
+      existing.createdById === actor.sub ||
+      actor.role === UserRole.ADMIN ||
+      actor.role === UserRole.MODERATOR;
+
+    if (!canManage) {
+      throw new ForbiddenException(
+        'You do not have permission to update this problem.',
+      );
+    }
+
+    if (dto.title !== undefined) {
+      throw new BadRequestException(
+        'Problem title cannot be changed after creation.',
+      );
+    }
+
+    const invalidatesVerification = doesProblemUpdateInvalidateVerification(
+      existing,
+      dto,
+    );
+
+    if (dto.visibility !== undefined) {
+      assertSupportedProblemVisibility(dto.visibility);
+      if (
+        dto.visibility === ProblemVisibility.PUBLIC &&
+        existing.judgeDataStatus !== ProblemJudgeDataStatus.READY
+      ) {
+        throw new BadRequestException(
+          'Problem can be published only after judge data is ready.',
+        );
+      }
+      if (
+        dto.visibility === ProblemVisibility.PUBLIC &&
+        (invalidatesVerification ||
+          existing.verificationStatus !== ProblemVerificationStatus.VERIFIED)
+      ) {
+        throw new BadRequestException(
+          'Problem can be published only after a verification submission is accepted.',
+        );
+      }
+    }
+
+    const nextVisibility =
+      invalidatesVerification && existing.visibility === ProblemVisibility.PUBLIC
+        ? ProblemVisibility.DRAFT
+        : dto.visibility;
+
+    const tagsUpdate =
+      dto.tags === undefined
+        ? undefined
+        : {
+            deleteMany: {},
+            create: dto.tags.map((tag) => ({
+              tag: {
+                connectOrCreate: {
+                  where: { slug: slugifyTag(tag) },
+                  create: {
+                    slug: slugifyTag(tag),
+                    name: tag,
+                  },
+                },
+              },
+            })),
+          };
+
+    const problem = await this.prisma.problem.update({
+      where: { id: existing.id },
+      data: {
+        visibility: nextVisibility,
+        verificationStatus: invalidatesVerification
+          ? ProblemVerificationStatus.PENDING
+          : undefined,
+        verificationRequiredAt: invalidatesVerification ? new Date() : undefined,
+        verifiedAt: invalidatesVerification ? null : undefined,
+        verifiedSubmissionId: invalidatesVerification ? null : undefined,
+        judgeStrategy: dto.judgeStrategy,
+        summary: dto.summary,
+        statementMd: dto.statementMd,
+        inputSpecMd: dto.inputSpecMd,
+        outputSpecMd: dto.outputSpecMd,
+        constraintMd: dto.constraintMd,
+        constraints: dto.constraints,
+        examplesJson:
+          dto.examples === undefined
+            ? undefined
+            : normalizeExamples(dto.examples),
+        hintMd: dto.hintMd,
+        source: dto.source,
+        timeLimitMs: dto.timeLimitMs,
+        memoryLimitKb: dto.memoryLimitKb,
+        outputLimitKb: dto.outputLimitKb,
+        tags: tagsUpdate,
+      },
+      include: {
+        createdBy: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+        tags: {
+          include: { tag: true },
+        },
+      },
+    });
+
+    return { problem: serializeProblem(problem, actor) };
+  }
+
+  async getJudgeData(
+    problemNumber: number,
+    actor: AuthenticatedUser | undefined,
+  ) {
+    const problem = await this.getManageableProblem(problemNumber, actor);
+    let cases: JudgeEditorCase[] = [];
+
+    try {
+      const manifest =
+        await this.storage.getProblemJson<StoredProblemManifest>(
+          problem.bundleManifestKey,
+        );
+      cases = await Promise.all(
+        manifest.cases.map(async (testcase) => ({
+          input: await this.storage.getProblemText(testcase.inputKey),
+          output: testcase.outputKey
+            ? await this.storage.getProblemText(testcase.outputKey)
+            : '',
+          score: testcase.score,
+          timeLimitMs: testcase.timeLimitMs,
+          memoryLimitKb: testcase.memoryLimitKb,
+        })),
+      );
+    } catch (error) {
+      if (!(error instanceof NotFoundException)) {
+        throw error;
+      }
+    }
+
+    return {
+      judgeData: {
+        status: problem.judgeDataStatus,
+        strategy: problem.judgeStrategy,
+        cases,
+      },
+    };
+  }
+
+  async upsertJudgeData(
+    problemNumber: number,
+    actor: AuthenticatedUser | undefined,
+    dto: UpsertProblemJudgeDataDto,
+  ) {
+    const problem = await this.getManageableProblem(problemNumber, actor);
+
+    if (problem.judgeStrategy !== JudgeStrategy.STANDARD) {
+      throw new BadRequestException(
+        'Only standard judging is supported in the current judge-data editor.',
+      );
+    }
+
+    const cases = normalizeJudgeCases(problem.number, dto.cases);
+    const manifest = buildStoredProblemManifest(
+      problem.number,
+      problem.judgeStrategy,
+      cases,
+    );
+    const bundle = await buildProblemBundle(manifest, cases);
+
+    await Promise.all([
+      this.storage.putProblemText(
+        problem.bundleManifestKey,
+        JSON.stringify(manifest, null, 2),
+        'application/json; charset=utf-8',
+      ),
+      this.storage.putProblemBuffer(
+        problem.testcaseBundleKey,
+        bundle,
+        'application/zip',
+      ),
+      ...cases.flatMap((testcase) => [
+        this.storage.putProblemText(
+          testcase.inputKey,
+          testcase.input,
+        ),
+        this.storage.putProblemText(
+          testcase.outputKey,
+          testcase.output,
+        ),
+      ]),
+    ]);
+
+    const updated = await this.prisma.problem.update({
+      where: { id: problem.id },
+      data: {
+        judgeDataStatus: ProblemJudgeDataStatus.READY,
+        verificationStatus: ProblemVerificationStatus.PENDING,
+        verificationRequiredAt: new Date(),
+        verifiedAt: null,
+        verifiedSubmissionId: null,
+        visibility:
+          problem.visibility === ProblemVisibility.PUBLIC
+            ? ProblemVisibility.DRAFT
+            : undefined,
+      },
+      include: {
+        createdBy: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+        tags: {
+          include: { tag: true },
+        },
+      },
+    });
+
+    return {
+      problem: serializeProblem(updated, actor),
+      judgeData: {
+        status: ProblemJudgeDataStatus.READY,
+        strategy: problem.judgeStrategy,
+        cases: cases.map(({ inputKey: _inputKey, outputKey: _outputKey, ...rest }) => rest),
+      },
+    };
+  }
+
+  async voteDifficulty(
+    problemNumber: number,
+    user: AuthenticatedUser | undefined,
+    dto: VoteProblemDifficultyDto,
+  ) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const problem = await this.getAccessibleProblem(problemNumber, user);
+    const solved = await this.prisma.submission.findFirst({
+      where: {
+        problemId: problem.id,
+        userId: user.sub,
+        verdict: SubmissionVerdict.ACCEPTED,
+      },
+      select: { id: true },
+    });
+
+    if (!solved) {
+      throw new ForbiddenException(
+        'You can vote on difficulty only after solving the problem.',
+      );
+    }
+
+    const summary = await this.prisma.$transaction(async (tx) => {
+      await tx.problemDifficultyVote.upsert({
+        where: {
+          userId_problemId: {
+            userId: user.sub,
+            problemId: problem.id,
+          },
+        },
+        update: {
+          tierIndex: dto.tierIndex,
+        },
+        create: {
+          userId: user.sub,
+          problemId: problem.id,
+          tierIndex: dto.tierIndex,
+        },
+      });
+
+      const aggregate = await tx.problemDifficultyVote.aggregate({
+        where: { problemId: problem.id },
+        _avg: { tierIndex: true },
+        _count: { _all: true },
+      });
+      const averageValue =
+        aggregate._avg.tierIndex === null
+          ? null
+          : Number(aggregate._avg.tierIndex);
+
+      const roundedDifficulty = Math.max(
+        0,
+        Math.min(28, Math.round(averageValue ?? 0)),
+      );
+
+      await tx.problem.update({
+        where: { id: problem.id },
+        data: { difficulty: roundedDifficulty },
+      });
+
+      return {
+        difficulty: roundedDifficulty,
+        voteCount: aggregate._count._all,
+        average: averageValue === null ? null : Number(averageValue.toFixed(2)),
+      };
+    });
+
+    const scoring = getProblemScoring(summary.difficulty);
+
+    return {
+      problem: {
+        ...serializeProblem(
+          {
+            ...problem,
+            difficulty: summary.difficulty,
+          },
+          user,
+        ),
+        difficultyVoteCount: summary.voteCount,
+        difficultyVoteAverage: summary.average,
+        viewerDifficultyVote: dto.tierIndex,
+        canVoteDifficulty: true,
+      },
+      vote: {
+        tierIndex: dto.tierIndex,
+        problemTier: scoring.problemTier,
+        problemTierGroup: scoring.problemTierGroup,
+        problemScore: scoring.problemScore,
+        difficultyVoteCount: summary.voteCount,
+        difficultyVoteAverage: summary.average,
+      },
+    };
+  }
+
+  async getNote(problemNumber: number, user: AuthenticatedUser | undefined) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const problem = await this.getAccessibleProblem(problemNumber, user);
+    const note = await this.prisma.problemNote.findUnique({
+      where: {
+        userId_problemId: {
+          userId: user.sub,
+          problemId: problem.id,
+        },
+      },
+    });
+
+    return {
+      note: note
+        ? {
+            contentMd: note.contentMd,
+            createdAt: note.createdAt,
+            updatedAt: note.updatedAt,
+          }
+        : null,
+    };
+  }
+
+  async upsertNote(
+    problemNumber: number,
+    user: AuthenticatedUser | undefined,
+    dto: UpsertProblemNoteDto,
+  ) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const problem = await this.getAccessibleProblem(problemNumber, user);
+    const note = await this.prisma.problemNote.upsert({
+      where: {
+        userId_problemId: {
+          userId: user.sub,
+          problemId: problem.id,
+        },
+      },
+      update: {
+        contentMd: dto.contentMd,
+      },
+      create: {
+        userId: user.sub,
+        problemId: problem.id,
+        contentMd: dto.contentMd,
+      },
+    });
+
+    return {
+      note: {
+        contentMd: note.contentMd,
+        createdAt: note.createdAt,
+        updatedAt: note.updatedAt,
+      },
+    };
+  }
+
+  async deleteNote(problemNumber: number, user: AuthenticatedUser | undefined) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const problem = await this.getAccessibleProblem(problemNumber, user);
+    await this.prisma.problemNote.deleteMany({
+      where: {
+        userId: user.sub,
+        problemId: problem.id,
+      },
+    });
+
+    return { deleted: true };
+  }
+
+  private async getDifficultyVoteState(
+    problemId: string,
+    user?: AuthenticatedUser,
+  ) {
+    const [aggregate, viewerVote, solved] = await Promise.all([
+      this.prisma.problemDifficultyVote.aggregate({
+        where: { problemId },
+        _avg: { tierIndex: true },
+        _count: { _all: true },
+      }),
+      user
+        ? this.prisma.problemDifficultyVote.findUnique({
+            where: {
+              userId_problemId: {
+                userId: user.sub,
+                problemId,
+              },
+            },
+            select: { tierIndex: true },
+          })
+        : null,
+      user
+        ? this.prisma.submission.findFirst({
+            where: {
+              problemId,
+              userId: user.sub,
+              verdict: SubmissionVerdict.ACCEPTED,
+            },
+            select: { id: true },
+          })
+        : null,
+    ]);
+    const averageValue =
+      aggregate._avg.tierIndex === null
+        ? null
+        : Number(aggregate._avg.tierIndex);
+
+    return {
+      difficultyVoteCount: aggregate._count._all,
+      difficultyVoteAverage:
+        averageValue === null ? null : Number(averageValue.toFixed(2)),
+      viewerDifficultyVote: viewerVote?.tierIndex ?? null,
+      canVoteDifficulty: !!solved,
+    };
+  }
+
+  private async getManageableProblem(
+    problemNumber: number,
+    actor: AuthenticatedUser | undefined,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const problem = await this.prisma.problem.findUnique({
+      where: { number: problemNumber },
+      select: {
+        id: true,
+        number: true,
+        createdById: true,
+        visibility: true,
+        judgeDataStatus: true,
+        verificationStatus: true,
+        judgeStrategy: true,
+        bundleManifestKey: true,
+        testcaseBundleKey: true,
+      },
+    });
+
+    if (!problem) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    const canManage =
+      problem.createdById === actor.sub ||
+      actor.role === UserRole.ADMIN ||
+      actor.role === UserRole.MODERATOR;
+
+    if (!canManage) {
+      throw new ForbiddenException(
+        'You do not have permission to manage this problem.',
+      );
+    }
+
+    return problem;
+  }
+
+  private async getAccessibleProblem(
+    problemNumber: number,
+    user?: AuthenticatedUser,
+  ) {
+    const problem = await this.prisma.problem.findUnique({
+      where: { number: problemNumber },
+      include: {
+        createdBy: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+        tags: {
+          include: { tag: true },
+        },
+      },
+    });
+
+    if (!problem) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    if (
+      problem.visibility !== ProblemVisibility.PUBLIC &&
+      (!user ||
+        (problem.createdById !== user.sub &&
+          user.role !== UserRole.ADMIN &&
+          user.role !== UserRole.MODERATOR))
+    ) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    return problem;
+  }
+}
+
+@Controller()
+export class ProblemsController {
+  constructor(private readonly problemsService: ProblemsService) {}
+
+  @Public()
+  @Get('problems')
+  async list(
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.list(query, user);
+  }
+
+  @Public()
+  @Get('problems/:number')
+  async detail(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.detail(parseProblemNumber(numberParam), user);
+  }
+
+  @Post('problems/:number/difficulty-vote')
+  async voteDifficulty(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: VoteProblemDifficultyDto,
+  ) {
+    return this.problemsService.voteDifficulty(
+      parseProblemNumber(numberParam),
+      user,
+      dto,
+    );
+  }
+
+  @Get('problems/:number/judge-data')
+  async getJudgeData(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.getJudgeData(
+      parseProblemNumber(numberParam),
+      user,
+    );
+  }
+
+  @Patch('problems/:number/judge-data')
+  async upsertJudgeData(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpsertProblemJudgeDataDto,
+  ) {
+    return this.problemsService.upsertJudgeData(
+      parseProblemNumber(numberParam),
+      user,
+      dto,
+    );
+  }
+
+  @Get('problems/:number/note')
+  async getNote(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.getNote(parseProblemNumber(numberParam), user);
+  }
+
+  @Patch('problems/:number/note')
+  async upsertNote(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpsertProblemNoteDto,
+  ) {
+    return this.problemsService.upsertNote(
+      parseProblemNumber(numberParam),
+      user,
+      dto,
+    );
+  }
+
+  @Delete('problems/:number/note')
+  async deleteNote(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.deleteNote(
+      parseProblemNumber(numberParam),
+      user,
+    );
+  }
+
+  @Public()
+  @Get('problem-tags')
+  async listTags() {
+    return this.problemsService.listTags();
+  }
+
+  @Post('problems')
+  async create(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpsertProblemDto,
+  ) {
+    return this.problemsService.create(user, dto);
+  }
+
+  @Patch('problems/:number')
+  async update(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateProblemDto,
+  ) {
+    return this.problemsService.update(
+      parseProblemNumber(numberParam),
+      user,
+      dto,
+    );
+  }
+}
+
+function serializeProblem(
+  problem: {
+    id: string;
+    number: number;
+    createdById: string;
+    title: string;
+    difficulty: number;
+    visibility: ProblemVisibility;
+    judgeDataStatus: ProblemJudgeDataStatus;
+    verificationStatus: ProblemVerificationStatus;
+    verifiedAt: Date | null;
+    verifiedSubmissionId: string | null;
+    judgeStrategy: JudgeStrategy;
+    summary: string | null;
+    statementMd: string;
+    inputSpecMd: string;
+    outputSpecMd: string;
+    constraintMd: string | null;
+    constraints: string[];
+    examplesJson?: Prisma.JsonValue | null;
+    hintMd: string | null;
+    source: string | null;
+    timeLimitMs: number;
+    memoryLimitKb: number;
+    outputLimitKb: number;
+    acceptedCount: number;
+    submissionCount: number;
+    createdAt: Date;
+    updatedAt: Date;
+    createdBy?: { id: string; handle: string; displayName: string } | null;
+    tags: Array<{ tag: { slug: string; name: string; color: string } }>;
+  },
+  user?: AuthenticatedUser,
+) {
+  const examples = normalizeExamples(problem.examplesJson);
+  const scoring = getProblemScoring(problem.difficulty);
+
+  return {
+    id: problem.id,
+    number: problem.number,
+    title: problem.title,
+    difficulty: problem.difficulty,
+    problemTier: scoring.problemTier,
+    problemTierGroup: scoring.problemTierGroup,
+    problemScore: scoring.problemScore,
+    visibility: problem.visibility,
+    judgeDataStatus: problem.judgeDataStatus,
+    verificationStatus: problem.verificationStatus,
+    verifiedAt: problem.verifiedAt,
+    judgeStrategy: problem.judgeStrategy,
+    summary: problem.summary,
+    description: problem.statementMd,
+    inputDescription: problem.inputSpecMd,
+    outputDescription: problem.outputSpecMd,
+    statementMd: problem.statementMd,
+    inputSpecMd: problem.inputSpecMd,
+    outputSpecMd: problem.outputSpecMd,
+    constraintMd: problem.constraintMd,
+    constraints: problem.constraints,
+    categories: problem.tags.map(({ tag }) => tag.name),
+    examples,
+    hintMd: problem.hintMd,
+    source: problem.source,
+    timeLimitMs: problem.timeLimitMs,
+    memoryLimitKb: problem.memoryLimitKb,
+    timeLimit:
+      problem.timeLimitMs % 1000 === 0
+        ? `${problem.timeLimitMs / 1000}초`
+        : `${problem.timeLimitMs}ms`,
+    memoryLimit: `${Math.floor(problem.memoryLimitKb / 1024)}MB`,
+    outputLimitKb: problem.outputLimitKb,
+    acceptedCount: problem.acceptedCount,
+    submissionCount: problem.submissionCount,
+    createdAt: problem.createdAt,
+    updatedAt: problem.updatedAt,
+    createdBy: problem.createdBy,
+    canEdit:
+      !!user &&
+      (problem.createdById === user.sub ||
+        user.role === UserRole.ADMIN ||
+        user.role === UserRole.MODERATOR),
+    tags: problem.tags.map(({ tag }) => tag),
+  };
+}
+
+function parseProblemNumber(value: string) {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new NotFoundException('Problem does not exist.');
+  }
+  return parsed;
+}
+
+function normalizeExamples(
+  value: Prisma.JsonValue | ProblemExampleInput[] | undefined | null,
+) {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      return [];
+    }
+
+    const candidate = entry as Record<string, unknown>;
+    const input = typeof candidate.input === 'string' ? candidate.input : '';
+    const output = typeof candidate.output === 'string' ? candidate.output : '';
+    const explanation =
+      typeof candidate.explanation === 'string'
+        ? candidate.explanation
+        : undefined;
+
+    return [{ input, output, explanation }];
+  });
+}
+
+function doesProblemUpdateInvalidateVerification(
+  existing: {
+    judgeStrategy: JudgeStrategy;
+    summary: string | null;
+    statementMd: string;
+    inputSpecMd: string;
+    outputSpecMd: string;
+    constraintMd: string | null;
+    constraints: string[];
+    examplesJson?: Prisma.JsonValue | null;
+    hintMd: string | null;
+    source: string | null;
+    timeLimitMs: number;
+    memoryLimitKb: number;
+    outputLimitKb: number;
+  },
+  dto: UpdateProblemDto,
+) {
+  return (
+    hasChangedValue(dto.judgeStrategy, existing.judgeStrategy) ||
+    hasChangedNullableString(dto.summary, existing.summary) ||
+    hasChangedValue(dto.statementMd, existing.statementMd) ||
+    hasChangedValue(dto.inputSpecMd, existing.inputSpecMd) ||
+    hasChangedValue(dto.outputSpecMd, existing.outputSpecMd) ||
+    hasChangedNullableString(dto.constraintMd, existing.constraintMd) ||
+    hasChangedStringArray(dto.constraints, existing.constraints) ||
+    hasChangedExamples(dto.examples, existing.examplesJson) ||
+    hasChangedNullableString(dto.hintMd, existing.hintMd) ||
+    hasChangedNullableString(dto.source, existing.source) ||
+    hasChangedValue(dto.timeLimitMs, existing.timeLimitMs) ||
+    hasChangedValue(dto.memoryLimitKb, existing.memoryLimitKb) ||
+    hasChangedValue(dto.outputLimitKb, existing.outputLimitKb)
+  );
+}
+
+function hasChangedValue<T>(nextValue: T | undefined, currentValue: T) {
+  return nextValue !== undefined && nextValue !== currentValue;
+}
+
+function hasChangedNullableString(
+  nextValue: string | undefined,
+  currentValue: string | null,
+) {
+  return nextValue !== undefined && nextValue !== (currentValue ?? undefined);
+}
+
+function hasChangedStringArray(
+  nextValue: string[] | undefined,
+  currentValue: string[],
+) {
+  if (nextValue === undefined) {
+    return false;
+  }
+
+  return JSON.stringify(nextValue) !== JSON.stringify(currentValue);
+}
+
+function hasChangedExamples(
+  nextValue: ProblemExampleInput[] | undefined,
+  currentValue: Prisma.JsonValue | null | undefined,
+) {
+  if (nextValue === undefined) {
+    return false;
+  }
+
+  return (
+    JSON.stringify(normalizeExamples(nextValue)) !==
+    JSON.stringify(normalizeExamples(currentValue))
+  );
+}
+
+function slugifyTag(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9가-힣]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function resolveProblemStorage(problemNumber: number) {
+  const baseKey = `problems/${problemNumber}`;
+
+  return {
+    bundleManifestKey: `${baseKey}/manifest.json`,
+    testcaseBundleKey: `${baseKey}/bundle.zip`,
+    assetPrefix: `assets/${baseKey}`,
+  };
+}
+
+function assertSupportedProblemVisibility(visibility: ProblemVisibility) {
+  if (
+    visibility !== ProblemVisibility.DRAFT &&
+    visibility !== ProblemVisibility.PUBLIC
+  ) {
+    throw new BadRequestException(
+      '문제는 비공개 초안 또는 공개만 사용할 수 있습니다.',
+    );
+  }
+}
+
+type JudgeEditorCase = {
+  input: string;
+  output: string;
+  score: number;
+  timeLimitMs?: number;
+  memoryLimitKb?: number;
+};
+
+type StoredProblemManifest = {
+  version: number;
+  strategy: JudgeStrategy;
+  cases: Array<{
+    index: number;
+    inputKey: string;
+    outputKey: string;
+    score: number;
+    timeLimitMs?: number;
+    memoryLimitKb?: number;
+  }>;
+};
+
+type StoredJudgeCase = JudgeEditorCase & {
+  index: number;
+  inputKey: string;
+  outputKey: string;
+};
+
+function normalizeJudgeCases(
+  problemNumber: number,
+  cases: UpsertProblemJudgeCaseDto[],
+): StoredJudgeCase[] {
+  return cases.map((testcase, index) => ({
+    index: index + 1,
+    input: testcase.input ?? '',
+    output: testcase.output ?? '',
+    score: testcase.score,
+    timeLimitMs: testcase.timeLimitMs,
+    memoryLimitKb: testcase.memoryLimitKb,
+    inputKey: `problems/${problemNumber}/cases/${index + 1}.in`,
+    outputKey: `problems/${problemNumber}/cases/${index + 1}.out`,
+  }));
+}
+
+function buildStoredProblemManifest(
+  problemNumber: number,
+  strategy: JudgeStrategy,
+  cases: StoredJudgeCase[],
+): StoredProblemManifest {
+  return {
+    version: 1,
+    strategy,
+    cases: cases.map((testcase) => ({
+      index: testcase.index,
+      inputKey: testcase.inputKey,
+      outputKey: testcase.outputKey,
+      score: testcase.score,
+      timeLimitMs: testcase.timeLimitMs,
+      memoryLimitKb: testcase.memoryLimitKb,
+    })),
+  };
+}
+
+async function buildProblemBundle(
+  manifest: StoredProblemManifest,
+  cases: StoredJudgeCase[],
+) {
+  const bundle = new JSZip();
+  bundle.file('manifest.json', JSON.stringify(manifest, null, 2));
+
+  for (const testcase of cases) {
+    bundle.file(`cases/${testcase.index}.in`, testcase.input);
+    bundle.file(`cases/${testcase.index}.out`, testcase.output);
+  }
+
+  return bundle.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+  });
+}

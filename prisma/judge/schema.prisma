@@ -1,0 +1,87 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../packages/generated/judge-client"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("JUDGE_DATABASE_URL")
+}
+
+enum JudgeBatchState {
+  PENDING
+  DISPATCHING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum JudgeExecutionStage {
+  PROGRAM
+  CHECKER
+}
+
+enum JudgeExecutionState {
+  PENDING
+  SENT
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model JudgeBatch {
+  id                String             @id @default(cuid())
+  submissionId      String             @unique
+  problemNumber     Int
+  strategy          String
+  state             JudgeBatchState    @default(PENDING)
+  pollAttempts      Int                @default(0)
+  callbackDelivered Boolean            @default(false)
+  manifestSnapshot  Json
+  errorMessage      String?            @db.Text
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  executions        JudgeExecution[]
+
+  @@index([state, createdAt])
+}
+
+model JudgeExecution {
+  id                String              @id @default(cuid())
+  batchId           String
+  caseIndex         Int
+  stage             JudgeExecutionStage
+  state             JudgeExecutionState @default(PENDING)
+  languageKey       String
+  token             String?             @unique
+  statusId          Int?
+  statusDescription String?
+  sourceHash        String?
+  stdinKey          String?
+  expectedKey       String?
+  actualOutputKey   String?
+  additionalFilesKey String?
+  checkerMessage    String?             @db.Text
+  stdout            String?             @db.Text
+  stderr            String?             @db.Text
+  compileOutput     String?             @db.Text
+  timeSeconds       Float?
+  memoryKb          Int?
+  exitCode          Int?
+  exitSignal        Int?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  batch             JudgeBatch          @relation(fields: [batchId], references: [id], onDelete: Cascade)
+
+  @@unique([batchId, caseIndex, stage])
+  @@index([state, updatedAt])
+}
+
+model JudgeCallbackEvent {
+  id          String   @id @default(cuid())
+  token       String
+  payload     Json
+  createdAt   DateTime @default(now())
+
+  @@index([token, createdAt])
+}

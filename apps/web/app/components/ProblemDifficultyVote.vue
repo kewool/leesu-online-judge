@@ -1,0 +1,167 @@
+<script setup lang="ts">
+import { ChevronLeft, ChevronRight, GripHorizontal, Vote } from 'lucide-vue-next'
+
+const props = defineProps<{
+  problemNumber: number
+  currentTier: string
+  voteCount: number
+  initialVote?: number | null
+  canVote: boolean
+}>()
+
+const emit = defineEmits<{
+  updated: [problem: any]
+}>()
+
+const { getTierClass, getProblemTierMeta, problemTierScale } = useUi()
+
+const selectedIndex = ref(0)
+const isSaving = ref(false)
+const message = ref('')
+
+watchEffect(() => {
+  selectedIndex.value = props.initialVote ?? getProblemTierMeta(props.currentTier).index
+})
+
+const selectedTier = computed(() => getProblemTierMeta(selectedIndex.value))
+const hasChanged = computed(() => {
+  if (props.initialVote === null || props.initialVote === undefined) {
+    return true
+  }
+
+  return props.initialVote !== selectedIndex.value
+})
+
+function move(delta: number) {
+  selectedIndex.value = Math.min(
+    problemTierScale.length - 1,
+    Math.max(0, selectedIndex.value + delta),
+  )
+}
+
+async function submitVote() {
+  if (!props.canVote || isSaving.value) return
+
+  isSaving.value = true
+  message.value = ''
+
+  try {
+    const response = await useApi<any>(`/problems/${props.problemNumber}/difficulty-vote`, {
+      method: 'POST',
+      body: {
+        tierIndex: selectedIndex.value,
+      },
+    })
+
+    message.value = '난이도 투표가 반영되었습니다.'
+    emit('updated', response.problem)
+  } catch (error: any) {
+    message.value = error?.data?.message ?? '난이도 투표를 저장하지 못했습니다.'
+  } finally {
+    isSaving.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="ui-card">
+    <div class="ui-card-header">
+      <div class="ui-card-title flex items-center gap-2">
+        <Vote class="h-5 w-5" />
+        난이도 투표
+      </div>
+      <div class="ui-card-description">
+        {{ currentTier }}
+        <template v-if="voteCount > 0"> · 투표 {{ voteCount }}개</template>
+      </div>
+    </div>
+
+    <div class="ui-card-content space-y-4">
+      <div class="flex items-center justify-center">
+        <div
+          :class="[
+            'flex h-20 w-20 flex-col items-center justify-center rounded-full border text-center',
+            getTierClass(selectedTier.label),
+          ]"
+        >
+          <span class="text-xs font-semibold">{{ selectedTier.family }}</span>
+          <span class="text-sm font-bold">{{ selectedTier.label.replace(`${selectedTier.family} `, '') }}</span>
+        </div>
+      </div>
+
+      <div class="text-center">
+        <div class="text-lg font-semibold">{{ selectedTier.label }}</div>
+      </div>
+
+      <div class="space-y-3">
+        <div class="flex items-center gap-3">
+          <button
+            type="button"
+            class="ui-button ui-button-outline ui-button-size-sm"
+            :disabled="!canVote || isSaving || selectedIndex === 0"
+            @click="move(-1)"
+          >
+            <ChevronLeft class="h-4 w-4" />
+          </button>
+
+          <div class="flex-1">
+            <div class="mb-2 flex items-center justify-center text-muted-foreground">
+              <GripHorizontal class="h-4 w-4" />
+            </div>
+            <input
+              v-model.number="selectedIndex"
+              type="range"
+              min="0"
+              max="28"
+              step="1"
+              class="h-2 w-full cursor-pointer accent-foreground"
+              :disabled="!canVote || isSaving"
+            />
+            <div class="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+              <span>Bronze 5</span>
+              <span>Diamond 1</span>
+              <span>Eternity</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class="ui-button ui-button-outline ui-button-size-sm"
+            :disabled="!canVote || isSaving || selectedIndex === problemTierScale.length - 1"
+            @click="move(1)"
+          >
+            <ChevronRight class="h-4 w-4" />
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+          <span>현재 집계: {{ currentTier }}</span>
+          <span v-if="initialVote !== null && initialVote !== undefined">
+            내 투표: {{ getProblemTierMeta(initialVote).label }}
+          </span>
+        </div>
+      </div>
+
+      <div v-if="message" class="text-sm" :class="message.includes('반영') ? 'text-green-600' : 'text-destructive'">
+        {{ message }}
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p v-if="!canVote" class="text-sm text-muted-foreground">
+          정답을 받은 뒤 투표할 수 있습니다.
+        </p>
+        <p v-else class="text-sm text-muted-foreground">
+          체감 난이도를 선택하세요.
+        </p>
+        <button
+          type="button"
+          class="ui-button ui-button-default ui-button-size-sm"
+          :disabled="!canVote || isSaving || !hasChanged"
+          @click="submitVote"
+        >
+          {{ isSaving ? '저장 중...' : '투표 반영' }}
+        </button>
+      </div>
+    </div>
+  </div>
+</template>

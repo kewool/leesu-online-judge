@@ -1,0 +1,749 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Injectable,
+  NotFoundException,
+  Param,
+  Patch,
+  Query,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { UserRole } from '@prisma/client';
+import {
+  IsBoolean,
+  IsEnum,
+  IsInt,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import {
+  CurrentUser,
+  Public,
+  Roles,
+  type AuthenticatedUser,
+} from '../common/auth';
+import { MainPrismaService } from '../common/prisma.service';
+import {
+  type RestrictionScope,
+  getRestrictionSnapshot,
+} from '../common/restrictions';
+
+class UpdateProfileDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  displayName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  bio?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  school?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2)
+  countryCode?: string;
+}
+
+class UpdateSettingsDto {
+  @IsOptional()
+  @IsBoolean()
+  emailNotificationsEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  submissionAlertsEnabled?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(16)
+  locale?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  preferredLanguage?: string;
+}
+
+class UpdateUserRoleDto {
+  @IsEnum(UserRole)
+  role!: UserRole;
+}
+
+class UpdateUserRestrictionDto {
+  @IsBoolean()
+  active!: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  durationSeconds?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  reason?: string;
+}
+
+@Injectable()
+export class UsersService {
+  constructor(private readonly prisma: MainPrismaService) {}
+
+  async getProfile(handle: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { handle },
+      select: {
+        id: true,
+        handle: true,
+        displayName: true,
+        bio: true,
+        school: true,
+        countryCode: true,
+        role: true,
+        rating: true,
+        solvedCount: true,
+        acceptedCount: true,
+        submissionCount: true,
+        createdAt: true,
+        submissions: {
+          orderBy: { submittedAt: 'desc' },
+          take: 8,
+          select: {
+            id: true,
+            verdict: true,
+            score: true,
+            runtimeMs: true,
+            memoryKb: true,
+            submittedAt: true,
+            problem: {
+              select: {
+                number: true,
+                title: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    return { user };
+  }
+
+  async updateMe(userId: string, dto: UpdateProfileDto) {
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        displayName: dto.displayName?.trim(),
+        bio: dto.bio,
+        school: dto.school,
+        countryCode: dto.countryCode?.trim().toUpperCase(),
+      },
+      select: {
+        id: true,
+        handle: true,
+        displayName: true,
+        bio: true,
+        school: true,
+        countryCode: true,
+        rating: true,
+        solvedCount: true,
+        acceptedCount: true,
+        submissionCount: true,
+      },
+    });
+
+    return { user };
+  }
+
+  async getSettings(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        email: true,
+        locale: true,
+        preferredLanguage: true,
+        emailNotificationsEnabled: true,
+        submissionAlertsEnabled: true,
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    return { settings: user };
+  }
+
+  async updateSettings(userId: string, dto: UpdateSettingsDto) {
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: dto,
+      select: {
+        email: true,
+        locale: true,
+        preferredLanguage: true,
+        emailNotificationsEnabled: true,
+        submissionAlertsEnabled: true,
+      },
+    });
+
+    return { settings: user };
+  }
+
+  async listAdminUsers(
+    query: Record<string, string | undefined>,
+    actor: AuthenticatedUser | undefined,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
+    const search = query.search?.trim();
+    const role = parseUserRole(query.role);
+
+    const where = {
+      role,
+      OR: search
+        ? [
+            {
+              handle: {
+                contains: search,
+                mode: 'insensitive' as const,
+              },
+            },
+            {
+              email: {
+                contains: search,
+                mode: 'insensitive' as const,
+              },
+            },
+            {
+              displayName: {
+                contains: search,
+                mode: 'insensitive' as const,
+              },
+            },
+          ]
+        : undefined,
+    };
+
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({
+        where,
+        select: adminUserListSelect,
+        orderBy: [{ createdAt: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+
+    return {
+      items: items.map((item) => serializeAdminUser(item)),
+      pagination: {
+        page,
+        pageSize,
+        total,
+      },
+    };
+  }
+
+  async getAdminUser(id: string, actor: AuthenticatedUser | undefined) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        ...adminUserListSelect,
+        bio: true,
+        school: true,
+        countryCode: true,
+        locale: true,
+        preferredLanguage: true,
+        emailNotificationsEnabled: true,
+        submissionAlertsEnabled: true,
+        updatedAt: true,
+        authoredProblems: {
+          orderBy: [{ updatedAt: 'desc' }],
+          take: 10,
+          select: {
+            id: true,
+            number: true,
+            title: true,
+            visibility: true,
+            updatedAt: true,
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    return {
+      user: serializeAdminUser(user, {
+        authoredProblems: user.authoredProblems,
+      }),
+    };
+  }
+
+  async updateUserRole(
+    id: string,
+    actor: AuthenticatedUser | undefined,
+    dto: UpdateUserRoleDto,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    if (actor.role !== UserRole.ADMIN) {
+      throw new ForbiddenException('Only administrators can change roles.');
+    }
+
+    const target = await this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        handle: true,
+        role: true,
+      },
+    });
+
+    if (!target) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    if (target.id === actor.sub) {
+      throw new ForbiddenException('You cannot change your own role.');
+    }
+
+    const user = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.update({
+        where: { id },
+        data: {
+          role: dto.role,
+        },
+        select: adminUserListSelect,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.sub,
+          action: 'user.role.updated',
+          targetType: 'user',
+          targetId: target.id,
+          payload: {
+            previousRole: target.role,
+            nextRole: dto.role,
+          },
+        },
+      });
+
+      return updated;
+    });
+
+    return { user: serializeAdminUser(user) };
+  }
+
+  async updateUserRestriction(
+    id: string,
+    scope: RestrictionScope,
+    actor: AuthenticatedUser | undefined,
+    dto: UpdateUserRestrictionDto,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const target = await this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        ...adminUserListSelect,
+      },
+    });
+
+    if (!target) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    if (target.id === actor.sub) {
+      throw new ForbiddenException('You cannot change your own restrictions.');
+    }
+
+    if (actor.role === UserRole.MODERATOR && target.role !== UserRole.USER) {
+      throw new ForbiddenException(
+        'Moderators can only manage restriction settings for regular users.',
+      );
+    }
+
+    if (actor.role !== UserRole.ADMIN && actor.role !== UserRole.MODERATOR) {
+      throw new ForbiddenException(
+        'You do not have permission to manage restrictions.',
+      );
+    }
+
+    const reason = dto.reason?.trim() ? dto.reason.trim() : null;
+    const until =
+      dto.active && dto.durationSeconds && dto.durationSeconds > 0
+        ? new Date(Date.now() + dto.durationSeconds * 1000)
+        : null;
+
+    const data = buildRestrictionUpdate(scope, dto.active, reason, until);
+
+    const user = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.user.update({
+        where: { id },
+        data,
+        select: adminUserListSelect,
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.sub,
+          action: 'user.restriction.updated',
+          targetType: 'user',
+          targetId: target.id,
+          payload: {
+            scope,
+            active: dto.active,
+            durationSeconds: dto.durationSeconds ?? null,
+            reason,
+            until,
+          },
+        },
+      });
+
+      return updated;
+    });
+
+    return { user: serializeAdminUser(user) };
+  }
+
+  async deleteMe(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        _count: {
+          select: {
+            authoredProblems: true,
+            groupsOwned: true,
+            contestHosts: true,
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    if (
+      user._count.authoredProblems > 0 ||
+      user._count.groupsOwned > 0 ||
+      user._count.contestHosts > 0
+    ) {
+      throw new ForbiddenException(
+        'This account owns protected resources and cannot be deleted automatically.',
+      );
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.problemNote.deleteMany({ where: { userId } });
+      await tx.comment.deleteMany({ where: { authorId: userId } });
+      await tx.post.deleteMany({ where: { authorId: userId } });
+      await tx.workbook.deleteMany({ where: { ownerId: userId } });
+      await tx.notification.deleteMany({ where: { userId } });
+      await tx.refreshToken.deleteMany({ where: { userId } });
+      await tx.contestParticipant.deleteMany({ where: { userId } });
+      await tx.groupMember.deleteMany({ where: { userId } });
+      await tx.auditLog.deleteMany({ where: { actorId: userId } });
+      await tx.rejudgeTask.deleteMany({ where: { createdById: userId } });
+      await tx.user.delete({ where: { id: userId } });
+    });
+
+    return { deleted: true };
+  }
+}
+
+@Controller()
+export class UsersController {
+  constructor(private readonly usersService: UsersService) {}
+
+  @Get('users/me/settings')
+  async getSettings(@CurrentUser() user: AuthenticatedUser | undefined) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    return this.usersService.getSettings(user.sub);
+  }
+
+  @Patch('users/me/settings')
+  async updateSettings(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateSettingsDto,
+  ) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    return this.usersService.updateSettings(user.sub, dto);
+  }
+
+  @Patch('users/me')
+  async updateMe(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateProfileDto,
+  ) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    return this.usersService.updateMe(user.sub, dto);
+  }
+
+  @Delete('users/me')
+  async deleteMe(@CurrentUser() user: AuthenticatedUser | undefined) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    return this.usersService.deleteMe(user.sub);
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
+  @Get('admin/users')
+  async listAdminUsers(
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.usersService.listAdminUsers(query, user);
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
+  @Get('admin/users/:id')
+  async getAdminUser(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.usersService.getAdminUser(id, user);
+  }
+
+  @Roles('ADMIN')
+  @Patch('admin/users/:id/role')
+  async updateUserRole(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateUserRoleDto,
+  ) {
+    return this.usersService.updateUserRole(id, user, dto);
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
+  @Patch('admin/users/:id/restrictions/:scope')
+  async updateUserRestriction(
+    @Param('id') id: string,
+    @Param('scope') scopeParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateUserRestrictionDto,
+  ) {
+    return this.usersService.updateUserRestriction(
+      id,
+      parseRestrictionScope(scopeParam),
+      user,
+      dto,
+    );
+  }
+
+  @Public()
+  @Get('users/profile/:handle')
+  async getProfile(@Param('handle') handle: string) {
+    return this.usersService.getProfile(handle);
+  }
+}
+
+const adminUserListSelect = {
+  id: true,
+  handle: true,
+  email: true,
+  displayName: true,
+  role: true,
+  rating: true,
+  solvedCount: true,
+  acceptedCount: true,
+  submissionCount: true,
+  lastActiveAt: true,
+  createdAt: true,
+  accountBlocked: true,
+  accountBlockedUntil: true,
+  accountBlockedReason: true,
+  boardBlocked: true,
+  boardBlockedUntil: true,
+  boardBlockedReason: true,
+  submissionBlocked: true,
+  submissionBlockedUntil: true,
+  submissionBlockedReason: true,
+  _count: {
+    select: {
+      authoredProblems: true,
+      posts: true,
+      comments: true,
+      workbooks: true,
+      submissions: true,
+    },
+  },
+} as const;
+
+function serializeAdminUser(
+  user: {
+    id: string;
+    handle: string;
+    email: string;
+    displayName: string;
+    role: UserRole;
+    rating: number;
+    solvedCount: number;
+    acceptedCount: number;
+    submissionCount: number;
+    lastActiveAt: Date | null;
+    createdAt: Date;
+    bio?: string | null;
+    school?: string | null;
+    countryCode?: string | null;
+    locale?: string;
+    preferredLanguage?: string;
+    emailNotificationsEnabled?: boolean;
+    submissionAlertsEnabled?: boolean;
+    updatedAt?: Date;
+    accountBlocked: boolean;
+    accountBlockedUntil: Date | null;
+    accountBlockedReason: string | null;
+    boardBlocked: boolean;
+    boardBlockedUntil: Date | null;
+    boardBlockedReason: string | null;
+    submissionBlocked: boolean;
+    submissionBlockedUntil: Date | null;
+    submissionBlockedReason: string | null;
+    _count?: {
+      authoredProblems: number;
+      posts: number;
+      comments: number;
+      workbooks: number;
+      submissions: number;
+    };
+  },
+  extra?: {
+    authoredProblems?: Array<{
+      id: string;
+      number: number;
+      title: string;
+      visibility: string;
+      updatedAt: Date;
+    }>;
+  },
+) {
+  return {
+    id: user.id,
+    handle: user.handle,
+    email: user.email,
+    displayName: user.displayName,
+    role: user.role,
+    rating: user.rating,
+    solvedCount: user.solvedCount,
+    acceptedCount: user.acceptedCount,
+    submissionCount: user.submissionCount,
+    bio: user.bio ?? null,
+    school: user.school ?? null,
+    countryCode: user.countryCode ?? null,
+    locale: user.locale,
+    preferredLanguage: user.preferredLanguage,
+    emailNotificationsEnabled: user.emailNotificationsEnabled,
+    submissionAlertsEnabled: user.submissionAlertsEnabled,
+    lastActiveAt: user.lastActiveAt,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+    restrictions: {
+      account: getRestrictionSnapshot(user, 'account'),
+      board: getRestrictionSnapshot(user, 'board'),
+      submission: getRestrictionSnapshot(user, 'submission'),
+    },
+    counts: {
+      authoredProblems: user._count?.authoredProblems ?? 0,
+      posts: user._count?.posts ?? 0,
+      comments: user._count?.comments ?? 0,
+      workbooks: user._count?.workbooks ?? 0,
+      submissions: user._count?.submissions ?? 0,
+    },
+    authoredProblems: extra?.authoredProblems ?? undefined,
+  };
+}
+
+function buildRestrictionUpdate(
+  scope: RestrictionScope,
+  active: boolean,
+  reason: string | null,
+  until: Date | null,
+) {
+  if (scope === 'account') {
+    return {
+      accountBlocked: active,
+      accountBlockedUntil: active ? until : null,
+      accountBlockedReason: active ? reason : null,
+    };
+  }
+
+  if (scope === 'board') {
+    return {
+      boardBlocked: active,
+      boardBlockedUntil: active ? until : null,
+      boardBlockedReason: active ? reason : null,
+    };
+  }
+
+  return {
+    submissionBlocked: active,
+    submissionBlockedUntil: active ? until : null,
+    submissionBlockedReason: active ? reason : null,
+  };
+}
+
+function parseRestrictionScope(value: string): RestrictionScope {
+  if (value === 'account' || value === 'board' || value === 'submission') {
+    return value;
+  }
+
+  throw new BadRequestException('Restriction scope is invalid.');
+}
+
+function parseUserRole(value: string | undefined): UserRole | undefined {
+  if (!value?.trim()) {
+    return undefined;
+  }
+
+  if (value === UserRole.USER || value === UserRole.MODERATOR || value === UserRole.ADMIN) {
+    return value;
+  }
+
+  throw new BadRequestException('Role filter is invalid.');
+}

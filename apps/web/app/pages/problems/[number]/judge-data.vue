@@ -1,0 +1,311 @@
+<script setup lang="ts">
+definePageMeta({
+  title: '채점 데이터',
+  validate: (route) => /^\d+$/.test(String(route.params.number ?? '')),
+})
+
+type JudgeCase = {
+  input: string
+  output: string
+  score: number
+  timeLimitMs?: number | null
+  memoryLimitKb?: number | null
+}
+
+const route = useRoute()
+const { user, fetchMe } = useSession()
+const { getJudgeDataStatusLabel, getProblemVisibilityLabel, getProblemVerificationLabel } = useUi()
+
+await fetchMe()
+
+if (!user.value) {
+  await navigateTo('/login')
+}
+
+const problemNumber = computed(() => String(route.params.number))
+const isSaving = ref(false)
+const isPublishing = ref(false)
+const errorMessage = ref('')
+const cases = ref<JudgeCase[]>([{ input: '', output: '', score: 100, timeLimitMs: null, memoryLimitKb: null }])
+
+const [problemBundle, judgeDataBundle] = await Promise.all([
+  useAsyncData(
+    () => `problem-judge-${problemNumber.value}`,
+    () => useApi<any>(`/problems/${problemNumber.value}`),
+  ),
+  useAsyncData(
+    () => `problem-judge-data-${problemNumber.value}`,
+    () => useApi<any>(`/problems/${problemNumber.value}/judge-data`),
+  ),
+])
+
+const problem = computed(() => problemBundle.data.value?.problem)
+const canPublish = computed(
+  () =>
+    problem.value?.judgeDataStatus === 'READY' &&
+    problem.value?.verificationStatus === 'VERIFIED' &&
+    problem.value?.visibility !== 'PUBLIC',
+)
+
+if (problem.value && !problem.value.canEdit) {
+  await navigateTo(`/problems/${problemNumber.value}`)
+}
+
+watch(
+  () => judgeDataBundle.data.value?.judgeData?.cases,
+  (value) => {
+    if (Array.isArray(value) && value.length > 0) {
+      cases.value = value.map((item: any) => ({
+        input: item.input ?? '',
+        output: item.output ?? '',
+        score: Number(item.score ?? 0),
+        timeLimitMs: item.timeLimitMs ?? null,
+        memoryLimitKb: item.memoryLimitKb ?? null,
+      }))
+      return
+    }
+
+    cases.value = [{ input: '', output: '', score: 100, timeLimitMs: null, memoryLimitKb: null }]
+  },
+  { immediate: true },
+)
+
+const totalScore = computed(() =>
+  cases.value.reduce((sum, testcase) => sum + Number(testcase.score || 0), 0),
+)
+
+function addCase() {
+  cases.value.push({
+    input: '',
+    output: '',
+    score: 0,
+    timeLimitMs: null,
+    memoryLimitKb: null,
+  })
+}
+
+function removeCase(index: number) {
+  if (cases.value.length === 1) {
+    cases.value[0] = { input: '', output: '', score: 100, timeLimitMs: null, memoryLimitKb: null }
+    return
+  }
+
+  cases.value.splice(index, 1)
+}
+
+function normalizeCases() {
+  return cases.value.map((testcase) => ({
+    input: testcase.input,
+    output: testcase.output,
+    score: Number(testcase.score),
+    timeLimitMs: testcase.timeLimitMs ? Number(testcase.timeLimitMs) : undefined,
+    memoryLimitKb: testcase.memoryLimitKb ? Number(testcase.memoryLimitKb) : undefined,
+  }))
+}
+
+async function saveJudgeData() {
+  errorMessage.value = ''
+  isSaving.value = true
+
+  try {
+    const response = await useApi<any>(`/problems/${problemNumber.value}/judge-data`, {
+      method: 'PATCH',
+      body: {
+        cases: normalizeCases(),
+      },
+    })
+
+    problemBundle.data.value = {
+      problem: response.problem,
+    }
+    judgeDataBundle.data.value = {
+      judgeData: response.judgeData,
+    }
+  } catch (error: any) {
+    errorMessage.value = error?.data?.message ?? '채점 데이터를 저장하지 못했습니다.'
+  } finally {
+    isSaving.value = false
+  }
+}
+
+async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
+  errorMessage.value = ''
+  isPublishing.value = true
+
+  try {
+    const response = await useApi<any>(`/problems/${problemNumber.value}`, {
+      method: 'PATCH',
+      body: {
+        visibility,
+      },
+    })
+
+    problemBundle.data.value = {
+      problem: response.problem,
+    }
+  } catch (error: any) {
+    errorMessage.value = error?.data?.message ?? '공개 상태를 바꾸지 못했습니다.'
+  } finally {
+    isPublishing.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="min-h-screen bg-background">
+    <AppHeader />
+
+    <main class="page-container">
+      <div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <NuxtLink :to="`/problems/${problemNumber}`" class="text-sm text-muted-foreground hover:text-foreground">
+          문제로 돌아가기
+        </NuxtLink>
+        <NuxtLink
+          :to="`/problems/${problemNumber}/edit`"
+          class="ui-button ui-button-outline ui-button-size-sm w-full sm:w-auto"
+        >
+          문제 수정
+        </NuxtLink>
+      </div>
+
+      <div v-if="problem" class="space-y-6">
+        <div class="ui-card">
+          <div class="ui-card-header">
+            <div class="ui-card-title flex flex-wrap items-center gap-3">
+              <span class="font-mono text-sm text-muted-foreground">#{{ problem.number }}</span>
+              <span>{{ problem.title }}</span>
+            </div>
+            <div class="ui-card-description flex flex-wrap gap-2">
+              <span class="ui-badge ui-badge-secondary">{{ getProblemVisibilityLabel(problem.visibility) }}</span>
+              <span class="ui-badge ui-badge-secondary">{{ getJudgeDataStatusLabel(problem.judgeDataStatus) }}</span>
+              <span class="ui-badge ui-badge-secondary">{{ getProblemVerificationLabel(problem.verificationStatus) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="errorMessage" class="ui-alert ui-alert-destructive">
+          {{ errorMessage }}
+        </div>
+
+        <div
+          v-if="problem.judgeDataStatus === 'READY' && problem.verificationStatus !== 'VERIFIED'"
+          class="ui-alert"
+        >
+          정답 제출을 통과해야 공개할 수 있습니다.
+        </div>
+
+        <div class="ui-card">
+          <div class="ui-card-header">
+            <div class="ui-card-title">테스트케이스</div>
+            <div class="ui-card-description">총 점수 {{ totalScore }}</div>
+          </div>
+
+          <div class="ui-card-content space-y-4">
+            <div
+              v-for="(testcase, index) in cases"
+              :key="index"
+              class="space-y-4 rounded-lg border border-border p-4"
+            >
+              <div class="flex items-center justify-between">
+                <h2 class="text-base font-semibold">케이스 {{ index + 1 }}</h2>
+                <button type="button" class="text-sm text-destructive" @click="removeCase(index)">
+                  삭제
+                </button>
+              </div>
+
+              <div class="grid gap-4 md:grid-cols-2">
+                <div class="space-y-2">
+                  <label class="text-sm font-medium">입력</label>
+                  <textarea v-model="testcase.input" class="ui-textarea min-h-[160px]" />
+                </div>
+
+                <div class="space-y-2">
+                  <label class="text-sm font-medium">출력</label>
+                  <textarea v-model="testcase.output" class="ui-textarea min-h-[160px]" />
+                </div>
+              </div>
+
+              <div class="grid gap-4 md:grid-cols-3">
+                <div class="space-y-2">
+                  <label class="text-sm font-medium">점수</label>
+                  <input v-model.number="testcase.score" type="number" min="1" class="ui-input" />
+                </div>
+
+                <div class="space-y-2">
+                  <label class="text-sm font-medium">시간 제한 (선택)</label>
+                  <input v-model.number="testcase.timeLimitMs" type="number" min="100" class="ui-input" />
+                </div>
+
+                <div class="space-y-2">
+                  <label class="text-sm font-medium">메모리 제한 (선택)</label>
+                  <input v-model.number="testcase.memoryLimitKb" type="number" min="32768" class="ui-input" />
+                </div>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <button type="button" class="ui-button ui-button-outline ui-button-size-default" @click="addCase">
+                케이스 추가
+              </button>
+
+              <div class="flex flex-col gap-3 sm:flex-row">
+                <button
+                  type="button"
+                  class="ui-button ui-button-default ui-button-size-default"
+                  :disabled="isSaving"
+                  @click="saveJudgeData"
+                >
+                  {{ isSaving ? '저장 중...' : '채점 데이터 저장' }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ui-card">
+          <div class="ui-card-header">
+            <div class="ui-card-title">정답 검증</div>
+          </div>
+
+          <div class="ui-card-content">
+            <NuxtLink
+              v-if="problem.judgeDataStatus === 'READY'"
+              :to="`/problems/${problem.number}/submit`"
+              class="ui-button ui-button-outline ui-button-size-default"
+            >
+              검증 제출로 이동
+            </NuxtLink>
+          </div>
+        </div>
+
+        <div class="ui-card">
+          <div class="ui-card-header">
+            <div class="ui-card-title">공개 상태</div>
+          </div>
+
+          <div class="ui-card-content flex flex-col gap-3 sm:flex-row">
+            <button
+              type="button"
+              class="ui-button ui-button-default ui-button-size-default"
+              :disabled="isPublishing || !canPublish"
+              @click="setVisibility('PUBLIC')"
+            >
+              {{ isPublishing ? '처리 중...' : '공개하기' }}
+            </button>
+
+            <button
+              type="button"
+              class="ui-button ui-button-outline ui-button-size-default"
+              :disabled="isPublishing || problem.visibility === 'DRAFT'"
+              @click="setVisibility('DRAFT')"
+            >
+              비공개 초안으로 전환
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div v-else class="ui-empty">문제를 불러오는 중입니다.</div>
+    </main>
+  </div>
+</template>

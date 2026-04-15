@@ -1,0 +1,450 @@
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Injectable,
+  Post,
+  Res,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Prisma, UserRole } from '@prisma/client';
+import { compare, hash } from 'bcryptjs';
+import { IsEmail, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import type { Response } from 'express';
+import { CurrentUser, Public, type AuthenticatedUser } from '../common/auth';
+import { apiConfig } from '../common/config';
+import { MainPrismaService } from '../common/prisma.service';
+import {
+  getRestrictionErrorMessage,
+  getRestrictionSnapshot,
+} from '../common/restrictions';
+
+class RegisterDto {
+  @IsString()
+  @Matches(/^[a-z0-9_]{3,20}$/)
+  handle!: string;
+
+  @IsEmail()
+  email!: string;
+
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  password!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(50)
+  displayName!: string;
+}
+
+class LoginDto {
+  @IsString()
+  handleOrEmail!: string;
+
+  @IsString()
+  password!: string;
+}
+
+type AuthResponse = {
+  user: {
+    id: string;
+    handle: string;
+    email: string;
+    displayName: string;
+    role: UserRole;
+    solvedCount: number;
+    acceptedCount: number;
+    submissionCount: number;
+  };
+};
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly prisma: MainPrismaService,
+    private readonly jwtService: JwtService,
+  ) {}
+
+  async register(dto: RegisterDto): Promise<{
+    payload: AuthResponse;
+    accessToken: string;
+    refreshToken: string;
+  }> {
+    const handle = dto.handle.trim();
+    const email = dto.email.trim().toLowerCase();
+    const displayName = dto.displayName.trim();
+
+    if (!displayName) {
+      throw new BadRequestException('Display name is required.');
+    }
+
+    const existing = await this.prisma.user.findFirst({
+      where: {
+        OR: [{ handle }, { email }],
+      },
+    });
+
+    if (existing) {
+      throw new ConflictException('Handle or email is already in use.');
+    }
+
+    let user;
+    try {
+      user = await this.prisma.user.create({
+        data: {
+          handle,
+          email,
+          displayName,
+          passwordHash: await hash(dto.password, 12),
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Handle or email is already in use.');
+      }
+      throw error;
+    }
+
+    const tokens = await this.issueTokens(user.id, user.handle, user.role);
+    return {
+      payload: {
+        user: serializeUser(user),
+      },
+      ...tokens,
+    };
+  }
+
+  async login(dto: LoginDto): Promise<{
+    payload: AuthResponse;
+    accessToken: string;
+    refreshToken: string;
+  }> {
+    const handleOrEmail = dto.handleOrEmail.trim();
+    const user = await this.prisma.user.findFirst({
+      where: {
+        OR: [
+          { handle: handleOrEmail },
+          { email: handleOrEmail.toLowerCase() },
+        ],
+      },
+    });
+
+    if (!user || !(await compare(dto.password, user.passwordHash))) {
+      throw new UnauthorizedException('Invalid credentials.');
+    }
+
+    assertAccountAvailable(user);
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { lastActiveAt: new Date() },
+    });
+
+    const tokens = await this.issueTokens(user.id, user.handle, user.role);
+    return {
+      payload: {
+        user: serializeUser(user),
+      },
+      ...tokens,
+    };
+  }
+
+  async refresh(rawRefreshToken: string | undefined): Promise<{
+    payload: AuthResponse;
+    accessToken: string;
+    refreshToken: string;
+  }> {
+    if (!rawRefreshToken) {
+      throw new UnauthorizedException('Refresh token is missing.');
+    }
+
+    const refreshPayload = await this.jwtService.verifyAsync<{
+      sub: string;
+      type: 'refresh';
+    }>(rawRefreshToken, {
+      secret: apiConfig.jwt.refreshSecret,
+    });
+
+    if (refreshPayload.type !== 'refresh') {
+      throw new UnauthorizedException('Invalid refresh token.');
+    }
+
+    const activeTokens = await this.prisma.refreshToken.findMany({
+      where: {
+        userId: refreshPayload.sub,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+    });
+
+    const matchedToken = await findMatchingRefreshToken(activeTokens, rawRefreshToken);
+    if (!matchedToken) {
+      throw new UnauthorizedException('Refresh token is not recognized.');
+    }
+
+    await this.prisma.refreshToken.update({
+      where: { id: matchedToken.id },
+      data: { revokedAt: new Date() },
+    });
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: refreshPayload.sub },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException('User does not exist.');
+    }
+
+    assertAccountAvailable(user);
+
+    const tokens = await this.issueTokens(user.id, user.handle, user.role);
+    return {
+      payload: {
+        user: serializeUser(user),
+      },
+      ...tokens,
+    };
+  }
+
+  async logout(rawRefreshToken: string | undefined): Promise<void> {
+    if (!rawRefreshToken) {
+      return;
+    }
+
+    try {
+      const refreshPayload = await this.jwtService.verifyAsync<{
+        sub: string;
+      }>(rawRefreshToken, {
+        secret: apiConfig.jwt.refreshSecret,
+      });
+      const activeTokens = await this.prisma.refreshToken.findMany({
+        where: {
+          userId: refreshPayload.sub,
+          revokedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+      });
+      const matchedToken = await findMatchingRefreshToken(activeTokens, rawRefreshToken);
+      if (matchedToken) {
+        await this.prisma.refreshToken.update({
+          where: { id: matchedToken.id },
+          data: { revokedAt: new Date() },
+        });
+      }
+    } catch {
+      return;
+    }
+  }
+
+  async me(user: AuthenticatedUser | undefined): Promise<AuthResponse> {
+    if (!user) {
+      throw new UnauthorizedException('User is not authenticated.');
+    }
+
+    const currentUser = await this.prisma.user.findUnique({
+      where: { id: user.sub },
+    });
+    if (!currentUser) {
+      throw new UnauthorizedException('User does not exist.');
+    }
+
+    return { user: serializeUser(currentUser) };
+  }
+
+  private async issueTokens(userId: string, handle: string, role: UserRole) {
+    const accessToken = await this.jwtService.signAsync(
+      { sub: userId, handle, role },
+      {
+        secret: apiConfig.jwt.accessSecret,
+        expiresIn: apiConfig.jwt.accessTtlSeconds,
+      },
+    );
+    const refreshToken = await this.jwtService.signAsync(
+      { sub: userId, type: 'refresh' as const },
+      {
+        secret: apiConfig.jwt.refreshSecret,
+        expiresIn: apiConfig.jwt.refreshTtlSeconds,
+      },
+    );
+
+    await this.prisma.refreshToken.create({
+      data: {
+        userId,
+        tokenHash: await hash(refreshToken, 12),
+        expiresAt: new Date(
+          Date.now() + apiConfig.jwt.refreshTtlSeconds * 1000,
+        ),
+      },
+    });
+
+    return {
+      accessToken,
+      refreshToken,
+    };
+  }
+}
+
+@Controller('auth')
+export class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
+  @Public()
+  @Post('register')
+  async register(
+    @Body() dto: RegisterDto,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<AuthResponse> {
+    const { payload, accessToken, refreshToken } =
+      await this.authService.register(dto);
+    writeAuthCookies(response, accessToken, refreshToken);
+    return payload;
+  }
+
+  @Public()
+  @HttpCode(200)
+  @Post('login')
+  async login(
+    @Body() dto: LoginDto,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<AuthResponse> {
+    const { payload, accessToken, refreshToken } =
+      await this.authService.login(dto);
+    writeAuthCookies(response, accessToken, refreshToken);
+    return payload;
+  }
+
+  @Public()
+  @HttpCode(200)
+  @Post('refresh')
+  async refresh(
+    @Res({ passthrough: true }) response: Response,
+    @Body() body: Record<string, never>,
+  ): Promise<AuthResponse> {
+    if (body && Object.keys(body).length > 0) {
+      throw new BadRequestException('Refresh does not accept a request body.');
+    }
+
+    const { payload, accessToken, refreshToken } =
+      await this.authService.refresh(response.req.cookies?.oj_refresh);
+    writeAuthCookies(response, accessToken, refreshToken);
+    return payload;
+  }
+
+  @Public()
+  @HttpCode(200)
+  @Post('logout')
+  async logout(
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<{ success: true }> {
+    await this.authService.logout(response.req.cookies?.oj_refresh);
+    clearAuthCookies(response);
+    return { success: true };
+  }
+
+  @Get('me')
+  async me(@CurrentUser() user: AuthenticatedUser | undefined) {
+    return this.authService.me(user);
+  }
+}
+
+function writeAuthCookies(
+  response: Response,
+  accessToken: string,
+  refreshToken: string,
+): void {
+  response.cookie('oj_access', accessToken, {
+    ...baseCookieOptions(),
+    maxAge: apiConfig.jwt.accessTtlSeconds * 1000,
+  });
+  response.cookie('oj_refresh', refreshToken, {
+    ...baseCookieOptions(),
+    maxAge: apiConfig.jwt.refreshTtlSeconds * 1000,
+  });
+}
+
+function clearAuthCookies(response: Response): void {
+  response.clearCookie('oj_access', baseCookieOptions());
+  response.clearCookie('oj_refresh', baseCookieOptions());
+}
+
+function baseCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    secure: apiConfig.cookie.secure,
+    path: '/',
+    domain:
+      apiConfig.cookie.domain === 'localhost'
+        ? undefined
+        : apiConfig.cookie.domain,
+  };
+}
+
+function serializeUser(user: {
+  id: string;
+  handle: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  solvedCount: number;
+  acceptedCount: number;
+  submissionCount: number;
+}) {
+  return {
+    id: user.id,
+    handle: user.handle,
+    email: user.email,
+    displayName: user.displayName,
+    role: user.role,
+    solvedCount: user.solvedCount,
+    acceptedCount: user.acceptedCount,
+    submissionCount: user.submissionCount,
+  };
+}
+
+function assertAccountAvailable(user: {
+  accountBlocked: boolean;
+  accountBlockedUntil: Date | null;
+  accountBlockedReason: string | null;
+  boardBlocked: boolean;
+  boardBlockedUntil: Date | null;
+  boardBlockedReason: string | null;
+  submissionBlocked: boolean;
+  submissionBlockedUntil: Date | null;
+  submissionBlockedReason: string | null;
+}) {
+  const restriction = getRestrictionSnapshot(user, 'account');
+  if (!restriction.active) {
+    return;
+  }
+
+  throw new ForbiddenException(
+    getRestrictionErrorMessage(
+      'account',
+      restriction.reason,
+      restriction.until,
+    ),
+  );
+}
+
+async function findMatchingRefreshToken(
+  tokens: Array<{ id: string; tokenHash: string }>,
+  rawRefreshToken: string,
+) {
+  for (const token of tokens) {
+    if (await compare(rawRefreshToken, token.tokenHash)) {
+      return token;
+    }
+  }
+
+  return undefined;
+}

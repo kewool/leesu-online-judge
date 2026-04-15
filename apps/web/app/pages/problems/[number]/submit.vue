@@ -1,0 +1,228 @@
+﻿<script setup lang="ts">
+import { Play } from 'lucide-vue-next'
+
+definePageMeta({
+  title: '코드 제출',
+  validate: (route) => /^\d+$/.test(String(route.params.number ?? '')),
+})
+
+const route = useRoute()
+const { user, fetchMe } = useSession()
+const {
+  getTierClass,
+  getLanguageLabel,
+  getVerdictClass,
+  getVerdictLabel,
+} = useUi()
+
+await fetchMe()
+
+if (!user.value) {
+  await navigateTo('/login')
+}
+
+const [{ data: problemData }, { data: languagesData }] = await Promise.all([
+  useAsyncData(
+    () => `submit-problem-${String(route.params.number)}`,
+    () => useApi<any>(`/problems/${route.params.number}`),
+  ),
+  useAsyncData('submit-languages', () => useApi<any>('/languages')),
+])
+
+const problem = computed(() => problemData.value?.problem)
+const languages = computed(() => languagesData.value?.items ?? [])
+
+const templates: Record<string, string> = {
+  python3: `def solution():
+    print("Hello, world!")
+
+
+if __name__ == "__main__":
+    solution()
+`,
+  cpp17: `#include <iostream>
+using namespace std;
+
+int main() {
+    cout << "Hello, world!\\n";
+    return 0;
+}
+`,
+  java17: `public class Main {
+    public static void main(String[] args) {
+        System.out.println("Hello, world!");
+    }
+}
+`,
+}
+
+const languageKey = ref('python3')
+const sourceCode = ref(templates.python3)
+const isSubmitting = ref(false)
+const result = ref<any>(null)
+
+watch(
+  languages,
+  (items) => {
+    if (!items.length) return
+    if (!items.find((item: any) => item.key === languageKey.value)) {
+      languageKey.value = items[0].key
+      sourceCode.value = templates[items[0].key] || ''
+    }
+  },
+  { immediate: true },
+)
+
+watch(languageKey, (value) => {
+  if (!result.value) {
+    sourceCode.value = templates[value] || sourceCode.value
+  }
+})
+
+async function pollSubmission(id: string) {
+  for (let index = 0; index < 20; index += 1) {
+    const detail = await useApi<any>(`/submissions/${id}`)
+    const submission = detail.submission
+    if (!['PENDING', 'RUNNING', 'QUEUED'].includes(submission.verdict)) {
+      return submission
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+  }
+
+  const detail = await useApi<any>(`/submissions/${id}`)
+  return detail.submission
+}
+
+async function submitCode() {
+  if (!problem.value) return
+
+  isSubmitting.value = true
+  result.value = null
+
+  try {
+    const response = await useApi<any>('/submissions', {
+      method: 'POST',
+      body: {
+        problemNumber: problem.value.number,
+        sourceCode: sourceCode.value,
+        languageKey: languageKey.value,
+      },
+    })
+
+    result.value = await pollSubmission(response.submission.id)
+  } finally {
+    isSubmitting.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="min-h-screen bg-background">
+    <AppHeader />
+
+    <main v-if="problem" class="page-container">
+      <NuxtLink
+        :to="`/problems/${problem.number}`"
+        class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+      >
+        문제로 돌아가기
+      </NuxtLink>
+
+      <div class="grid gap-6 lg:grid-cols-3">
+        <div class="lg:col-span-1">
+          <div class="ui-card">
+            <div class="ui-card-header">
+              <div class="mb-2 flex items-center gap-2">
+                <span class="font-mono text-sm text-muted-foreground">#{{ problem.number }}</span>
+              </div>
+              <div class="flex items-start justify-between gap-3">
+                <div class="ui-card-title">{{ problem.title }}</div>
+                <span :class="['ui-badge ui-badge-outline shrink-0', getTierClass(problem.problemTier)]">
+                  {{ problem.problemTier }}
+                </span>
+              </div>
+              <div class="ui-card-description">
+                시간: {{ problem.timeLimit }} | 메모리: {{ problem.memoryLimit }}
+              </div>
+            </div>
+            <div class="ui-card-content">
+              <h4 class="mb-2 font-medium">문제 설명</h4>
+              <div
+                class="ui-markdown line-clamp-6"
+                v-html="useMarkdown(problem.summary || problem.description || problem.statementMd)"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-4 lg:col-span-2">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <select v-model="languageKey" class="ui-select w-full sm:w-40">
+              <option v-for="language in languages" :key="language.key" :value="language.key">
+                {{ language.label }}
+              </option>
+            </select>
+
+            <button
+              type="button"
+              class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
+              :disabled="isSubmitting"
+              @click="submitCode"
+            >
+              <Play class="h-4 w-4" />
+              {{ isSubmitting ? '채점 중...' : '제출' }}
+            </button>
+          </div>
+
+          <textarea
+            v-model="sourceCode"
+            class="ui-textarea min-h-[320px] resize-none font-mono text-sm md:min-h-[400px]"
+            placeholder="코드를 작성하세요..."
+          />
+
+          <div v-if="result" class="ui-card">
+            <div class="ui-card-header pb-2">
+              <div class="ui-card-title flex items-center gap-2 text-lg">
+                결과:
+                <span
+                  :class="[
+                    'ui-badge ui-badge-outline',
+                    getVerdictClass(result.status, result.verdict),
+                  ]"
+                >
+                  {{ getVerdictLabel(result.status, result.verdict) }}
+                </span>
+              </div>
+            </div>
+            <div class="ui-card-content">
+              <div class="flex flex-wrap gap-4 text-sm">
+                <div>
+                  <span class="text-muted-foreground">언어:</span>
+                  <span class="font-mono">{{ getLanguageLabel(result.languageKey) }}</span>
+                </div>
+                <div>
+                  <span class="text-muted-foreground">실행 시간:</span>
+                  <span class="font-mono">{{ result.runtimeMs ? `${result.runtimeMs}ms` : '-' }}</span>
+                </div>
+                <div>
+                  <span class="text-muted-foreground">메모리:</span>
+                  <span class="font-mono">
+                    {{ result.memoryKb ? `${Math.round(result.memoryKb / 1024)}MB` : '-' }}
+                  </span>
+                </div>
+              </div>
+              <NuxtLink to="/submissions" class="ui-button ui-button-outline ui-button-size-sm mt-4">
+                제출 목록 보기
+              </NuxtLink>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <main v-else class="page-container">
+      <div class="ui-empty">문제를 찾을 수 없습니다.</div>
+    </main>
+  </div>
+</template>
+

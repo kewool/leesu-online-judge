@@ -1,0 +1,506 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("MAIN_DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+enum ProblemVisibility {
+  DRAFT
+  PUBLIC
+}
+
+enum ProblemJudgeDataStatus {
+  EMPTY
+  READY
+}
+
+enum ProblemVerificationStatus {
+  PENDING
+  VERIFIED
+}
+
+enum SubmissionStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum SubmissionVerdict {
+  PENDING
+  RUNNING
+  ACCEPTED
+  WRONG_ANSWER
+  TIME_LIMIT_EXCEEDED
+  MEMORY_LIMIT_EXCEEDED
+  RUNTIME_ERROR
+  COMPILATION_ERROR
+  OUTPUT_LIMIT_EXCEEDED
+  PRESENTATION_ERROR
+  SYSTEM_ERROR
+  PARTIAL
+}
+
+enum ContestVisibility {
+  PUBLIC
+  PRIVATE
+  GROUP_ONLY
+}
+
+enum ContestStatus {
+  DRAFT
+  SCHEDULED
+  RUNNING
+  FROZEN
+  FINISHED
+  ARCHIVED
+}
+
+enum ParticipationStatus {
+  REGISTERED
+  ACTIVE
+  FINISHED
+  DISQUALIFIED
+}
+
+enum GroupVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum GroupRole {
+  OWNER
+  MANAGER
+  MEMBER
+}
+
+enum BoardScope {
+  GLOBAL
+  GROUP
+  CONTEST
+}
+
+enum NotificationType {
+  SUBMISSION
+  CONTEST
+  GROUP
+  POST
+  SYSTEM
+}
+
+enum WorkbookVisibility {
+  PUBLIC
+  PRIVATE
+  GROUP_ONLY
+}
+
+enum RejudgeTaskStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum JudgeStrategy {
+  STANDARD
+  SPECIAL
+  INTERACTIVE
+}
+
+model User {
+  id               String               @id @default(cuid())
+  handle           String               @unique
+  email            String               @unique
+  passwordHash     String
+  role             UserRole             @default(USER)
+  accountBlocked   Boolean              @default(false)
+  accountBlockedUntil DateTime?
+  accountBlockedReason String?          @db.Text
+  boardBlocked     Boolean              @default(false)
+  boardBlockedUntil DateTime?
+  boardBlockedReason String?            @db.Text
+  submissionBlocked Boolean             @default(false)
+  submissionBlockedUntil DateTime?
+  submissionBlockedReason String?       @db.Text
+  displayName      String
+  bio              String?              @db.Text
+  school           String?
+  countryCode      String?              @db.VarChar(2)
+  rating           Int                  @default(0)
+  solvedCount      Int                  @default(0)
+  submissionCount  Int                  @default(0)
+  acceptedCount    Int                  @default(0)
+  locale           String               @default("ko")
+  preferredLanguage String              @default("python3")
+  emailNotificationsEnabled Boolean     @default(true)
+  submissionAlertsEnabled Boolean       @default(true)
+  lastActiveAt     DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  authoredProblems Problem[]
+  difficultyVotes  ProblemDifficultyVote[]
+  problemNotes     ProblemNote[]
+  notifications    Notification[]
+  refreshTokens    RefreshToken[]
+  posts            Post[]
+  comments         Comment[]
+  groupsOwned      Group[]              @relation("GroupOwner")
+  groupMemberships GroupMember[]
+  submissions      Submission[]
+  workbooks        Workbook[]
+  contestHosts     Contest[]            @relation("ContestHost")
+  participations   ContestParticipant[]
+  auditLogs        AuditLog[]
+  rejudgeTasks     RejudgeTask[]
+}
+
+model RefreshToken {
+  id         String   @id @default(cuid())
+  userId     String
+  tokenHash  String
+  userAgent  String?
+  ipAddress  String?
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  revokedAt  DateTime?
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model Problem {
+  id                  String                @id @default(cuid())
+  number              Int                   @unique
+  title               String
+  difficulty          Int                   @default(0)
+  visibility          ProblemVisibility     @default(DRAFT)
+  judgeDataStatus     ProblemJudgeDataStatus @default(EMPTY)
+  verificationStatus  ProblemVerificationStatus @default(PENDING)
+  verificationRequiredAt DateTime            @default(now())
+  verifiedAt          DateTime?
+  verifiedSubmissionId String?
+  judgeStrategy       JudgeStrategy         @default(STANDARD)
+  summary             String?               @db.Text
+  statementMd         String                @db.Text
+  inputSpecMd         String                @db.Text
+  outputSpecMd        String                @db.Text
+  constraintMd        String?               @db.Text
+  constraints         String[]              @default([])
+  examplesJson        Json?
+  hintMd              String?               @db.Text
+  source              String?
+  timeLimitMs         Int
+  memoryLimitKb       Int
+  outputLimitKb       Int                   @default(1024)
+  bundleManifestKey   String
+  testcaseBundleKey   String
+  assetPrefix         String?
+  acceptedCount       Int                   @default(0)
+  submissionCount     Int                   @default(0)
+  createdById         String
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  createdBy           User                  @relation(fields: [createdById], references: [id])
+  tags                ProblemTagOnProblem[]
+  difficultyVotes     ProblemDifficultyVote[]
+  notes               ProblemNote[]
+  posts               Post[]
+  submissions         Submission[]
+  contestProblems     ContestProblem[]
+  workbookProblems    WorkbookProblem[]
+}
+
+model ProblemDifficultyVote {
+  userId     String
+  problemId  String
+  tierIndex  Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem    Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@id([userId, problemId])
+  @@index([problemId])
+}
+
+model ProblemTag {
+  id        String               @id @default(cuid())
+  slug      String               @unique
+  name      String               @unique
+  color     String               @default("#265CFF")
+  createdAt DateTime             @default(now())
+  problems  ProblemTagOnProblem[]
+}
+
+model ProblemTagOnProblem {
+  problemId String
+  tagId     String
+  problem   Problem    @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  tag       ProblemTag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([problemId, tagId])
+}
+
+model Contest {
+  id               String               @id @default(cuid())
+  slug             String               @unique
+  title            String
+  descriptionMd    String               @db.Text
+  visibility       ContestVisibility    @default(PUBLIC)
+  status           ContestStatus        @default(DRAFT)
+  startAt          DateTime
+  endAt            DateTime
+  freezeAt         DateTime?
+  leaderboardSize  Int                  @default(100)
+  rulesJson        Json?
+  hostId           String
+  groupId          String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  host             User                 @relation("ContestHost", fields: [hostId], references: [id])
+  group            Group?               @relation(fields: [groupId], references: [id])
+  problems         ContestProblem[]
+  participants     ContestParticipant[]
+  boards           Board[]
+  submissions      Submission[]
+}
+
+model ContestProblem {
+  contestId   String
+  problemId   String
+  order       Int
+  score       Int      @default(100)
+  code        String
+  contest     Contest  @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  problem     Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@id([contestId, problemId])
+  @@unique([contestId, code])
+}
+
+model ContestParticipant {
+  id              String              @id @default(cuid())
+  contestId       String
+  userId          String
+  status          ParticipationStatus @default(REGISTERED)
+  totalScore      Int                 @default(0)
+  penalty         Int                 @default(0)
+  rank            Int?
+  joinedAt        DateTime            @default(now())
+  lastSubmissionAt DateTime?
+  contest         Contest             @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, userId])
+  @@index([contestId, rank])
+}
+
+model Group {
+  id          String         @id @default(cuid())
+  slug        String         @unique
+  name        String
+  description String?        @db.Text
+  visibility  GroupVisibility @default(PUBLIC)
+  ownerId     String
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  owner       User           @relation("GroupOwner", fields: [ownerId], references: [id])
+  members     GroupMember[]
+  boards      Board[]
+  contests    Contest[]
+  workbooks   Workbook[]
+}
+
+model GroupMember {
+  groupId    String
+  userId     String
+  role       GroupRole @default(MEMBER)
+  joinedAt   DateTime  @default(now())
+  group      Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, userId])
+}
+
+model Workbook {
+  id          String             @id @default(cuid())
+  slug        String             @unique
+  title       String
+  description String?            @db.Text
+  visibility  WorkbookVisibility @default(PUBLIC)
+  likeCount   Int                @default(0)
+  ownerId     String
+  groupId     String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  owner       User               @relation(fields: [ownerId], references: [id])
+  group       Group?             @relation(fields: [groupId], references: [id])
+  problems    WorkbookProblem[]
+}
+
+model WorkbookProblem {
+  workbookId String
+  problemId  String
+  order      Int
+  workbook   Workbook @relation(fields: [workbookId], references: [id], onDelete: Cascade)
+  problem    Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@id([workbookId, problemId])
+}
+
+model Board {
+  id          String      @id @default(cuid())
+  slug        String      @unique
+  title       String
+  description String?     @db.Text
+  scope       BoardScope  @default(GLOBAL)
+  groupId     String?
+  contestId   String?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  group       Group?      @relation(fields: [groupId], references: [id])
+  contest     Contest?    @relation(fields: [contestId], references: [id])
+  posts       Post[]
+}
+
+model Post {
+  id         String    @id @default(cuid())
+  boardId    String
+  authorId   String
+  problemId  String?
+  title      String
+  contentMd  String    @db.Text
+  isPinned   Boolean   @default(false)
+  viewCount  Int       @default(0)
+  likeCount  Int       @default(0)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  board      Board     @relation(fields: [boardId], references: [id], onDelete: Cascade)
+  author     User      @relation(fields: [authorId], references: [id])
+  problem    Problem?  @relation(fields: [problemId], references: [id])
+  comments   Comment[]
+
+  @@index([problemId, createdAt])
+}
+
+model Comment {
+  id         String    @id @default(cuid())
+  postId     String
+  authorId   String
+  contentMd  String    @db.Text
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  post       Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author     User      @relation(fields: [authorId], references: [id])
+}
+
+model ProblemNote {
+  id         String   @id @default(cuid())
+  userId     String
+  problemId  String
+  contentMd  String   @db.Text
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem    Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, problemId])
+  @@index([problemId, updatedAt])
+}
+
+model Submission {
+  id                 String             @id @default(cuid())
+  userId             String
+  problemId          String
+  contestId          String?
+  sourceCode         String             @db.Text
+  sourceStorageKey   String?
+  languageKey        String
+  status             SubmissionStatus   @default(QUEUED)
+  verdict            SubmissionVerdict  @default(PENDING)
+  score              Int                @default(0)
+  runtimeMs          Float?
+  memoryKb           Int?
+  compilerOutput     String?            @db.Text
+  stdoutPreview      String?            @db.Text
+  stderrPreview      String?            @db.Text
+  judgeBatchId       String?
+  submittedAt        DateTime           @default(now())
+  startedAt          DateTime?
+  finishedAt         DateTime?
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem            Problem            @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  contest            Contest?           @relation(fields: [contestId], references: [id])
+  testcaseResults    SubmissionCaseResult[]
+
+  @@index([problemId, verdict])
+  @@index([userId, submittedAt])
+  @@index([contestId, submittedAt])
+}
+
+model SubmissionCaseResult {
+  id                String            @id @default(cuid())
+  submissionId      String
+  caseIndex         Int
+  verdict           SubmissionVerdict
+  runtimeMs         Float?
+  memoryKb          Int?
+  score             Int               @default(0)
+  stdoutPreview     String?           @db.Text
+  stderrPreview     String?           @db.Text
+  checkerMessage    String?           @db.Text
+  submission        Submission        @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, caseIndex])
+}
+
+model Notification {
+  id          String            @id @default(cuid())
+  userId       String
+  type         NotificationType
+  title        String
+  body         String           @db.Text
+  href         String?
+  isRead       Boolean          @default(false)
+  createdAt    DateTime         @default(now())
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+}
+
+model RejudgeTask {
+  id             String             @id @default(cuid())
+  createdById    String
+  problemId      String?
+  submissionId   String?
+  reason         String             @db.Text
+  status         RejudgeTaskStatus  @default(PENDING)
+  createdAt      DateTime           @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdBy      User               @relation(fields: [createdById], references: [id])
+
+  @@index([status, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId     String
+  action      String
+  targetType  String
+  targetId    String
+  payload     Json?
+  createdAt   DateTime @default(now())
+  actor       User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([targetType, targetId, createdAt])
+}

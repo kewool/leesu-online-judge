@@ -1,0 +1,53 @@
+import {
+  ConnectedSocket,
+  OnGatewayConnection,
+  WebSocketGateway,
+  WebSocketServer,
+} from '@nestjs/websockets';
+import { Injectable } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import type { Server, Socket } from 'socket.io';
+import { parseRawCookie } from './auth';
+import { apiConfig } from './config';
+
+@Injectable()
+@WebSocketGateway({
+  namespace: '/realtime',
+  cors: {
+    origin: apiConfig.urls.app,
+    credentials: true,
+  },
+})
+export class RealtimeGateway implements OnGatewayConnection {
+  @WebSocketServer()
+  server!: Server;
+
+  constructor(private readonly jwtService: JwtService) {}
+
+  async handleConnection(@ConnectedSocket() socket: Socket): Promise<void> {
+    const token = parseRawCookie(socket.handshake.headers.cookie, 'oj_access');
+    if (!token) {
+      socket.disconnect(true);
+      return;
+    }
+
+    try {
+      const payload = await this.jwtService.verifyAsync<{
+        sub: string;
+      }>(token, {
+        secret: apiConfig.jwt.accessSecret,
+      });
+      await socket.join(`user:${payload.sub}`);
+    } catch {
+      socket.disconnect(true);
+    }
+  }
+
+  emitSubmissionUpdate(userId: string, payload: unknown): void {
+    this.server.to(`user:${userId}`).emit('submission.updated', payload);
+  }
+
+  emitNotification(userId: string, payload: unknown): void {
+    this.server.to(`user:${userId}`).emit('notification.created', payload);
+  }
+}
