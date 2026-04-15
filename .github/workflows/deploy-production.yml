@@ -1,0 +1,47 @@
+name: Deploy Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      allow_contract_migrations:
+        description: Allow contract migrations during this rollout
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    environment: production
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npm run prisma:generate
+
+      - name: Check migration safety
+        if: ${{ !inputs.allow_contract_migrations }}
+        run: npm run deploy:check
+
+      - name: Deploy blue/green
+        if: ${{ !inputs.allow_contract_migrations }}
+        run: npm run deploy:blue-green
+
+      - name: Deploy blue/green with contract migrations
+        if: ${{ inputs.allow_contract_migrations }}
+        run: npm run deploy:blue-green -- --allow-contract

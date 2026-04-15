@@ -57,6 +57,7 @@ type AuthResponse = {
     handle: string;
     email: string;
     displayName: string;
+    avatarUrl: string | null;
     role: UserRole;
     duelRating: number;
     duelWins: number;
@@ -398,6 +399,7 @@ function serializeUser(user: {
   handle: string;
   email: string;
   displayName: string;
+  avatarKey?: string | null;
   role: UserRole;
   duelRating: number;
   duelWins: number;
@@ -412,6 +414,7 @@ function serializeUser(user: {
     handle: user.handle,
     email: user.email,
     displayName: user.displayName,
+    avatarUrl: buildAvatarUrl(user.handle, user.avatarKey ?? null),
     role: user.role,
     duelRating: user.duelRating,
     duelWins: user.duelWins,
@@ -421,6 +424,15 @@ function serializeUser(user: {
     acceptedCount: user.acceptedCount,
     submissionCount: user.submissionCount,
   };
+}
+
+function buildAvatarUrl(handle: string, avatarKey: string | null) {
+  if (!avatarKey) {
+    return null;
+  }
+
+  const baseUrl = apiConfig.urls.api.replace(/\/$/, '');
+  return `${baseUrl}/users/profile/${handle}/avatar?v=${encodeURIComponent(avatarKey)}`;
 }
 
 function assertAccountAvailable(user: {

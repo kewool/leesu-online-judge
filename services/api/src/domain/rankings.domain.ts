@@ -1,6 +1,7 @@
 import { Controller, Get, Injectable, Param } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Public } from '../common/auth';
+import { apiConfig } from '../common/config';
 import { MainPrismaService } from '../common/prisma.service';
 import { DuelsService } from './duels.domain';
 import {
@@ -14,6 +15,7 @@ import {
 type GlobalRankingRow = {
   handle: string;
   displayName: string;
+  avatarKey: string | null;
   rating: number;
   solvedCount: number;
   acceptedCount: number;
@@ -26,6 +28,7 @@ type GlobalRankingRow = {
 type DuelRankingRow = {
   handle: string;
   displayName: string;
+  avatarKey: string | null;
   duelRating: number;
   duelWins: number;
   duelLosses: number;
@@ -84,6 +87,7 @@ export class RankingsService {
       SELECT
         u."handle",
         u."displayName",
+        u."avatarKey",
         u."rating",
         u."solvedCount",
         u."acceptedCount",
@@ -104,6 +108,7 @@ export class RankingsService {
     return {
       items: items.map((item, index) => ({
         ...item,
+        avatarUrl: buildAvatarUrl(item.handle, item.avatarKey),
         userTier: getUserTier(item.score),
         rank: index + 1,
       })),
@@ -148,6 +153,7 @@ export class RankingsService {
       select: {
         handle: true,
         displayName: true,
+        avatarKey: true,
         duelRating: true,
         duelWins: true,
         duelLosses: true,
@@ -165,6 +171,7 @@ export class RankingsService {
     return {
       items: items.map((item, index) => ({
         ...item,
+        avatarUrl: buildAvatarUrl(item.handle, item.avatarKey),
         duelTier: getDuelTier(item.duelRating),
         rank: index + 1,
       })),
@@ -193,4 +200,13 @@ export class RankingsController {
   async duelUsers() {
     return this.rankingsService.duelUsers();
   }
+}
+
+function buildAvatarUrl(handle: string, avatarKey: string | null) {
+  if (!avatarKey) {
+    return null;
+  }
+
+  const baseUrl = apiConfig.urls.api.replace(/\/$/, '');
+  return `${baseUrl}/users/profile/${handle}/avatar?v=${encodeURIComponent(avatarKey)}`;
 }

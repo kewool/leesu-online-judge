@@ -16,12 +16,18 @@
     "lint": "npm run lint --workspace api && npm run lint --workspace orchestrator",
     "prisma:generate": "prisma generate --schema prisma/main/schema.prisma && prisma generate --schema prisma/judge/schema.prisma",
     "db:push": "prisma db push --schema prisma/main/schema.prisma && prisma db push --schema prisma/judge/schema.prisma",
+    "db:migrate:deploy": "prisma migrate deploy --schema prisma/main/schema.prisma && prisma migrate deploy --schema prisma/judge/schema.prisma",
+    "db:migrate:status": "prisma migrate status --schema prisma/main/schema.prisma && prisma migrate status --schema prisma/judge/schema.prisma",
     "db:seed": "tsx scripts/seed.ts",
     "storage:seed": "tsx scripts/seed-storage.ts",
     "setup": "npm ci && npm run prisma:generate",
     "test": "npm run test --workspace api && npm run test --workspace orchestrator",
     "compose:up": "docker compose up --build -d",
-    "compose:down": "docker compose down -v"
+    "compose:down": "docker compose down -v",
+    "deploy:check": "node scripts/deploy/check-migration-safety.mjs",
+    "deploy:blue-green": "node scripts/deploy/deploy-blue-green.mjs",
+    "deploy:rollback": "node scripts/deploy/rollback-blue-green.mjs",
+    "deploy:cleanup": "node scripts/deploy/cleanup-inactive-slot.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.901.0",

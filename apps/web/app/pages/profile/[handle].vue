@@ -157,9 +157,12 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
 
     <main v-if="profileUser" class="page-container">
       <div class="mb-8 flex flex-col gap-6 md:flex-row">
-        <div class="flex h-32 w-32 shrink-0 items-center justify-center bg-muted text-4xl font-bold">
-          {{ profileUser.displayName.slice(0, 1).toUpperCase() }}
-        </div>
+        <UserAvatar
+          :name="profileUser.displayName"
+          :avatar-url="profileUser.avatarUrl"
+          size-class="h-32 w-32 shrink-0"
+          text-class="text-4xl"
+        />
 
         <div class="flex-1">
           <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -184,12 +187,18 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             </NuxtLink>
           </div>
 
-          <p v-if="profileUser.bio" class="mb-4 text-muted-foreground">{{ profileUser.bio }}</p>
+          <div class="mb-4 border border-border p-4">
+            <div class="mb-2 text-sm font-medium">내 소개</div>
+            <p v-if="profileUser.bio" class="text-sm text-muted-foreground whitespace-pre-line">
+              {{ profileUser.bio }}
+            </p>
+            <p v-else class="text-sm text-muted-foreground">아직 작성한 소개가 없습니다.</p>
+          </div>
 
           <div class="flex flex-wrap gap-x-4 gap-y-2 text-sm text-muted-foreground">
             <div class="flex items-center gap-1">
               <Calendar class="h-4 w-4" />
-              {{ formatDate(profileUser.createdAt) }} 가입
+              가입일 {{ formatDate(profileUser.createdAt) }}
             </div>
             <div v-if="profileUser.school" class="flex items-center gap-1">
               <GraduationCap class="h-4 w-4" />
@@ -234,7 +243,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
         </div>
         <div class="ui-card">
           <div class="ui-card-header p-4 pb-2">
-            <div class="ui-card-description text-xs">문제집 수</div>
+            <div class="ui-card-description text-xs">문제집</div>
             <div class="ui-card-title text-xl">{{ userWorkbooks.length }}</div>
           </div>
         </div>
@@ -308,7 +317,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
           <div class="ui-card-header pb-2">
             <div class="ui-card-title flex items-center gap-2 text-base">
               <CheckCircle class="h-4 w-4 text-green-500" />
-              푼 문제 ({{ solvedProblems.length }})
+              해결한 문제 ({{ solvedProblems.length }})
             </div>
           </div>
           <div class="ui-card-content">
@@ -411,7 +420,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
               <div class="ui-card-header">
                 <div class="ui-card-title text-lg">{{ workbook.title }}</div>
                 <div class="ui-card-description line-clamp-2">
-                  {{ workbook.description || '설명이 아직 등록되지 않았습니다.' }}
+                  {{ workbook.description || '설명이 아직 없습니다.' }}
                 </div>
               </div>
               <div class="ui-card-content">

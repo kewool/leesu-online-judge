@@ -10,7 +10,7 @@ const { user, fetchMe, logout } = useSession()
 const navLinks = [
   { href: '/problems', label: '문제' },
   { href: '/categories', label: '분류' },
-  { href: '/submissions', label: '채점 현황' },
+  { href: '/submissions', label: '제출 현황' },
   { href: '/ranking', label: '랭킹' },
   { href: '/workbooks', label: '문제집' },
   { href: '/board', label: '게시판' },
@@ -19,7 +19,7 @@ const navLinks = [
 
 const currentHandle = computed(() => user.value?.handle ?? '')
 const currentLabel = computed(() => user.value?.displayName || user.value?.handle || '')
-const currentInitial = computed(() => currentHandle.value.slice(0, 1).toUpperCase() || 'U')
+const currentAvatarUrl = computed(() => user.value?.avatarUrl ?? null)
 const isStaff = computed(() => user.value?.role === 'ADMIN' || user.value?.role === 'MODERATOR')
 
 function closeMenus() {
@@ -87,7 +87,12 @@ watch(
               class="ui-button ui-button-ghost ui-button-size-sm gap-2"
               @click.stop="userMenuOpen = !userMenuOpen"
             >
-              <span class="ui-avatar size-6 text-xs">{{ currentInitial }}</span>
+              <UserAvatar
+                :name="currentLabel"
+                :avatar-url="currentAvatarUrl"
+                size-class="size-6"
+                text-class="text-xs"
+              />
               <span class="text-sm">{{ currentLabel }}</span>
               <ChevronDown class="h-3 w-3" />
             </button>

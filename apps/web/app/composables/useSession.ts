@@ -3,6 +3,7 @@ type SessionUser = {
   handle: string
   email: string
   displayName: string
+  avatarUrl: string | null
   role: string
   duelRating: number
   duelWins: number

@@ -17,3 +17,5 @@ storage/minio/
 storage/postgres/
 storage/redis/
 cookies.txt
+infra/deploy/runtime/*
+!infra/deploy/runtime/.gitkeep

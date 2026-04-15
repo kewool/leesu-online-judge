@@ -66,3 +66,10 @@ npm run prisma:generate
 npm run build
 npm test
 ```
+
+## Production deployment
+
+- Production rollout uses `infra/deploy/docker-compose.blue-green.yml`.
+- Zero-downtime switch is handled by `npm run deploy:blue-green`.
+- Automatic rollout blocks risky contract migrations by default.
+- Details: `docs/deployment.md`

@@ -21,8 +21,16 @@ const form = reactive({
 })
 
 const isSaving = ref(false)
+const isUploadingAvatar = ref(false)
+const isRemovingAvatar = ref(false)
 const saved = ref(false)
 const error = ref('')
+const avatarError = ref('')
+const avatarInput = ref<HTMLInputElement | null>(null)
+const selectedAvatarFile = ref<File | null>(null)
+const avatarPreviewUrl = ref<string | null>(null)
+
+const currentAvatarUrl = computed(() => avatarPreviewUrl.value || data.value?.user?.avatarUrl || null)
 
 watchEffect(() => {
   const current = data.value?.user
@@ -33,6 +41,102 @@ watchEffect(() => {
   form.school = current.school || ''
   form.countryCode = current.countryCode || ''
 })
+
+onBeforeUnmount(() => {
+  if (avatarPreviewUrl.value?.startsWith('blob:')) {
+    URL.revokeObjectURL(avatarPreviewUrl.value)
+  }
+})
+
+function handleAvatarChange(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0] ?? null
+  avatarError.value = ''
+
+  if (avatarPreviewUrl.value?.startsWith('blob:')) {
+    URL.revokeObjectURL(avatarPreviewUrl.value)
+    avatarPreviewUrl.value = null
+  }
+
+  selectedAvatarFile.value = file
+
+  if (!file) {
+    return
+  }
+
+  avatarPreviewUrl.value = URL.createObjectURL(file)
+}
+
+async function handleAvatarUpload() {
+  if (!selectedAvatarFile.value) {
+    avatarError.value = '업로드할 이미지를 먼저 선택하세요.'
+    return
+  }
+
+  avatarError.value = ''
+  isUploadingAvatar.value = true
+
+  try {
+    const body = new FormData()
+    body.append('file', selectedAvatarFile.value)
+
+    const response = await useApi<any>('/users/me/avatar', {
+      method: 'POST',
+      body,
+    })
+
+    data.value = {
+      user: {
+        ...data.value?.user,
+        ...response.user,
+      },
+    }
+    selectedAvatarFile.value = null
+    if (avatarInput.value) {
+      avatarInput.value.value = ''
+    }
+    if (avatarPreviewUrl.value?.startsWith('blob:')) {
+      URL.revokeObjectURL(avatarPreviewUrl.value)
+    }
+    avatarPreviewUrl.value = null
+    await fetchMe()
+  } catch (caught: any) {
+    avatarError.value = caught?.data?.message ?? '프로필 이미지를 업로드하지 못했습니다.'
+  } finally {
+    isUploadingAvatar.value = false
+  }
+}
+
+async function handleAvatarDelete() {
+  avatarError.value = ''
+  isRemovingAvatar.value = true
+
+  try {
+    const response = await useApi<any>('/users/me/avatar', {
+      method: 'DELETE',
+    })
+
+    data.value = {
+      user: {
+        ...data.value?.user,
+        ...response.user,
+      },
+    }
+    selectedAvatarFile.value = null
+    if (avatarInput.value) {
+      avatarInput.value.value = ''
+    }
+    if (avatarPreviewUrl.value?.startsWith('blob:')) {
+      URL.revokeObjectURL(avatarPreviewUrl.value)
+    }
+    avatarPreviewUrl.value = null
+    await fetchMe()
+  } catch (caught: any) {
+    avatarError.value = caught?.data?.message ?? '프로필 이미지를 삭제하지 못했습니다.'
+  } finally {
+    isRemovingAvatar.value = false
+  }
+}
 
 async function handleSubmit() {
   error.value = ''
@@ -50,7 +154,10 @@ async function handleSubmit() {
       },
     })
     data.value = {
-      user: response.user,
+      user: {
+        ...data.value?.user,
+        ...response.user,
+      },
     }
     await fetchMe()
     saved.value = true
@@ -66,7 +173,7 @@ async function handleSubmit() {
   <div class="min-h-screen bg-background">
     <AppHeader />
 
-    <main class="mx-auto max-w-2xl px-4 py-8">
+    <main class="mx-auto max-w-3xl px-4 py-8">
       <NuxtLink
         v-if="user"
         :to="`/profile/${user.handle}`"
@@ -78,16 +185,61 @@ async function handleSubmit() {
       <div class="ui-card">
         <div class="ui-card-header">
           <div class="ui-card-title">프로필 수정</div>
-          <div class="ui-card-description">프로필 정보를 업데이트합니다.</div>
         </div>
         <div class="ui-card-content">
           <form class="space-y-6" @submit.prevent="handleSubmit">
             <div v-if="saved" class="ui-alert border-green-500/20 bg-green-500/10 text-green-600">
-              프로필이 저장되었습니다.
+              저장했습니다.
             </div>
             <div v-if="error" class="ui-alert ui-alert-destructive">
               {{ error }}
             </div>
+
+            <section class="space-y-4 border border-border p-4">
+              <div class="flex flex-col gap-4 sm:flex-row sm:items-center">
+                <UserAvatar
+                  :name="form.displayName || form.handle"
+                  :avatar-url="currentAvatarUrl"
+                  size-class="size-24"
+                  text-class="text-2xl"
+                />
+                <div class="flex-1 space-y-3">
+                  <div class="space-y-2">
+                    <label for="avatar" class="text-sm font-medium">프로필 이미지</label>
+                    <input
+                      id="avatar"
+                      ref="avatarInput"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      class="ui-input py-1"
+                      @change="handleAvatarChange"
+                    />
+                    <p class="text-xs text-muted-foreground">JPG, PNG, WEBP · 5MB 이하</p>
+                  </div>
+                  <div v-if="avatarError" class="ui-alert ui-alert-destructive">
+                    {{ avatarError }}
+                  </div>
+                  <div class="flex flex-col gap-3 sm:flex-row">
+                    <button
+                      type="button"
+                      class="ui-button ui-button-default ui-button-size-default"
+                      :disabled="isUploadingAvatar || !selectedAvatarFile"
+                      @click="handleAvatarUpload"
+                    >
+                      {{ isUploadingAvatar ? '업로드 중...' : '이미지 변경' }}
+                    </button>
+                    <button
+                      type="button"
+                      class="ui-button ui-button-outline ui-button-size-default"
+                      :disabled="isRemovingAvatar || !data?.user?.avatarUrl"
+                      @click="handleAvatarDelete"
+                    >
+                      {{ isRemovingAvatar ? '삭제 중...' : '이미지 삭제' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
 
             <div class="space-y-2">
               <label for="handle" class="text-sm font-medium">아이디</label>
@@ -101,33 +253,35 @@ async function handleSubmit() {
             </div>
 
             <div class="space-y-2">
-              <label for="displayName" class="text-sm font-medium">표시 이름</label>
+              <label for="displayName" class="text-sm font-medium">닉네임</label>
               <input id="displayName" v-model="form.displayName" class="ui-input" required />
             </div>
 
             <div class="space-y-2">
-              <label for="bio" class="text-sm font-medium">소개</label>
+              <label for="bio" class="text-sm font-medium">내 소개</label>
               <textarea
                 id="bio"
                 v-model="form.bio"
-                placeholder="간단한 자기소개를 작성하세요."
-                class="ui-textarea min-h-[100px]"
+                placeholder="나를 짧게 소개해 보세요."
+                class="ui-textarea min-h-[140px]"
               />
             </div>
 
-            <div class="space-y-2">
-              <label for="school" class="text-sm font-medium">소속</label>
-              <input id="school" v-model="form.school" class="ui-input" placeholder="학교 또는 회사" />
-            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div class="space-y-2">
+                <label for="school" class="text-sm font-medium">소속</label>
+                <input id="school" v-model="form.school" class="ui-input" placeholder="학교 또는 회사" />
+              </div>
 
-            <div class="space-y-2">
-              <label for="countryCode" class="text-sm font-medium">국가 코드</label>
-              <input id="countryCode" v-model="form.countryCode" class="ui-input" placeholder="KR" maxlength="2" />
+              <div class="space-y-2">
+                <label for="countryCode" class="text-sm font-medium">국가 코드</label>
+                <input id="countryCode" v-model="form.countryCode" class="ui-input" placeholder="KR" maxlength="2" />
+              </div>
             </div>
 
             <div class="flex flex-col gap-3 sm:flex-row sm:gap-4">
               <button type="submit" class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto" :disabled="isSaving">
-                {{ isSaving ? '저장 중...' : '변경사항 저장' }}
+                {{ isSaving ? '저장 중...' : '저장' }}
               </button>
               <NuxtLink
                 v-if="user"

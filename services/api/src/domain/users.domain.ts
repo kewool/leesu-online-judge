@@ -9,10 +9,15 @@ import {
   NotFoundException,
   Param,
   Patch,
+  Post,
   Query,
+  Res,
   UnauthorizedException,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Prisma, UserRole } from '@prisma/client';
 import {
   IsBoolean,
   IsEnum,
@@ -28,11 +33,14 @@ import {
   Roles,
   type AuthenticatedUser,
 } from '../common/auth';
+import { apiConfig } from '../common/config';
 import { MainPrismaService } from '../common/prisma.service';
 import {
   type RestrictionScope,
   getRestrictionSnapshot,
 } from '../common/restrictions';
+import { StorageService } from '../common/storage.service';
+import type { Response } from 'express';
 
 class UpdateProfileDto {
   @IsOptional()
@@ -96,9 +104,17 @@ class UpdateUserRestrictionDto {
   reason?: string;
 }
 
+type UploadedImageFile = {
+  buffer: Buffer;
+  mimetype: string;
+};
+
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: MainPrismaService) {}
+  constructor(
+    private readonly prisma: MainPrismaService,
+    private readonly storage: StorageService,
+  ) {}
 
   async getProfile(handle: string) {
     const user = await this.prisma.user.findUnique({
@@ -108,6 +124,7 @@ export class UsersService {
         handle: true,
         displayName: true,
         bio: true,
+        avatarKey: true,
         school: true,
         countryCode: true,
         role: true,
@@ -145,7 +162,7 @@ export class UsersService {
       throw new NotFoundException('User does not exist.');
     }
 
-    return { user };
+    return { user: serializePublicUser(user) };
   }
 
   async updateMe(userId: string, dto: UpdateProfileDto) {
@@ -162,6 +179,7 @@ export class UsersService {
         handle: true,
         displayName: true,
         bio: true,
+        avatarKey: true,
         school: true,
         countryCode: true,
         rating: true,
@@ -175,7 +193,121 @@ export class UsersService {
       },
     });
 
-    return { user };
+    return { user: serializeSelfUser(user) };
+  }
+
+  async uploadAvatar(userId: string, file: UploadedImageFile | undefined) {
+    if (!file) {
+      throw new BadRequestException('Avatar image is required.');
+    }
+
+    const allowedMimeTypes = new Set([
+      'image/jpeg',
+      'image/png',
+      'image/webp',
+    ]);
+
+    if (!allowedMimeTypes.has(file.mimetype)) {
+      throw new BadRequestException(
+        'Only JPG, PNG, and WEBP images are allowed.',
+      );
+    }
+
+    const currentUser = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        handle: true,
+        avatarKey: true,
+      },
+    });
+
+    if (!currentUser) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    const extension = getAvatarExtension(file.mimetype);
+    const avatarKey = `avatars/${userId}/${Date.now()}.${extension}`;
+
+    await this.storage.putProblemBuffer(avatarKey, file.buffer, file.mimetype);
+
+    let user: Prisma.UserGetPayload<{ select: typeof selfUserSelect }>;
+    try {
+      user = await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          avatarKey,
+        },
+        select: selfUserSelect,
+      });
+    } catch (error) {
+      await this.storage.deleteProblemObject(avatarKey).catch(() => undefined);
+      throw error;
+    }
+
+    if (currentUser.avatarKey && currentUser.avatarKey !== avatarKey) {
+      await this.storage
+        .deleteProblemObject(currentUser.avatarKey)
+        .catch(() => undefined);
+    }
+
+    return { user: serializeSelfUser(user) };
+  }
+
+  async deleteAvatar(userId: string) {
+    const currentUser = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        avatarKey: true,
+      },
+    });
+
+    if (!currentUser) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        avatarKey: null,
+      },
+    });
+
+    if (currentUser.avatarKey) {
+      await this.storage
+        .deleteProblemObject(currentUser.avatarKey)
+        .catch(() => undefined);
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: selfUserSelect,
+    });
+
+    if (!user) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    return { user: serializeSelfUser(user) };
+  }
+
+  async getAvatarByHandle(handle: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { handle },
+      select: {
+        avatarKey: true,
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    if (!user.avatarKey) {
+      throw new NotFoundException('Avatar does not exist.');
+    }
+
+    return this.storage.getProblemObject(user.avatarKey);
   }
 
   async getSettings(userId: string) {
@@ -536,6 +668,34 @@ export class UsersController {
     return this.usersService.updateMe(user.sub, dto);
   }
 
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 5 * 1024 * 1024,
+      },
+    }),
+  )
+  @Post('users/me/avatar')
+  async uploadAvatar(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @UploadedFile() file: UploadedImageFile | undefined,
+  ) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    return this.usersService.uploadAvatar(user.sub, file);
+  }
+
+  @Delete('users/me/avatar')
+  async deleteAvatar(@CurrentUser() user: AuthenticatedUser | undefined) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    return this.usersService.deleteAvatar(user.sub);
+  }
+
   @Delete('users/me')
   async deleteMe(@CurrentUser() user: AuthenticatedUser | undefined) {
     if (!user) {
@@ -594,6 +754,18 @@ export class UsersController {
   async getProfile(@Param('handle') handle: string) {
     return this.usersService.getProfile(handle);
   }
+
+  @Public()
+  @Get('users/profile/:handle/avatar')
+  async getAvatar(
+    @Param('handle') handle: string,
+    @Res() response: Response,
+  ) {
+    const avatar = await this.usersService.getAvatarByHandle(handle);
+    response.setHeader('Content-Type', avatar.contentType);
+    response.setHeader('Cache-Control', 'public, max-age=60');
+    response.send(avatar.body);
+  }
 }
 
 const adminUserListSelect = {
@@ -601,6 +773,7 @@ const adminUserListSelect = {
   handle: true,
   email: true,
   displayName: true,
+  avatarKey: true,
   role: true,
   rating: true,
   duelRating: true,
@@ -638,6 +811,7 @@ function serializeAdminUser(
     handle: string;
     email: string;
     displayName: string;
+    avatarKey?: string | null;
     role: UserRole;
     rating: number;
     duelRating: number;
@@ -689,6 +863,7 @@ function serializeAdminUser(
     handle: user.handle,
     email: user.email,
     displayName: user.displayName,
+    avatarUrl: buildAvatarUrl(user.handle, user.avatarKey ?? null),
     role: user.role,
     rating: user.rating,
     duelRating: user.duelRating,
@@ -722,6 +897,107 @@ function serializeAdminUser(
     },
     authoredProblems: extra?.authoredProblems ?? undefined,
   };
+}
+
+const selfUserSelect = {
+  id: true,
+  handle: true,
+  displayName: true,
+  bio: true,
+  avatarKey: true,
+  school: true,
+  countryCode: true,
+  rating: true,
+  duelRating: true,
+  duelWins: true,
+  duelLosses: true,
+  duelDraws: true,
+  solvedCount: true,
+  acceptedCount: true,
+  submissionCount: true,
+} as const;
+
+function serializeSelfUser(user: {
+  id: string;
+  handle: string;
+  displayName: string;
+  bio: string | null;
+  avatarKey: string | null;
+  school: string | null;
+  countryCode: string | null;
+  rating: number;
+  duelRating: number;
+  duelWins: number;
+  duelLosses: number;
+  duelDraws: number;
+  solvedCount: number;
+  acceptedCount: number;
+  submissionCount: number;
+}) {
+  const { avatarKey, ...rest } = user;
+  return {
+    ...rest,
+    avatarUrl: buildAvatarUrl(user.handle, avatarKey),
+  };
+}
+
+function serializePublicUser(user: {
+  id: string;
+  handle: string;
+  displayName: string;
+  bio: string | null;
+  avatarKey: string | null;
+  school: string | null;
+  countryCode: string | null;
+  role: UserRole;
+  rating: number;
+  duelRating: number;
+  duelWins: number;
+  duelLosses: number;
+  duelDraws: number;
+  solvedCount: number;
+  acceptedCount: number;
+  submissionCount: number;
+  createdAt: Date;
+  submissions: Array<{
+    id: string;
+    verdict: string;
+    score: number;
+    runtimeMs: number | null;
+    memoryKb: number | null;
+    submittedAt: Date;
+    problem: {
+      number: number;
+      title: string;
+    };
+  }>;
+}) {
+  const { avatarKey, ...rest } = user;
+  return {
+    ...rest,
+    avatarUrl: buildAvatarUrl(user.handle, avatarKey),
+  };
+}
+
+function buildAvatarUrl(handle: string, avatarKey: string | null) {
+  if (!avatarKey) {
+    return null;
+  }
+
+  const baseUrl = apiConfig.urls.api.replace(/\/$/, '');
+  return `${baseUrl}/users/profile/${handle}/avatar?v=${encodeURIComponent(avatarKey)}`;
+}
+
+function getAvatarExtension(mimeType: string) {
+  if (mimeType === 'image/png') {
+    return 'png';
+  }
+
+  if (mimeType === 'image/webp') {
+    return 'webp';
+  }
+
+  return 'jpg';
 }
 
 function buildRestrictionUpdate(

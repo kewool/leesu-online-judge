@@ -1,4 +1,5 @@
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -41,6 +42,28 @@ export class StorageService {
     return JSON.parse(await this.getProblemText(key)) as T;
   }
 
+  async getProblemObject(key: string): Promise<{
+    body: Buffer;
+    contentType: string;
+  }> {
+    const response = await this.client.send(
+      new GetObjectCommand({
+        Bucket: apiConfig.s3.problemsBucket,
+        Key: key,
+      }),
+    );
+
+    if (!response.Body) {
+      throw new NotFoundException(`Object does not exist: ${key}`);
+    }
+
+    const bytes = await response.Body.transformToByteArray();
+    return {
+      body: Buffer.from(bytes),
+      contentType: response.ContentType ?? 'application/octet-stream',
+    };
+  }
+
   async putProblemText(
     key: string,
     body: string,
@@ -67,6 +90,15 @@ export class StorageService {
         Key: key,
         Body: body,
         ContentType: contentType,
+      }),
+    );
+  }
+
+  async deleteProblemObject(key: string) {
+    await this.client.send(
+      new DeleteObjectCommand({
+        Bucket: apiConfig.s3.problemsBucket,
+        Key: key,
       }),
     );
   }

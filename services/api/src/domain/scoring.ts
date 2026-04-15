@@ -71,14 +71,14 @@ const userTierDefinitions: UserTierDefinition[] = [
 ];
 
 const duelTierDefinitions: UserTierDefinition[] = [
-  { label: 'Eternity', minScore: 3200 },
-  { label: 'Demigod', minScore: 2700 },
-  { label: 'Mithril', minScore: 2300 },
-  { label: 'Meteorite', minScore: 2000 },
-  { label: 'Diamond', minScore: 1700 },
-  { label: 'Platinum', minScore: 1400 },
-  { label: 'Gold', minScore: 1200 },
-  { label: 'Silver', minScore: 1000 },
+  { label: 'Eternity', minScore: 3300 },
+  { label: 'Demigod', minScore: 2800 },
+  { label: 'Mithril', minScore: 2400 },
+  { label: 'Meteorite', minScore: 2100 },
+  { label: 'Diamond', minScore: 1800 },
+  { label: 'Platinum', minScore: 1500 },
+  { label: 'Gold', minScore: 1300 },
+  { label: 'Silver', minScore: 1100 },
   { label: 'Bronze', minScore: 0 },
 ];
 

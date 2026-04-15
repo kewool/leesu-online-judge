@@ -165,9 +165,12 @@ watch([search, rankingMode], () => {
               </td>
               <td class="p-4 align-middle">
                 <NuxtLink :to="`/profile/${entry.handle}`" class="flex items-center gap-3 hover:underline">
-                  <div class="ui-avatar h-8 w-8">
-                    {{ entry.displayName.slice(0, 1).toUpperCase() }}
-                  </div>
+                  <UserAvatar
+                    :name="entry.displayName"
+                    :avatar-url="entry.avatarUrl"
+                    size-class="h-8 w-8"
+                    text-class="text-xs"
+                  />
                   <span class="font-medium">{{ entry.displayName }}</span>
                 </NuxtLink>
               </td>

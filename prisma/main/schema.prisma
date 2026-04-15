@@ -139,6 +139,7 @@ model User {
   submissionBlockedReason String?       @db.Text
   displayName      String
   bio              String?              @db.Text
+  avatarKey        String?
   school           String?
   countryCode      String?              @db.VarChar(2)
   rating           Int                  @default(0)
