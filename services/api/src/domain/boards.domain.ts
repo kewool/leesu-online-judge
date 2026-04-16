@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   Delete,
   ForbiddenException,
@@ -12,7 +13,7 @@ import {
   Query,
   UnauthorizedException,
 } from '@nestjs/common';
-import { BoardScope, UserRole } from '@prisma/client';
+import { BoardKind, BoardScope, Prisma, UserRole } from '@prisma/client';
 import { IsEnum, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { CurrentUser, Public, Roles, type AuthenticatedUser } from '../common/auth';
 import { MainPrismaService } from '../common/prisma.service';
@@ -33,6 +34,10 @@ class CreateBoardDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @IsOptional()
+  @IsEnum(BoardKind)
+  kind?: BoardKind;
 
   @IsEnum(BoardScope)
   scope!: BoardScope;
@@ -91,9 +96,11 @@ export class BoardsService {
 
   async list(query: Record<string, string | undefined>) {
     const scope = query.scope as BoardScope | undefined;
+    const kind = parseBoardKind(query.kind);
     const items = await this.prisma.board.findMany({
       where: {
         scope,
+        kind,
       },
       include: {
         group: {
@@ -182,6 +189,7 @@ export class BoardsService {
             board: {
               slug: board.slug,
               title: board.title,
+              kind: board.kind,
             },
           }),
         ),
@@ -196,126 +204,105 @@ export class BoardsService {
     const problemNumber = parseOptionalProblemNumber(query.problemNumber);
     const authorHandle = query.authorHandle?.trim();
     const kind = query.kind?.trim();
+    const filters: Prisma.PostWhereInput[] = [];
 
-    const qnaFilter = {
-      OR: [
-        {
-          board: {
-            slug: {
-              contains: 'qna',
-              mode: 'insensitive' as const,
-            },
-          },
+    if (query.boardSlug?.trim()) {
+      filters.push({
+        board: {
+          slug: query.boardSlug.trim(),
         },
-        {
-          board: {
+      });
+    }
+
+    if (problemNumber) {
+      filters.push({
+        problem: {
+          number: problemNumber,
+        },
+      });
+    }
+
+    if (authorHandle) {
+      filters.push({
+        author: {
+          handle: authorHandle,
+        },
+      });
+    }
+
+    if (search) {
+      filters.push({
+        OR: [
+          {
             title: {
-              contains: '질문',
+              contains: search,
               mode: 'insensitive' as const,
             },
           },
-        },
-      ],
-    };
-
-    const tipsFilter = {
-      OR: [
-        {
-          board: {
-            slug: {
-              contains: 'tip',
-              mode: 'insensitive' as const,
-            },
-          },
-        },
-        {
-          board: {
-            slug: {
-              contains: 'announce',
-              mode: 'insensitive' as const,
-            },
-          },
-        },
-        {
-          board: {
-            title: {
-              contains: '공지',
-              mode: 'insensitive' as const,
-            },
-          },
-        },
-      ],
-    };
-
-    const where = {
-      board: query.boardSlug
-        ? {
-            slug: query.boardSlug,
-          }
-        : undefined,
-      problem: problemNumber
-        ? {
-            number: problemNumber,
-          }
-        : undefined,
-      author: authorHandle
-        ? {
-            handle: authorHandle,
-          }
-        : undefined,
-      OR: search
-        ? [
-            {
-              title: {
+          {
+            author: {
+              handle: {
                 contains: search,
                 mode: 'insensitive' as const,
               },
             },
-            {
-              author: {
-                handle: {
-                  contains: search,
-                  mode: 'insensitive' as const,
-                },
+          },
+          {
+            author: {
+              displayName: {
+                contains: search,
+                mode: 'insensitive' as const,
               },
             },
-            {
-              author: {
-                displayName: {
-                  contains: search,
-                  mode: 'insensitive' as const,
-                },
-              },
-            },
-          ]
-        : undefined,
-      AND:
-        kind === 'problem'
-          ? [
-              {
-                problemId: {
-                  not: null,
-                },
-              },
-            ]
-          : kind === 'qna'
-            ? [qnaFilter]
-            : kind === 'tips'
-              ? [tipsFilter]
-              : kind === 'general'
-                ? [
-                    {
-                      problemId: null,
-                    },
-                    {
-                      NOT: qnaFilter,
-                    },
-                    {
-                      NOT: tipsFilter,
-                    },
-                  ]
-                : undefined,
-    };
+          },
+        ],
+      });
+    }
+
+    if (kind === 'problem') {
+      filters.push({
+        problemId: {
+          not: null,
+        },
+      });
+      filters.push({
+        board: {
+          kind: BoardKind.GENERAL,
+        },
+      });
+    } else if (kind === 'general') {
+      filters.push({
+        board: {
+          kind: BoardKind.GENERAL,
+        },
+      });
+      filters.push({
+        problemId: null,
+      });
+    } else if (kind === 'qna') {
+      filters.push({
+        board: {
+          kind: BoardKind.QNA,
+        },
+      });
+    } else if (kind === 'tips') {
+      filters.push({
+        board: {
+          kind: BoardKind.TIPS,
+        },
+      });
+    } else if (kind === 'notice') {
+      filters.push({
+        board: {
+          kind: BoardKind.NOTICE,
+        },
+      });
+    } else if (kind) {
+      throw new BadRequestException('Post kind is invalid.');
+    }
+
+    const where: Prisma.PostWhereInput =
+      filters.length > 0 ? { AND: filters } : {};
 
     const [items, total] = await this.prisma.$transaction([
       this.prisma.post.findMany({
@@ -325,6 +312,7 @@ export class BoardsService {
             select: {
               slug: true,
               title: true,
+              kind: true,
             },
           },
           author: {
@@ -380,6 +368,7 @@ export class BoardsService {
         slug: dto.slug,
         title: dto.title,
         description: dto.description,
+        kind: dto.kind ?? BoardKind.GENERAL,
         scope: dto.scope,
         groupId: group?.id,
         contestId: contest?.id,
@@ -419,10 +408,20 @@ export class BoardsService {
 
     await this.assertCanWriteBoard(actor.sub);
 
-    const board = await this.prisma.board.findUnique({ where: { slug: boardSlug } });
+    const board = await this.prisma.board.findUnique({
+      where: { slug: boardSlug },
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        kind: true,
+      },
+    });
     if (!board) {
       throw new NotFoundException('Board does not exist.');
     }
+
+    this.assertCanPostToBoard(actor, board);
 
     const problem = await this.resolveProblem(dto.problemNumber ?? undefined);
 
@@ -439,6 +438,7 @@ export class BoardsService {
           select: {
             slug: true,
             title: true,
+            kind: true,
           },
         },
         author: {
@@ -487,6 +487,7 @@ export class BoardsService {
           select: {
             slug: true,
             title: true,
+            kind: true,
           },
         },
         author: {
@@ -581,6 +582,13 @@ export class BoardsService {
       select: {
         id: true,
         authorId: true,
+        board: {
+          select: {
+            slug: true,
+            title: true,
+            kind: true,
+          },
+        },
       },
     });
 
@@ -597,16 +605,23 @@ export class BoardsService {
       throw new ForbiddenException('You do not have permission to update this post.');
     }
 
-    const board = dto.boardSlug
+    const nextBoard = dto.boardSlug
       ? await this.prisma.board.findUnique({
           where: { slug: dto.boardSlug },
-          select: { id: true },
+          select: {
+            id: true,
+            slug: true,
+            title: true,
+            kind: true,
+          },
         })
       : null;
 
-    if (dto.boardSlug && !board) {
+    if (dto.boardSlug && !nextBoard) {
       throw new NotFoundException('Board does not exist.');
     }
+
+    this.assertCanPostToBoard(actor, nextBoard ?? post.board);
 
     const problem =
       dto.problemNumber === undefined
@@ -618,7 +633,7 @@ export class BoardsService {
     const updated = await this.prisma.post.update({
       where: { id },
       data: {
-        boardId: board?.id,
+        boardId: nextBoard?.id,
         problemId: problem?.id ?? (dto.problemNumber !== undefined ? null : undefined),
         title: dto.title,
         contentMd: dto.contentMd,
@@ -628,6 +643,7 @@ export class BoardsService {
           select: {
             slug: true,
             title: true,
+            kind: true,
           },
         },
         author: {
@@ -757,6 +773,25 @@ export class BoardsService {
       ),
     );
   }
+
+  private assertCanPostToBoard(
+    actor: AuthenticatedUser,
+    board: {
+      slug: string;
+      title: string;
+      kind: BoardKind;
+    },
+  ) {
+    if (
+      board.kind === BoardKind.NOTICE &&
+      actor.role !== UserRole.ADMIN &&
+      actor.role !== UserRole.MODERATOR
+    ) {
+      throw new ForbiddenException(
+        'Only moderators and administrators can write posts in the notice board.',
+      );
+    }
+  }
 }
 
 @Controller()
@@ -837,6 +872,7 @@ function serializeBoard(board: {
   slug: string;
   title: string;
   description: string | null;
+  kind: BoardKind;
   scope: BoardScope;
   createdAt: Date;
   updatedAt: Date;
@@ -851,6 +887,7 @@ function serializeBoard(board: {
     slug: board.slug,
     title: board.title,
     description: board.description,
+    kind: board.kind,
     scope: board.scope,
     group: board.group ?? null,
     contest: board.contest ?? null,
@@ -870,7 +907,7 @@ function serializePost(
     likeCount: number;
     createdAt: Date;
     updatedAt: Date;
-    board: { slug: string; title: string };
+    board: { slug: string; title: string; kind: BoardKind };
     author: { id: string; handle: string; displayName: string };
     problem?: { title: string; number: number } | null;
     _count?: { comments: number };
@@ -894,6 +931,32 @@ function serializePost(
     commentCount: post._count?.comments ?? 0,
     comments: extra?.comments,
   };
+}
+
+function parseBoardKind(value: string | undefined) {
+  if (!value?.trim()) {
+    return undefined;
+  }
+
+  const normalized = value.trim().toUpperCase();
+
+  if (normalized === BoardKind.GENERAL) {
+    return BoardKind.GENERAL;
+  }
+
+  if (normalized === BoardKind.NOTICE) {
+    return BoardKind.NOTICE;
+  }
+
+  if (normalized === BoardKind.TIPS) {
+    return BoardKind.TIPS;
+  }
+
+  if (normalized === BoardKind.QNA) {
+    return BoardKind.QNA;
+  }
+
+  return undefined;
 }
 
 function parseOptionalProblemNumber(value: string | undefined) {

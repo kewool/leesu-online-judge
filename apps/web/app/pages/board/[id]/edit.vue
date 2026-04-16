@@ -5,6 +5,13 @@ definePageMeta({ titleText: { ko: '글 수정', en: 'Edit Post' } })
 
 const route = useRoute()
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
+const boardOrder = {
+  GENERAL: 0,
+  QNA: 1,
+  TIPS: 2,
+  NOTICE: 3,
+} as const
 
 await fetchMe()
 
@@ -21,7 +28,21 @@ const [{ data: postData }, { data: boardsData }] = await Promise.all([
 ])
 
 const post = computed(() => postData.value?.post)
-const boards = computed(() => boardsData.value?.items ?? [])
+const boards = computed(() => {
+  const items = boardsData.value?.items ?? []
+  const visibleBoards =
+    user.value?.role === 'ADMIN' || user.value?.role === 'MODERATOR'
+      ? items
+      : items.filter(
+          (board: any) => board.kind !== 'NOTICE' || board.slug === post.value?.board?.slug,
+        )
+
+  return [...visibleBoards].sort((a: any, b: any) => {
+    const orderA = boardOrder[a.kind as keyof typeof boardOrder] ?? 99
+    const orderB = boardOrder[b.kind as keyof typeof boardOrder] ?? 99
+    return orderA - orderB || String(a.title).localeCompare(String(b.title))
+  })
+})
 const canManage = computed(() => {
   if (!user.value || !post.value) return false
   return (
@@ -90,8 +111,8 @@ async function handleSubmit() {
 
       <div class="ui-card">
         <div class="ui-card-header">
-          <div class="ui-card-title">글 수정</div>
-          <div class="ui-card-description">게시글 내용을 수정합니다.</div>
+          <div class="ui-card-title">{{ text('글 수정', 'Edit post') }}</div>
+          <div class="ui-card-description">{{ text('게시글 내용을 수정합니다.', 'Update the post content.') }}</div>
         </div>
 
         <div class="ui-card-content">

@@ -838,6 +838,7 @@ export class UsersController {
     const avatar = await this.usersService.getAvatarByHandle(handle);
     response.setHeader('Content-Type', avatar.contentType);
     response.setHeader('Cache-Control', 'public, max-age=60');
+    response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     response.send(avatar.body);
   }
 }

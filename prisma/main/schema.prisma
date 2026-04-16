@@ -89,6 +89,13 @@ enum BoardScope {
   CONTEST
 }
 
+enum BoardKind {
+  GENERAL
+  NOTICE
+  TIPS
+  QNA
+}
+
 enum NotificationType {
   SUBMISSION
   CONTEST
@@ -436,6 +443,7 @@ model Board {
   slug        String      @unique
   title       String
   description String?     @db.Text
+  kind        BoardKind   @default(GENERAL)
   scope       BoardScope  @default(GLOBAL)
   groupId     String?
   contestId   String?

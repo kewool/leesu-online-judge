@@ -9,7 +9,7 @@ const { formatRelativeDate } = useUi()
 
 await fetchMe()
 
-const activeTab = ref<'all' | 'general' | 'problem' | 'qna' | 'tips'>('all')
+const activeTab = ref<'all' | 'general' | 'problem' | 'qna' | 'notice' | 'tips'>('all')
 const search = ref('')
 const page = ref(1)
 const pageSize = 15
@@ -41,20 +41,19 @@ const { data, refresh } = await useAsyncData(
   { watch: [queryString] },
 )
 
-const boardLabels = computed<Record<'general' | 'problem' | 'qna' | 'tips', string>>(() => ({
+const boardLabels = computed<Record<'general' | 'problem' | 'qna' | 'notice' | 'tips', string>>(() => ({
   general: text('자유', 'General'),
   problem: text('문제 토론', 'Problem'),
   qna: text('질문/도움', 'Q&A'),
-  tips: text('공지/팁', 'Tips'),
+  notice: text('공지사항', 'Notice'),
+  tips: text('팁', 'Tips'),
 }))
 
 function getBoardType(post: any) {
-  const slug = String(post.board?.slug || '').toLowerCase()
-  const title = String(post.board?.title || '').toLowerCase()
-
+  if (post.board?.kind === 'NOTICE') return 'notice'
+  if (post.board?.kind === 'TIPS') return 'tips'
+  if (post.board?.kind === 'QNA') return 'qna'
   if (post.problem) return 'problem'
-  if (slug.includes('qna') || title.includes('질문')) return 'qna'
-  if (slug.includes('tip') || slug.includes('announce') || title.includes('공지')) return 'tips'
   return 'general'
 }
 
@@ -71,7 +70,8 @@ const tabs = computed(() => [
   { key: 'general', label: text('자유', 'General') },
   { key: 'problem', label: text('문제', 'Problem') },
   { key: 'qna', label: text('질문', 'Q&A') },
-  { key: 'tips', label: text('공지/팁', 'Tips') },
+  { key: 'notice', label: text('공지사항', 'Notice') },
+  { key: 'tips', label: text('팁', 'Tips') },
 ] as const)
 </script>
 
@@ -83,7 +83,7 @@ const tabs = computed(() => [
       <div class="page-header-responsive">
         <div>
           <h1 class="mb-2 text-3xl font-bold">{{ text('게시판', 'Board') }}</h1>
-          <p class="text-muted-foreground">{{ text('문제 토론과 질문, 공지를 확인할 수 있습니다.', 'Read problem discussions, questions, and notices.') }}</p>
+          <p class="text-muted-foreground">{{ text('문제 토론과 질문, 공지사항, 팁을 확인할 수 있습니다.', 'Read problem discussions, questions, notices, and tips.') }}</p>
         </div>
         <NuxtLink
           v-if="user"

@@ -6,6 +6,12 @@ definePageMeta({ titleText: { ko: '글 작성', en: 'Write Post' } })
 const route = useRoute()
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
+const boardOrder = {
+  GENERAL: 0,
+  QNA: 1,
+  TIPS: 2,
+  NOTICE: 3,
+} as const
 
 await fetchMe()
 
@@ -15,7 +21,19 @@ if (!user.value) {
 
 const { data: boardsData } = await useAsyncData('board-new-boards', () => useApi<any>('/boards'))
 
-const boards = computed(() => boardsData.value?.items ?? [])
+const boards = computed(() => {
+  const items = boardsData.value?.items ?? []
+  const visibleBoards =
+    user.value?.role === 'ADMIN' || user.value?.role === 'MODERATOR'
+      ? items
+      : items.filter((board: any) => board.kind !== 'NOTICE')
+
+  return [...visibleBoards].sort((a: any, b: any) => {
+    const orderA = boardOrder[a.kind as keyof typeof boardOrder] ?? 99
+    const orderB = boardOrder[b.kind as keyof typeof boardOrder] ?? 99
+    return orderA - orderB || String(a.title).localeCompare(String(b.title))
+  })
+})
 const initialProblemNumber =
   typeof route.query.problemNumber === 'string' && /^\d+$/.test(route.query.problemNumber)
     ? Number(route.query.problemNumber)
@@ -31,7 +49,11 @@ const form = reactive({
 const isSaving = ref(false)
 
 watchEffect(() => {
-  if (!form.boardSlug && boards.value.length > 0) {
+  if (form.boardSlug && boards.value.some((board: any) => board.slug === form.boardSlug)) {
+    return
+  }
+
+  if (boards.value.length > 0) {
     form.boardSlug = boards.value[0].slug
   }
 })
@@ -72,7 +94,7 @@ async function handleSubmit() {
       <div class="ui-card">
         <div class="ui-card-header">
           <div class="ui-card-title">{{ text('글 작성', 'Write post') }}</div>
-          <div class="ui-card-description">{{ text('토론글과 질문을 작성할 수 있습니다.', 'Write discussion posts and questions.') }}</div>
+          <div class="ui-card-description">{{ text('토론글, 질문, 팁을 작성할 수 있습니다.', 'Write discussion posts, questions, and tips.') }}</div>
         </div>
 
         <div class="ui-card-content">

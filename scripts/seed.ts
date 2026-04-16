@@ -1,6 +1,7 @@
 import 'dotenv/config';
 
 import {
+  BoardKind,
   BoardScope,
   ContestStatus,
   ContestVisibility,
@@ -277,17 +278,70 @@ async function main() {
     ],
   });
 
+  await prisma.board.upsert({
+    where: { slug: 'general' },
+    update: {
+      title: '자유게시판',
+      description: '자유롭게 이야기를 나눌 수 있는 게시판입니다.',
+      kind: BoardKind.GENERAL,
+      scope: BoardScope.GLOBAL,
+    },
+    create: {
+      slug: 'general',
+      title: '자유게시판',
+      description: '자유롭게 이야기를 나눌 수 있는 게시판입니다.',
+      kind: BoardKind.GENERAL,
+      scope: BoardScope.GLOBAL,
+    },
+  });
+
+  await prisma.board.upsert({
+    where: { slug: 'qna' },
+    update: {
+      title: '질문게시판',
+      description: '문제 풀이와 사용법 질문을 남길 수 있습니다.',
+      kind: BoardKind.QNA,
+      scope: BoardScope.GLOBAL,
+    },
+    create: {
+      slug: 'qna',
+      title: '질문게시판',
+      description: '문제 풀이와 사용법 질문을 남길 수 있습니다.',
+      kind: BoardKind.QNA,
+      scope: BoardScope.GLOBAL,
+    },
+  });
+
+  await prisma.board.upsert({
+    where: { slug: 'tips' },
+    update: {
+      title: '팁',
+      description: '학습 팁과 풀이 아이디어를 공유하는 게시판입니다.',
+      kind: BoardKind.TIPS,
+      scope: BoardScope.GLOBAL,
+    },
+    create: {
+      slug: 'tips',
+      title: '팁',
+      description: '학습 팁과 풀이 아이디어를 공유하는 게시판입니다.',
+      kind: BoardKind.TIPS,
+      scope: BoardScope.GLOBAL,
+    },
+  });
+
   const board = await prisma.board.upsert({
     where: { slug: 'announcements' },
     update: {
       title: '공지사항',
       description: '서비스 공지와 운영 소식을 올립니다.',
+      kind: BoardKind.NOTICE,
       scope: BoardScope.GLOBAL,
     },
     create: {
       slug: 'announcements',
       title: '공지사항',
       description: '서비스 공지와 운영 소식을 올립니다.',
+      kind: BoardKind.NOTICE,
       scope: BoardScope.GLOBAL,
     },
   });

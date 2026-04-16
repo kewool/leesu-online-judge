@@ -15,17 +15,34 @@ const props = withDefaults(
 )
 
 const initial = computed(() => props.name?.trim().slice(0, 1).toUpperCase() || 'U')
+const imageFailed = ref(false)
+const imageUrl = computed(() => {
+  if (!props.avatarUrl || imageFailed.value) {
+    return null
+  }
+
+  return props.avatarUrl
+})
+
+watch(
+  () => props.avatarUrl,
+  () => {
+    imageFailed.value = false
+  },
+)
 </script>
 
 <template>
   <span :class="['ui-avatar overflow-hidden rounded-full', sizeClass]">
     <img
-      v-if="avatarUrl"
-      :src="avatarUrl"
+      v-if="imageUrl"
+      :key="imageUrl"
+      :src="imageUrl"
       alt=""
       class="h-full w-full object-cover"
       loading="lazy"
       decoding="async"
+      @error="imageFailed = true"
     />
     <span
       v-else
