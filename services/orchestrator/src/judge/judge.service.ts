@@ -1270,6 +1270,11 @@ async function syncUserAndProblemStats(
         where: {
           userId,
           verdict: SubmissionVerdict.ACCEPTED,
+          problem: {
+            createdById: {
+              not: userId,
+            },
+          },
         },
         distinct: ['problemId'],
         select: {

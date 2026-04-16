@@ -97,6 +97,7 @@ function getLanguageExtension(languageKey: string) {
       return StreamLanguage.define(kotlin)
     case 'php':
       return php()
+    case 'pypy3':
     case 'python3':
       return python()
     case 'ruby':

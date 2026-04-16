@@ -55,6 +55,7 @@ import {
   type AuthenticatedUser,
 } from '../common/auth';
 import { apiConfig } from '../common/config';
+import { SUPPORTED_LANGUAGE_KEYS } from '../common/languages';
 import { MainPrismaService } from '../common/prisma.service';
 import { AppRedisService } from '../common/redis.service';
 import { StorageService } from '../common/storage.service';
@@ -296,17 +297,36 @@ export class ProblemsService {
       ? Number(query.maxDifficulty)
       : undefined;
     const onlyMine = query.mine === 'true' || query.mine === '1';
+    const onlyBookmarked =
+      query.bookmarked === 'true' || query.bookmarked === '1';
 
     if (onlyMine && !user) {
       throw new UnauthorizedException('Authentication is required.');
     }
 
+    if (onlyBookmarked && !user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
     const parsedNumber =
       search && /^\d+$/.test(search) ? Number(search) : undefined;
+    const canViewPrivateActivityByHandle =
+      !!user &&
+      (user.role === UserRole.ADMIN ||
+        user.role === UserRole.MODERATOR ||
+        solvedByHandle === user.handle ||
+        attemptedByHandle === user.handle);
 
     const andFilters: Prisma.ProblemWhereInput[] = [];
 
     if (solvedByHandle) {
+      andFilters.push({
+        createdBy: {
+          handle: {
+            not: solvedByHandle,
+          },
+        },
+      });
       andFilters.push({
         submissions: {
           some: {
@@ -318,6 +338,13 @@ export class ProblemsService {
         },
       });
     } else if (attemptedByHandle) {
+      andFilters.push({
+        createdBy: {
+          handle: {
+            not: attemptedByHandle,
+          },
+        },
+      });
       andFilters.push({
         submissions: {
           some: {
@@ -343,6 +370,11 @@ export class ProblemsService {
 
     if (user && status === 'solved') {
       andFilters.push({
+        createdById: {
+          not: user.sub,
+        },
+      });
+      andFilters.push({
         submissions: {
           some: {
             userId: user.sub,
@@ -351,6 +383,11 @@ export class ProblemsService {
         },
       });
     } else if (user && status === 'unsolved') {
+      andFilters.push({
+        createdById: {
+          not: user.sub,
+        },
+      });
       andFilters.push({
         NOT: {
           submissions: {
@@ -367,8 +404,10 @@ export class ProblemsService {
       createdById: onlyMine ? user?.sub : undefined,
       visibility: onlyMine
         ? undefined
-        : user &&
-            (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)
+        : canViewPrivateActivityByHandle
+          ? undefined
+          : user &&
+              (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)
           ? undefined
           : ProblemVisibility.PUBLIC,
       OR: search
@@ -409,6 +448,14 @@ export class ProblemsService {
             },
           }
         : undefined,
+      bookmarks:
+        onlyBookmarked && user
+          ? {
+              some: {
+                userId: user.sub,
+              },
+            }
+          : undefined,
       AND: andFilters.length > 0 ? andFilters : undefined,
     };
 
@@ -428,6 +475,15 @@ export class ProblemsService {
           },
           ...(user
             ? {
+                bookmarks: {
+                  where: {
+                    userId: user.sub,
+                  },
+                  select: {
+                    userId: true,
+                  },
+                  take: 1,
+                },
                 submissions: {
                   where: {
                     userId: user.sub,
@@ -460,21 +516,17 @@ export class ProblemsService {
 
   async detail(problemNumber: number, user?: AuthenticatedUser) {
     const problem = await this.getAccessibleProblem(problemNumber, user);
-    const [viewerState, shortCodeState] = await Promise.all([
-      this.getDifficultyVoteState(problem.id, user),
-      this.getShortCodeState(problem.id),
-    ]);
+    const viewerState = await this.getDifficultyVoteState(problem.id, user);
 
     return {
       problem: {
         ...serializeProblem(problem, user),
         ...viewerState,
-        ...shortCodeState,
       },
     };
   }
 
-  async listRanking(
+  async listShortCodeRanking(
     problemNumber: number,
     query: Record<string, string | undefined>,
     user?: AuthenticatedUser,
@@ -482,14 +534,36 @@ export class ProblemsService {
     const problem = await this.getAccessibleProblem(problemNumber, user);
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
-    const ranking = await this.getProblemShortCodeRankingState(
+    const languageKey = parseProblemLanguageKey(query.languageKey);
+
+    return this.getProblemShortCodeRankingState(
       problem.id,
       page,
       pageSize,
       100,
+      languageKey,
     );
+  }
 
-    return ranking;
+  async listSolvedUsers(
+    problemNumber: number,
+    query: Record<string, string | undefined>,
+    user?: AuthenticatedUser,
+  ) {
+    const problem = await this.getAccessibleProblem(problemNumber, user);
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
+    const languageKey = parseProblemLanguageKey(query.languageKey);
+
+    return this.getProblemSolvedUsersState(problem.id, page, pageSize, languageKey);
+  }
+
+  async listRanking(
+    problemNumber: number,
+    query: Record<string, string | undefined>,
+    user?: AuthenticatedUser,
+  ) {
+    return this.listShortCodeRanking(problemNumber, query, user);
   }
 
   async listTags(query: Record<string, string | undefined>) {
@@ -1286,6 +1360,51 @@ export class ProblemsService {
     return { deleted: true };
   }
 
+  async createBookmark(
+    problemNumber: number,
+    user: AuthenticatedUser | undefined,
+  ) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const problem = await this.getAccessibleProblem(problemNumber, user);
+    await this.prisma.problemBookmark.upsert({
+      where: {
+        userId_problemId: {
+          userId: user.sub,
+          problemId: problem.id,
+        },
+      },
+      update: {},
+      create: {
+        userId: user.sub,
+        problemId: problem.id,
+      },
+    });
+
+    return { bookmarked: true };
+  }
+
+  async deleteBookmark(
+    problemNumber: number,
+    user: AuthenticatedUser | undefined,
+  ) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const problem = await this.getAccessibleProblem(problemNumber, user);
+    await this.prisma.problemBookmark.deleteMany({
+      where: {
+        userId: user.sub,
+        problemId: problem.id,
+      },
+    });
+
+    return { bookmarked: false };
+  }
+
   private async getDifficultyVoteState(
     problemId: string,
     user?: AuthenticatedUser,
@@ -1380,77 +1499,12 @@ export class ProblemsService {
     return Number(result?.score ?? 0);
   }
 
-  private async getShortCodeState(problemId: string) {
-    const acceptedWhere: Prisma.SubmissionWhereInput = {
-      problemId,
-      verdict: SubmissionVerdict.ACCEPTED,
-      sourceLength: {
-        gt: 0,
-      },
-    };
-
-    const [aggregate, entries, byLanguage] = await Promise.all([
-      this.prisma.submission.aggregate({
-        where: acceptedWhere,
-        _min: {
-          sourceLength: true,
-        },
-      }),
-      this.prisma.submission.findMany({
-        where: acceptedWhere,
-        select: {
-          id: true,
-          languageKey: true,
-          sourceLength: true,
-          submittedAt: true,
-          user: {
-            select: {
-              handle: true,
-              displayName: true,
-            },
-          },
-        },
-        orderBy: [{ sourceLength: 'asc' }, { submittedAt: 'asc' }],
-        take: 20,
-      }),
-      this.prisma.submission.groupBy({
-        by: ['languageKey'],
-        where: acceptedWhere,
-        _min: {
-          sourceLength: true,
-        },
-      }),
-    ]);
-
-    return {
-      shortCodeLength: aggregate._min.sourceLength ?? null,
-      shortCodeEntries: entries.map((entry, index) => ({
-        rank: index + 1,
-        id: entry.id,
-        languageKey: entry.languageKey,
-        sourceLength: entry.sourceLength,
-        submittedAt: entry.submittedAt,
-        user: entry.user,
-      })),
-      shortCodeByLanguage: byLanguage
-        .filter((entry) => typeof entry._min.sourceLength === 'number')
-        .sort((a, b) => {
-          const left = a._min.sourceLength ?? Number.MAX_SAFE_INTEGER;
-          const right = b._min.sourceLength ?? Number.MAX_SAFE_INTEGER;
-          return left - right || a.languageKey.localeCompare(b.languageKey);
-        })
-        .map((entry) => ({
-          languageKey: entry.languageKey,
-          sourceLength: entry._min.sourceLength,
-        })),
-    };
-  }
-
   private async getProblemShortCodeRankingState(
     problemId: string,
     page = 1,
     pageSize = 20,
     hardCap = 100,
+    languageKey?: string,
   ) {
     type ProblemRankingRow = {
       id: string;
@@ -1469,6 +1523,9 @@ export class ProblemsService {
     const offset = (safePage - 1) * safePageSize;
     const remaining = Math.max(0, cappedTotal - offset);
     const take = Math.min(safePageSize, remaining);
+    const languageFilter = languageKey
+      ? Prisma.sql`AND submissions."languageKey" = ${languageKey}`
+      : Prisma.empty;
 
     const [countRows, rows] = await Promise.all([
       this.prisma.$queryRaw<Array<{ count: number }>>(Prisma.sql`
@@ -1480,12 +1537,14 @@ export class ProblemsService {
           WHERE submissions."problemId" = ${problemId}
             AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
             AND submissions."sourceLength" > 0
+            ${languageFilter}
           ORDER BY
             submissions."userId",
             submissions."sourceLength" ASC,
             submissions."runtimeMs" ASC NULLS LAST,
             submissions."memoryKb" ASC NULLS LAST,
-            submissions."submittedAt" ASC
+            submissions."submittedAt" ASC,
+            submissions."id" ASC
         ) ranked
         INNER JOIN "User" users
           ON users."id" = ranked."userId"
@@ -1510,17 +1569,19 @@ export class ProblemsService {
           submissions."runtimeMs",
           submissions."memoryKb",
           submissions."sourceLength",
-          submissions."submittedAt",
+          submissions."submittedAt"
         FROM "Submission" submissions
         WHERE submissions."problemId" = ${problemId}
           AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
           AND submissions."sourceLength" > 0
+          ${languageFilter}
         ORDER BY
           submissions."userId",
           submissions."sourceLength" ASC,
           submissions."runtimeMs" ASC NULLS LAST,
           submissions."memoryKb" ASC NULLS LAST,
-          submissions."submittedAt" ASC
+          submissions."submittedAt" ASC,
+          submissions."id" ASC
       ) ranked
       INNER JOIN "User" users
         ON users."id" = ranked."userId"
@@ -1529,7 +1590,8 @@ export class ProblemsService {
         ranked."sourceLength" ASC,
         ranked."runtimeMs" ASC NULLS LAST,
         ranked."memoryKb" ASC NULLS LAST,
-        ranked."submittedAt" ASC
+        ranked."submittedAt" ASC,
+        ranked."id" ASC
       LIMIT ${take}
       OFFSET ${offset}
     `)
@@ -1537,6 +1599,118 @@ export class ProblemsService {
     ]);
 
     const total = Math.min(cappedTotal, countRows[0]?.count ?? 0);
+
+    return {
+      items: rows.map((entry, index) => ({
+        rank: offset + index + 1,
+        id: entry.id,
+        languageKey: entry.languageKey,
+        runtimeMs: entry.runtimeMs,
+        memoryKb: entry.memoryKb,
+        sourceLength: entry.sourceLength,
+        submittedAt: entry.submittedAt,
+        user: {
+          handle: entry.handle,
+          displayName: entry.displayName,
+        },
+      })),
+      pagination: {
+        page: safePage,
+        pageSize: safePageSize,
+        total,
+      },
+    };
+  }
+
+  private async getProblemSolvedUsersState(
+    problemId: string,
+    page = 1,
+    pageSize = 20,
+    languageKey?: string,
+  ) {
+    type ProblemSolvedUserRow = {
+      id: string;
+      languageKey: string;
+      runtimeMs: number | null;
+      memoryKb: number | null;
+      sourceLength: number;
+      submittedAt: Date;
+      handle: string;
+      displayName: string;
+    };
+
+    const safePage = Math.max(1, page);
+    const safePageSize = Math.min(50, Math.max(1, pageSize));
+    const offset = (safePage - 1) * safePageSize;
+    const languageFilter = languageKey
+      ? Prisma.sql`AND submissions."languageKey" = ${languageKey}`
+      : Prisma.empty;
+
+    const [countRows, rows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ count: number }>>(Prisma.sql`
+        SELECT COUNT(*)::int AS "count"
+        FROM (
+          SELECT DISTINCT ON (submissions."userId")
+            submissions."userId"
+          FROM "Submission" submissions
+          WHERE submissions."problemId" = ${problemId}
+            AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+            ${languageFilter}
+          ORDER BY
+            submissions."userId",
+            submissions."runtimeMs" ASC NULLS LAST,
+            submissions."memoryKb" ASC NULLS LAST,
+            submissions."submittedAt" ASC,
+            submissions."id" ASC
+        ) solved
+        INNER JOIN "User" users
+          ON users."id" = solved."userId"
+        WHERE users."role" = CAST(${UserRole.USER} AS "UserRole")
+      `),
+      this.prisma.$queryRaw<ProblemSolvedUserRow[]>(Prisma.sql`
+        SELECT
+          ranked."id",
+          ranked."languageKey",
+          ranked."runtimeMs",
+          ranked."memoryKb",
+          ranked."sourceLength",
+          ranked."submittedAt",
+          users."handle",
+          users."displayName"
+        FROM (
+          SELECT DISTINCT ON (submissions."userId")
+            submissions."id",
+            submissions."userId",
+            submissions."languageKey",
+            submissions."runtimeMs",
+            submissions."memoryKb",
+            submissions."sourceLength",
+            submissions."submittedAt"
+          FROM "Submission" submissions
+          WHERE submissions."problemId" = ${problemId}
+            AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+            ${languageFilter}
+          ORDER BY
+            submissions."userId",
+            submissions."runtimeMs" ASC NULLS LAST,
+            submissions."memoryKb" ASC NULLS LAST,
+            submissions."submittedAt" ASC,
+            submissions."id" ASC
+        ) ranked
+        INNER JOIN "User" users
+          ON users."id" = ranked."userId"
+        WHERE users."role" = CAST(${UserRole.USER} AS "UserRole")
+        ORDER BY
+          ranked."runtimeMs" ASC NULLS LAST,
+          ranked."memoryKb" ASC NULLS LAST,
+          ranked."submittedAt" ASC,
+          ranked."id" ASC
+        LIMIT ${safePageSize}
+        OFFSET ${offset}
+      `),
+    ]);
+
+    const total = countRows[0]?.count ?? 0;
 
     return {
       items: rows.map((entry, index) => ({
@@ -1743,6 +1917,15 @@ export class ProblemsService {
         },
         ...(user
           ? {
+              bookmarks: {
+                where: {
+                  userId: user.sub,
+                },
+                select: {
+                  userId: true,
+                },
+                take: 1,
+              },
               submissions: {
                 where: {
                   userId: user.sub,
@@ -1799,6 +1982,34 @@ export class ProblemsController {
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
     return this.problemsService.detail(parseProblemNumber(numberParam), user);
+  }
+
+  @Public()
+  @Get('problems/:number/shortcode')
+  async listShortCodeRanking(
+    @Param('number') numberParam: string,
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.listShortCodeRanking(
+      parseProblemNumber(numberParam),
+      query,
+      user,
+    );
+  }
+
+  @Public()
+  @Get('problems/:number/solved')
+  async listSolvedUsers(
+    @Param('number') numberParam: string,
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.listSolvedUsers(
+      parseProblemNumber(numberParam),
+      query,
+      user,
+    );
   }
 
   @Public()
@@ -1976,6 +2187,28 @@ export class ProblemsController {
     );
   }
 
+  @Post('problems/:number/bookmark')
+  async createBookmark(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.createBookmark(
+      parseProblemNumber(numberParam),
+      user,
+    );
+  }
+
+  @Delete('problems/:number/bookmark')
+  async deleteBookmark(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.deleteBookmark(
+      parseProblemNumber(numberParam),
+      user,
+    );
+  }
+
   @Public()
   @Get('problem-tags')
   async listTags(@Query() query: Record<string, string | undefined>) {
@@ -2034,6 +2267,7 @@ function serializeProblem(
     createdAt: Date;
     updatedAt: Date;
     createdBy?: { id: string; handle: string; displayName: string } | null;
+    bookmarks?: Array<{ userId: string }>;
     submissions?: Array<{ id: string }>;
     tags: Array<{ tag: { slug: string; name: string; color: string } }>;
   },
@@ -2082,6 +2316,7 @@ function serializeProblem(
     updatedAt: problem.updatedAt,
     createdBy: problem.createdBy,
     isSolvedByMe: !!user && !!problem.submissions?.length,
+    isBookmarkedByMe: !!user && !!problem.bookmarks?.length,
     canEdit:
       !!user &&
       (problem.createdById === user.sub ||
@@ -2125,6 +2360,19 @@ function parseProblemNumber(value: string) {
     throw new NotFoundException('Problem does not exist.');
   }
   return parsed;
+}
+
+function parseProblemLanguageKey(value: string | undefined) {
+  const normalized = value?.trim();
+  if (!normalized || normalized === 'all') {
+    return undefined;
+  }
+
+  if (!SUPPORTED_LANGUAGE_KEYS.includes(normalized as (typeof SUPPORTED_LANGUAGE_KEYS)[number])) {
+    throw new BadRequestException('Unsupported language.');
+  }
+
+  return normalized;
 }
 
 function normalizeExamples(

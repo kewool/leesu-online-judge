@@ -184,6 +184,7 @@ model User {
   updatedAt        DateTime             @updatedAt
   authoredProblems Problem[]
   difficultyVotes  ProblemDifficultyVote[]
+  problemBookmarks ProblemBookmark[]
   problemNotes     ProblemNote[]
   notifications    Notification[]
   refreshTokens    RefreshToken[]
@@ -259,6 +260,7 @@ model Problem {
   createdBy           User                  @relation(fields: [createdById], references: [id])
   tags                ProblemTagOnProblem[]
   difficultyVotes     ProblemDifficultyVote[]
+  bookmarks           ProblemBookmark[]
   notes               ProblemNote[]
   posts               Post[]
   submissions         Submission[]
@@ -325,6 +327,17 @@ model ProblemDifficultyVote {
 
   @@id([userId, problemId])
   @@index([problemId])
+}
+
+model ProblemBookmark {
+  userId     String
+  problemId  String
+  createdAt  DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem    Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@id([userId, problemId])
+  @@index([problemId, createdAt])
 }
 
 model ProblemTag {

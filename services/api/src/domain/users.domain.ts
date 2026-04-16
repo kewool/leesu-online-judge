@@ -157,16 +157,14 @@ export class UsersService {
       throw new NotFoundException('User does not exist.');
     }
 
-    const counts = await this.loadVisibleUserCounts(
-      user.id,
-      canViewPrivateUserActivity(user.id, viewer),
-    );
+    const canViewPrivate = canViewPrivateUserActivity(user.id, viewer);
+    const counts = await this.loadVisibleUserCounts(user.id, canViewPrivate);
 
     return {
       user: serializePublicUser({
         ...user,
         ...counts,
-      }),
+      }, canViewPrivate),
     };
   }
 
@@ -272,8 +270,26 @@ export class UsersService {
             },
           }),
     };
+    const totalSolvedWhere: Prisma.SubmissionWhereInput = {
+      userId,
+      verdict: SubmissionVerdict.ACCEPTED,
+      problem: {
+        createdById: {
+          not: userId,
+        },
+      },
+    };
+    const publicSolvedWhere: Prisma.SubmissionWhereInput = {
+      ...totalSolvedWhere,
+      problem: {
+        visibility: ProblemVisibility.PUBLIC,
+        createdById: {
+          not: userId,
+        },
+      },
+    };
 
-    const [submissionCount, acceptedCount, solvedProblems] = await Promise.all([
+    const [submissionCount, acceptedCount, totalSolvedProblems, publicSolvedProblems] = await Promise.all([
       this.prisma.submission.count({
         where: submissionWhere,
       }),
@@ -281,7 +297,14 @@ export class UsersService {
         where: acceptedWhere,
       }),
       this.prisma.submission.findMany({
-        where: acceptedWhere,
+        where: totalSolvedWhere,
+        distinct: ['problemId'],
+        select: {
+          problemId: true,
+        },
+      }),
+      this.prisma.submission.findMany({
+        where: publicSolvedWhere,
         distinct: ['problemId'],
         select: {
           problemId: true,
@@ -292,7 +315,9 @@ export class UsersService {
     return {
       submissionCount,
       acceptedCount,
-      solvedCount: solvedProblems.length,
+      solvedCount: includePrivate ? totalSolvedProblems.length : publicSolvedProblems.length,
+      publicSolvedCount: publicSolvedProblems.length,
+      totalSolvedCount: totalSolvedProblems.length,
     };
   }
 
@@ -1111,13 +1136,19 @@ function serializePublicUser(user: {
   duelLosses: number;
   duelDraws: number;
   solvedCount: number;
+  publicSolvedCount?: number;
+  totalSolvedCount?: number;
   acceptedCount: number;
   submissionCount: number;
   createdAt: Date;
-}) {
+}, canViewPrivate = false) {
   const { avatarKey, ...rest } = user;
   return {
     ...rest,
+    publicSolvedCount: user.publicSolvedCount ?? user.solvedCount,
+    totalSolvedCount: canViewPrivate
+      ? user.totalSolvedCount ?? user.solvedCount
+      : null,
     avatarUrl: buildAvatarUrl(user.handle, avatarKey),
   };
 }

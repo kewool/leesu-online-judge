@@ -7,6 +7,7 @@ export const SUPPORTED_LANGUAGES = [
   { key: 'javascript', label: 'JavaScript', monaco: 'javascript' },
   { key: 'kotlin', label: 'Kotlin', monaco: 'kotlin' },
   { key: 'php', label: 'PHP', monaco: 'php' },
+  { key: 'pypy3', label: 'PyPy 3', monaco: 'python' },
   { key: 'python3', label: 'Python 3', monaco: 'python' },
   { key: 'ruby', label: 'Ruby', monaco: 'ruby' },
   { key: 'rust', label: 'Rust', monaco: 'rust' },

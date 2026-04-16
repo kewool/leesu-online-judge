@@ -57,13 +57,14 @@ const sort = ref(isValidSort(getQueryValue('sort')) ? getQueryValue('sort') : 'n
 const status = ref(
   user.value && isValidStatus(getQueryValue('status')) ? getQueryValue('status') : 'all',
 )
+const bookmarkedOnly = ref(user.value && ['true', '1'].includes(getQueryValue('bookmarked')))
 const selectedTag = ref(getQueryValue('tag'))
 const minDifficulty = ref(getInitialTier('minDifficulty'))
 const maxDifficulty = ref(getInitialTier('maxDifficulty'))
 const page = ref(getInitialPage())
 const pageSize = 20
 
-watch([search, sort, status, selectedTag, minDifficulty, maxDifficulty], () => {
+watch([search, sort, status, bookmarkedOnly, selectedTag, minDifficulty, maxDifficulty], () => {
   page.value = 1
 })
 
@@ -72,6 +73,7 @@ watch(
   () => {
     if (!user.value) {
       status.value = 'all'
+      bookmarkedOnly.value = false
     }
   },
 )
@@ -93,6 +95,7 @@ const routeQuery = computed<Record<string, string>>(() => {
   if (search.value.trim()) query.search = search.value.trim()
   if (sort.value !== 'number_asc') query.sort = sort.value
   if (user.value && status.value !== 'all') query.status = status.value
+  if (user.value && bookmarkedOnly.value) query.bookmarked = 'true'
   if (selectedTag.value) query.tag = selectedTag.value
   if (normalizedDifficulty.value.min !== null) query.minDifficulty = String(normalizedDifficulty.value.min)
   if (normalizedDifficulty.value.max !== null) query.maxDifficulty = String(normalizedDifficulty.value.max)
@@ -110,6 +113,7 @@ const queryString = computed(() => {
   if (search.value.trim()) params.set('search', search.value.trim())
   if (sort.value !== 'number_asc') params.set('sort', sort.value)
   if (user.value && status.value !== 'all') params.set('status', status.value)
+  if (user.value && bookmarkedOnly.value) params.set('bookmarked', 'true')
   if (selectedTag.value) params.set('tag', selectedTag.value)
   if (normalizedDifficulty.value.min !== null) params.set('minDifficulty', String(normalizedDifficulty.value.min))
   if (normalizedDifficulty.value.max !== null) params.set('maxDifficulty', String(normalizedDifficulty.value.max))
@@ -154,6 +158,7 @@ const activeFilterCount = computed(() => {
   if (search.value.trim()) count += 1
   if (sort.value !== 'number_asc') count += 1
   if (user.value && status.value !== 'all') count += 1
+  if (user.value && bookmarkedOnly.value) count += 1
   if (selectedTag.value) count += 1
   if (normalizedDifficulty.value.min !== null || normalizedDifficulty.value.max !== null) count += 1
   return count
@@ -163,6 +168,7 @@ function clearFilters() {
   search.value = ''
   sort.value = 'number_asc'
   status.value = 'all'
+  bookmarkedOnly.value = false
   selectedTag.value = ''
   minDifficulty.value = ''
   maxDifficulty.value = ''
@@ -212,7 +218,7 @@ function getTierLabel(index: string) {
             />
           </div>
 
-          <div class="grid gap-3 sm:grid-cols-2 lg:w-[520px] lg:grid-cols-2">
+          <div class="grid gap-3 sm:grid-cols-2 lg:w-[780px] lg:grid-cols-3">
             <div>
               <label class="mb-2 block text-sm font-medium">{{ text('정렬', 'Sort') }}</label>
               <select v-model="sort" class="ui-select">
@@ -229,6 +235,14 @@ function getTierLabel(index: string) {
                   {{ option.label }}
                 </option>
               </select>
+            </div>
+
+            <div v-if="user">
+              <label class="mb-2 block text-sm font-medium">{{ text('북마크', 'Bookmarks') }}</label>
+              <label class="flex h-10 items-center gap-2 rounded-md border border-input px-3 text-sm">
+                <input v-model="bookmarkedOnly" type="checkbox" class="h-4 w-4" />
+                <span>{{ text('북마크한 문제만', 'Bookmarked only') }}</span>
+              </label>
             </div>
 
             <div>

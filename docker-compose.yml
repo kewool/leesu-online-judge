@@ -95,7 +95,9 @@ services:
       retries: 20
 
   judge0-server:
-    image: judge0/judge0:1.13.1
+    build:
+      context: .
+      dockerfile: infra/judge0/Dockerfile
     restart: unless-stopped
     privileged: true
     env_file:
@@ -107,7 +109,9 @@ services:
       - judge0-redis
 
   judge0-worker:
-    image: judge0/judge0:1.13.1
+    build:
+      context: .
+      dockerfile: infra/judge0/Dockerfile
     restart: unless-stopped
     privileged: true
     command: ["./scripts/workers"]
@@ -116,6 +120,19 @@ services:
     depends_on:
       - judge0-db
       - judge0-redis
+
+  judge0-language-sync:
+    image: postgres:16.2
+    env_file:
+      - infra/judge0/.env
+    depends_on:
+      judge0-db:
+        condition: service_healthy
+      judge0-server:
+        condition: service_started
+    volumes:
+      - ./infra/judge0/register-extra-languages.sh:/scripts/register-extra-languages.sh:ro
+    entrypoint: ["sh", "/scripts/register-extra-languages.sh"]
 
   api:
     build:
@@ -152,6 +169,8 @@ services:
         condition: service_started
       judge0-server:
         condition: service_started
+      judge0-language-sync:
+        condition: service_completed_successfully
     env_file:
       - services/orchestrator/.env
     ports:

@@ -9,6 +9,7 @@ export const LANGUAGE_LABELS: Record<string, string> = {
   javascript: 'JavaScript',
   kotlin: 'Kotlin',
   php: 'PHP',
+  pypy3: 'PyPy 3',
   python3: 'Python 3',
   ruby: 'Ruby',
   rust: 'Rust',
@@ -62,6 +63,13 @@ func main() {
 `,
   php: `<?php
 echo "Hello, world!\\n";
+`,
+  pypy3: `def solution():
+    print("Hello, world!")
+
+
+if __name__ == "__main__":
+    solution()
 `,
   python3: `def solution():
     print("Hello, world!")

@@ -44,7 +44,24 @@ export class RankingsService {
     const currentHandle = query.currentHandle?.trim();
     const problemScoreCase = buildProblemScoreCase('p."difficulty"');
     const items = await this.prisma.$queryRaw<GlobalRankingRow[]>(Prisma.sql`
-      WITH solved AS (
+      WITH public_solved AS (
+        SELECT DISTINCT
+          s."userId",
+          s."problemId"
+        FROM "Submission" s
+        INNER JOIN "Problem" p ON p."id" = s."problemId"
+        WHERE s."verdict" = 'ACCEPTED'
+          AND p."visibility" = 'PUBLIC'
+          AND p."createdById" <> s."userId"
+      ),
+      public_solved_counts AS (
+        SELECT
+          public_solved."userId",
+          COUNT(*)::int AS "solvedCount"
+        FROM public_solved
+        GROUP BY public_solved."userId"
+      ),
+      scored_solved AS (
         SELECT DISTINCT
           s."userId",
           s."problemId",
@@ -55,18 +72,19 @@ export class RankingsService {
         WHERE s."verdict" = 'ACCEPTED'
           AND p."visibility" = 'PUBLIC'
           AND p."difficulty" IS NOT NULL
+          AND p."createdById" <> s."userId"
       ),
       ranked AS (
         SELECT
-          solved."userId",
-          solved."problemId",
-          solved."difficulty",
-          solved."problemScore",
+          scored_solved."userId",
+          scored_solved."problemId",
+          scored_solved."difficulty",
+          scored_solved."problemScore",
           ROW_NUMBER() OVER (
-            PARTITION BY solved."userId"
-            ORDER BY solved."problemScore" DESC, solved."difficulty" DESC, solved."problemId" ASC
+            PARTITION BY scored_solved."userId"
+            ORDER BY scored_solved."problemScore" DESC, scored_solved."difficulty" DESC, scored_solved."problemId" ASC
           ) AS "problemRank"
-        FROM solved
+        FROM scored_solved
       ),
       scores AS (
         SELECT
@@ -85,38 +103,39 @@ export class RankingsService {
       ),
       highest_difficulties AS (
         SELECT
-          solved."userId",
-          MAX(solved."difficulty")::int AS "highestSolvedDifficulty"
-        FROM solved
-        GROUP BY solved."userId"
+          scored_solved."userId",
+          MAX(scored_solved."difficulty")::int AS "highestSolvedDifficulty"
+        FROM scored_solved
+        GROUP BY scored_solved."userId"
       ),
       highest_tier_counts AS (
         SELECT
-          solved."userId",
+          scored_solved."userId",
           COUNT(*)::int AS "highestTierSolvedCount"
-        FROM solved
+        FROM scored_solved
         INNER JOIN highest_difficulties
-          ON highest_difficulties."userId" = solved."userId"
-         AND highest_difficulties."highestSolvedDifficulty" = solved."difficulty"
-        GROUP BY solved."userId"
+          ON highest_difficulties."userId" = scored_solved."userId"
+         AND highest_difficulties."highestSolvedDifficulty" = scored_solved."difficulty"
+        GROUP BY scored_solved."userId"
       )
       SELECT
         u."handle",
         u."displayName",
         u."avatarKey",
         u."rating",
-        u."solvedCount",
+        COALESCE(public_solved_counts."solvedCount", 0)::int AS "solvedCount",
         u."countryCode",
         COALESCE(scores."score", 0)::int AS "score",
         COALESCE(scores."scoredProblemCount", 0)::int AS "scoredProblemCount"
       FROM "User" u
+      LEFT JOIN public_solved_counts ON public_solved_counts."userId" = u."id"
       LEFT JOIN scores ON scores."userId" = u."id"
       LEFT JOIN highest_difficulties ON highest_difficulties."userId" = u."id"
       LEFT JOIN highest_tier_counts ON highest_tier_counts."userId" = u."id"
       WHERE u."role" NOT IN ('ADMIN', 'MODERATOR')
       ORDER BY
         COALESCE(scores."score", 0) DESC,
-        u."solvedCount" DESC,
+        COALESCE(public_solved_counts."solvedCount", 0) DESC,
         COALESCE(highest_difficulties."highestSolvedDifficulty", -1) DESC,
         COALESCE(highest_tier_counts."highestTierSolvedCount", 0) DESC,
         u."handle" ASC
@@ -248,6 +267,7 @@ export class RankingsService {
         WHERE s."verdict" = 'ACCEPTED'
           AND p."visibility" = 'PUBLIC'
           AND p."difficulty" IS NOT NULL
+          AND p."createdById" <> s."userId"
       ),
       highest_difficulties AS (
         SELECT

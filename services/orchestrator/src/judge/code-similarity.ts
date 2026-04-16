@@ -461,7 +461,7 @@ function stripCommentsAndStrings(sourceCode: string, languageKey: string) {
 }
 
 function getCommentConfig(languageKey: string): LanguageCommentConfig {
-  if (languageKey === 'python3') {
+  if (languageKey === 'python3' || languageKey === 'pypy3') {
     return {
       slashLine: false,
       hashLine: true,
