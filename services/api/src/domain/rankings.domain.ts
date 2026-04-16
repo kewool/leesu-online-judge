@@ -1,9 +1,8 @@
-import { Controller, Get, Injectable, Param, Query } from '@nestjs/common';
-import { Prisma, UserRole } from '@prisma/client';
-import { Public } from '../common/auth';
+import { Controller, Get, Injectable, NotFoundException, Param, Query } from '@nestjs/common';
+import { ContestVisibility, Prisma, UserRole } from '@prisma/client';
+import { CurrentUser, Public, type AuthenticatedUser } from '../common/auth';
 import { apiConfig } from '../common/config';
 import { MainPrismaService } from '../common/prisma.service';
-import { DuelsService } from './duels.domain';
 import {
   RANK_WEIGHT_EXPONENT,
   RANKED_PROBLEM_LIMIT,
@@ -36,10 +35,7 @@ type DuelRankingRow = {
 
 @Injectable()
 export class RankingsService {
-  constructor(
-    private readonly prisma: MainPrismaService,
-    private readonly duelsService: DuelsService,
-  ) {}
+  constructor(private readonly prisma: MainPrismaService) {}
 
   async globalUsers(query: Record<string, string | undefined>) {
     const page = Math.max(1, Number(query.page ?? '1'));
@@ -156,14 +152,57 @@ export class RankingsService {
     };
   }
 
-  async contest(slug: string) {
+  async contest(slug: string, currentUser?: AuthenticatedUser) {
     const contest = await this.prisma.contest.findUnique({
       where: { slug },
-      select: { id: true },
+      select: {
+        id: true,
+        visibility: true,
+        hostId: true,
+        group: {
+          select: {
+            ownerId: true,
+            members: {
+              where: {
+                userId: currentUser?.sub,
+              },
+              select: {
+                userId: true,
+              },
+              take: 1,
+            },
+          },
+        },
+        participants: {
+          where: {
+            userId: currentUser?.sub,
+          },
+          select: {
+            userId: true,
+          },
+          take: 1,
+        },
+      },
     });
 
     if (!contest) {
       return { items: [] };
+    }
+
+    const canView =
+      contest.visibility === ContestVisibility.PUBLIC ||
+      (!!currentUser &&
+        (currentUser.role === UserRole.ADMIN ||
+          currentUser.role === UserRole.MODERATOR ||
+          contest.hostId === currentUser.sub ||
+          contest.participants.length > 0 ||
+          (contest.visibility === ContestVisibility.GROUP_ONLY &&
+            !!contest.group &&
+            (contest.group.ownerId === currentUser.sub ||
+              contest.group.members.length > 0))));
+
+    if (!canView) {
+      throw new NotFoundException('Contest does not exist.');
     }
 
     const items = await this.prisma.contestParticipant.findMany({
@@ -193,7 +232,6 @@ export class RankingsService {
   }
 
   async duelUsers(query: Record<string, string | undefined>) {
-    await this.duelsService.synchronizeOutstandingDuels();
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(100, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim().toLowerCase();
@@ -292,8 +330,11 @@ export class RankingsController {
 
   @Public()
   @Get('contests/:slug')
-  async contest(@Param('slug') slug: string) {
-    return this.rankingsService.contest(slug);
+  async contest(
+    @Param('slug') slug: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.rankingsService.contest(slug, user);
   }
 
   @Public()

@@ -6,6 +6,19 @@ import { apiConfig } from './config';
 export class AppRedisService implements OnModuleDestroy {
   readonly publisher: Redis;
   readonly subscriber: Redis;
+  private static readonly RELEASE_LOCK_SCRIPT = `
+    if redis.call('get', KEYS[1]) == ARGV[1] then
+      return redis.call('del', KEYS[1])
+    end
+    return 0
+  `;
+  private static readonly INCREMENT_WITH_TTL_SCRIPT = `
+    local current = redis.call('incr', KEYS[1])
+    if current == 1 then
+      redis.call('expire', KEYS[1], ARGV[1])
+    end
+    return current
+  `;
 
   constructor() {
     this.publisher = new Redis(apiConfig.redisUrl, { maxRetriesPerRequest: null });
@@ -40,6 +53,34 @@ export class AppRedisService implements OnModuleDestroy {
     ttlSeconds: number,
   ): Promise<void> {
     await this.publisher.set(key, value, 'EX', ttlSeconds);
+  }
+
+  async acquireLock(
+    key: string,
+    value: string,
+    ttlMs: number,
+  ): Promise<boolean> {
+    const result = await this.publisher.set(key, value, 'PX', ttlMs, 'NX');
+    return result === 'OK';
+  }
+
+  async releaseLock(key: string, value: string): Promise<void> {
+    await this.publisher.eval(
+      AppRedisService.RELEASE_LOCK_SCRIPT,
+      1,
+      key,
+      value,
+    );
+  }
+
+  async incrementWithTtl(key: string, ttlSeconds: number): Promise<number> {
+    const result = await this.publisher.eval(
+      AppRedisService.INCREMENT_WITH_TTL_SCRIPT,
+      1,
+      key,
+      ttlSeconds,
+    );
+    return Number(result);
   }
 
   async delete(key: string): Promise<void> {

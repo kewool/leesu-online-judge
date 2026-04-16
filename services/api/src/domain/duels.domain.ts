@@ -52,9 +52,6 @@ export class DuelsService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    await this.synchronizeOutstandingDuels(user.sub);
-    await this.tryMatchFromQueue(user.sub);
-
     const [profile, queueEntry, activeMatch, recentMatches] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: user.sub },

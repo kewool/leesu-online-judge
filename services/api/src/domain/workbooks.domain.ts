@@ -13,6 +13,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import {
+  ProblemVisibility,
   Prisma,
   SubmissionVerdict,
   UserRole,
@@ -91,52 +92,63 @@ export class WorkbooksService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    const where: Prisma.WorkbookWhereInput = {
-      ownerId: onlyMine ? user?.sub : undefined,
-      visibility: onlyMine
-        ? undefined
-        : user &&
-            (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)
-          ? undefined
-          : WorkbookVisibility.PUBLIC,
-      owner: ownerHandle
-        ? {
-            handle: ownerHandle,
-          }
-        : undefined,
-      OR: search
-        ? [
-            {
-              title: {
+    const filters: Prisma.WorkbookWhereInput[] = [];
+    const readWhere = buildWorkbookReadWhere(user);
+    if (readWhere) {
+      filters.push(readWhere);
+    }
+
+    if (onlyMine) {
+      filters.push({
+        ownerId: user?.sub,
+      });
+    }
+
+    if (ownerHandle) {
+      filters.push({
+        owner: {
+          handle: ownerHandle,
+        },
+      });
+    }
+
+    if (search) {
+      filters.push({
+        OR: [
+          {
+            title: {
+              contains: search,
+              mode: 'insensitive' as const,
+            },
+          },
+          {
+            description: {
+              contains: search,
+              mode: 'insensitive' as const,
+            },
+          },
+          {
+            owner: {
+              handle: {
                 contains: search,
                 mode: 'insensitive' as const,
               },
             },
-            {
-              description: {
+          },
+          {
+            owner: {
+              displayName: {
                 contains: search,
                 mode: 'insensitive' as const,
               },
             },
-            {
-              owner: {
-                handle: {
-                  contains: search,
-                  mode: 'insensitive' as const,
-                },
-              },
-            },
-            {
-              owner: {
-                displayName: {
-                  contains: search,
-                  mode: 'insensitive' as const,
-                },
-              },
-            },
-          ]
-        : undefined,
-    };
+          },
+        ],
+      });
+    }
+
+    const where: Prisma.WorkbookWhereInput =
+      filters.length > 0 ? { AND: filters } : {};
 
     const [items, total] = await this.prisma.$transaction([
       this.prisma.workbook.findMany({
@@ -196,8 +208,12 @@ export class WorkbooksService {
   ) {
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
-    const workbook = await this.prisma.workbook.findUnique({
-      where: { publicId },
+    const visibleProblemWhere = buildWorkbookProblemReadWhere(user);
+    const workbook = await this.prisma.workbook.findFirst({
+      where: {
+        publicId,
+        AND: buildWorkbookReadWhere(user) ? [buildWorkbookReadWhere(user)!] : undefined,
+      },
       include: {
         owner: {
           select: {
@@ -214,6 +230,9 @@ export class WorkbooksService {
         },
         problems: {
           orderBy: { order: 'asc' },
+          where: {
+            problem: visibleProblemWhere,
+          },
           skip: (page - 1) * pageSize,
           take: pageSize,
           include: {
@@ -265,40 +284,42 @@ export class WorkbooksService {
       throw new NotFoundException('Workbook does not exist.');
     }
 
-    const canView =
-      workbook.visibility === WorkbookVisibility.PUBLIC ||
-      (user
-        ? workbook.owner.id === user.sub ||
-          user.role === UserRole.ADMIN ||
-          user.role === UserRole.MODERATOR
-        : false);
-
-    if (!canView) {
-      throw new NotFoundException('Workbook does not exist.');
-    }
-
+    const visibleProblemTotal = await this.prisma.workbookProblem.count({
+      where: {
+        workbookId: workbook.id,
+        problem: visibleProblemWhere,
+      },
+    });
     const solvedCountByMe = user
       ? await this.prisma.workbookProblem.count({
           where: {
             workbookId: workbook.id,
             problem: {
-              submissions: {
-                some: {
-                  userId: user.sub,
-                  verdict: SubmissionVerdict.ACCEPTED,
+              AND: [
+                visibleProblemWhere,
+                {
+                  submissions: {
+                    some: {
+                      userId: user.sub,
+                      verdict: SubmissionVerdict.ACCEPTED,
+                    },
+                  },
                 },
-              },
+              ],
             },
           },
         })
       : 0;
 
     return {
-      workbook: serializeWorkbook(workbook),
+      workbook: {
+        ...serializeWorkbook(workbook),
+        problemCount: visibleProblemTotal,
+      },
       pagination: {
         page,
         pageSize,
-        total: workbook._count.problems,
+        total: visibleProblemTotal,
       },
       solvedCountByMe,
     };
@@ -309,12 +330,18 @@ export class WorkbooksService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
+    if (dto.visibility === WorkbookVisibility.GROUP_ONLY && !dto.groupSlug?.trim()) {
+      throw new ForbiddenException('Group workbooks must be connected to a group.');
+    }
+
     const problemMap = await this.loadProblemMap(
       dto.problems.map((problem) => problem.problemNumber),
+      actor,
+      dto.visibility,
     );
 
-    const group = dto.groupSlug
-      ? await this.prisma.group.findUnique({ where: { slug: dto.groupSlug } })
+    const group = dto.groupSlug?.trim()
+      ? await this.resolveGroupForWorkbook(dto.groupSlug.trim(), actor)
       : null;
 
     const workbook = await this.prisma.workbook.create({
@@ -352,6 +379,8 @@ export class WorkbooksService {
         id: true,
         publicId: true,
         ownerId: true,
+        visibility: true,
+        groupId: true,
       },
     });
 
@@ -368,14 +397,25 @@ export class WorkbooksService {
       throw new ForbiddenException('You do not have permission to update this workbook.');
     }
 
-    const group = dto.groupSlug
-      ? await this.prisma.group.findUnique({ where: { slug: dto.groupSlug } })
+    const nextVisibility = dto.visibility ?? workbook.visibility;
+    const group = dto.groupSlug?.trim()
+      ? await this.resolveGroupForWorkbook(dto.groupSlug.trim(), actor)
       : dto.groupSlug === ''
         ? null
         : undefined;
+    const nextGroupId =
+      dto.groupSlug !== undefined ? group?.id ?? null : workbook.groupId;
+
+    if (nextVisibility === WorkbookVisibility.GROUP_ONLY && !nextGroupId) {
+      throw new ForbiddenException('Group workbooks must be connected to a group.');
+    }
 
     const problemMap = dto.problems
-      ? await this.loadProblemMap(dto.problems.map((problem) => problem.problemNumber))
+      ? await this.loadProblemMap(
+          dto.problems.map((problem) => problem.problemNumber),
+          actor,
+          nextVisibility,
+        )
       : null;
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -392,7 +432,7 @@ export class WorkbooksService {
         data: {
           title: dto.title,
           description: dto.description,
-          visibility: dto.visibility,
+          visibility: nextVisibility,
           groupId: dto.groupSlug !== undefined ? group?.id ?? null : undefined,
           problems: dto.problems
             ? {
@@ -449,8 +489,11 @@ export class WorkbooksService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    const workbook = await this.prisma.workbook.findUnique({
-      where: { publicId },
+    const workbook = await this.prisma.workbook.findFirst({
+      where: {
+        publicId,
+        AND: buildWorkbookReadWhere(actor) ? [buildWorkbookReadWhere(actor)!] : undefined,
+      },
       select: {
         id: true,
         publicId: true,
@@ -461,16 +504,6 @@ export class WorkbooksService {
     });
 
     if (!workbook) {
-      throw new NotFoundException('Workbook does not exist.');
-    }
-
-    const canView =
-      workbook.visibility === WorkbookVisibility.PUBLIC ||
-      workbook.ownerId === actor.sub ||
-      actor.role === UserRole.ADMIN ||
-      actor.role === UserRole.MODERATOR;
-
-    if (!canView) {
       throw new NotFoundException('Workbook does not exist.');
     }
 
@@ -521,8 +554,11 @@ export class WorkbooksService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    const workbook = await this.prisma.workbook.findUnique({
-      where: { publicId },
+    const workbook = await this.prisma.workbook.findFirst({
+      where: {
+        publicId,
+        AND: buildWorkbookReadWhere(actor) ? [buildWorkbookReadWhere(actor)!] : undefined,
+      },
       select: {
         id: true,
         publicId: true,
@@ -578,7 +614,11 @@ export class WorkbooksService {
     return result;
   }
 
-  private async loadProblemMap(problemNumbers: number[]) {
+  private async loadProblemMap(
+    problemNumbers: number[],
+    actor: AuthenticatedUser,
+    workbookVisibility: WorkbookVisibility,
+  ) {
     const uniqueProblemNumbers = Array.from(
       new Set(
         problemNumbers.filter(
@@ -596,18 +636,75 @@ export class WorkbooksService {
       select: {
         id: true,
         number: true,
+        visibility: true,
+        createdById: true,
       },
     });
 
-    const problemMap = new Map(problems.map((problem) => [problem.number, problem.id]));
+    const problemMap = new Map(problems.map((problem) => [problem.number, problem]));
 
     for (const problemNumber of uniqueProblemNumbers) {
-      if (!problemMap.has(problemNumber)) {
+      const problem = problemMap.get(problemNumber);
+      if (!problem) {
         throw new NotFoundException(`Problem does not exist: ${problemNumber}`);
+      }
+
+      if (!canReferenceWorkbookProblem(problem, actor)) {
+        throw new NotFoundException(`Problem does not exist: ${problemNumber}`);
+      }
+
+      if (
+        workbookVisibility !== WorkbookVisibility.PRIVATE &&
+        problem.visibility !== ProblemVisibility.PUBLIC
+      ) {
+        throw new ForbiddenException(
+          'Only public problems can be added to public or group workbooks.',
+        );
       }
     }
 
-    return problemMap;
+    return new Map(
+      Array.from(problemMap.entries()).map(([problemNumber, problem]) => [
+        problemNumber,
+        problem.id,
+      ]),
+    );
+  }
+
+  private async resolveGroupForWorkbook(
+    groupSlug: string,
+    actor: AuthenticatedUser,
+  ) {
+    const group = await this.prisma.group.findUnique({
+      where: { slug: groupSlug },
+      select: {
+        id: true,
+        slug: true,
+        ownerId: true,
+        members: {
+          where: { userId: actor.sub },
+          select: { userId: true },
+          take: 1,
+        },
+      },
+    });
+
+    if (!group) {
+      throw new NotFoundException('Group does not exist.');
+    }
+
+    if (
+      actor.role === UserRole.ADMIN ||
+      actor.role === UserRole.MODERATOR ||
+      group.ownerId === actor.sub ||
+      group.members.length > 0
+    ) {
+      return group;
+    }
+
+    throw new ForbiddenException(
+      'You do not have permission to connect this workbook to the group.',
+    );
   }
 }
 
@@ -804,4 +901,76 @@ function requireProblemId(problemMap: Map<number, string>, problemNumber: number
     throw new NotFoundException(`Problem does not exist: ${problemNumber}`);
   }
   return problemId;
+}
+
+function buildWorkbookReadWhere(
+  user?: AuthenticatedUser,
+): Prisma.WorkbookWhereInput | undefined {
+  if (user && (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)) {
+    return undefined;
+  }
+
+  if (!user) {
+    return {
+      visibility: WorkbookVisibility.PUBLIC,
+    };
+  }
+
+  return {
+    OR: [
+      { visibility: WorkbookVisibility.PUBLIC },
+      { ownerId: user.sub },
+      {
+        visibility: WorkbookVisibility.GROUP_ONLY,
+        group: {
+          OR: [
+            { ownerId: user.sub },
+            {
+              members: {
+                some: {
+                  userId: user.sub,
+                },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+}
+
+function buildWorkbookProblemReadWhere(
+  user?: AuthenticatedUser,
+): Prisma.ProblemWhereInput {
+  if (user && (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)) {
+    return {};
+  }
+
+  if (!user) {
+    return {
+      visibility: ProblemVisibility.PUBLIC,
+    };
+  }
+
+  return {
+    OR: [
+      { visibility: ProblemVisibility.PUBLIC },
+      { createdById: user.sub },
+    ],
+  };
+}
+
+function canReferenceWorkbookProblem(
+  problem: {
+    visibility: ProblemVisibility;
+    createdById: string;
+  },
+  actor: AuthenticatedUser,
+) {
+  return (
+    problem.visibility === ProblemVisibility.PUBLIC ||
+    problem.createdById === actor.sub ||
+    actor.role === UserRole.ADMIN ||
+    actor.role === UserRole.MODERATOR
+  );
 }

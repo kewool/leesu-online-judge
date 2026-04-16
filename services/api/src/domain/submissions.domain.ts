@@ -134,142 +134,158 @@ export class SubmissionsService {
     const submissionId = randomUUID();
     const sourceStorageKey = buildSubmissionSourceKey(submissionId);
     const cooldownWindowMs = Math.max(0, problem.submissionCooldownSec) * 1000;
+    const submissionLockKey = buildSubmissionCreateLockKey(user.sub);
+    const submissionLockToken = randomUUID();
 
-    if (cooldownWindowMs > 0) {
-      const recentSubmission = await this.prisma.submission.findFirst({
+    await this.acquireSubmissionCreateLock(
+      submissionLockKey,
+      submissionLockToken,
+    );
+
+    try {
+      if (cooldownWindowMs > 0) {
+        const recentSubmission = await this.prisma.submission.findFirst({
+          where: {
+            userId: user.sub,
+            problemId: problem.id,
+          },
+          select: {
+            submittedAt: true,
+          },
+          orderBy: {
+            submittedAt: 'desc',
+          },
+        });
+
+        if (recentSubmission) {
+          const availableAt =
+            recentSubmission.submittedAt.getTime() + cooldownWindowMs;
+          const remainingMs = availableAt - Date.now();
+
+          if (remainingMs > 0) {
+            const remainingSeconds = Math.ceil(remainingMs / 1000);
+            throw new HttpException(
+              `You can submit this problem again in ${remainingSeconds} second${remainingSeconds === 1 ? '' : 's'}.`,
+              HttpStatus.TOO_MANY_REQUESTS,
+            );
+          }
+        }
+      }
+
+      await this.ensureCaptchaIfNeeded(
+        user,
+        dto,
+        problem,
+        requestMeta?.ip ?? null,
+      );
+
+      const inFlightDuplicate = await this.prisma.submission.findFirst({
         where: {
           userId: user.sub,
           problemId: problem.id,
+          languageKey: dto.languageKey,
+          sourceHash,
+          judgeFingerprint,
+          status: {
+            in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
+          },
         },
-        select: {
-          submittedAt: true,
+        include: {
+          problem: {
+            select: {
+              number: true,
+              title: true,
+            },
+          },
+          user: {
+            select: {
+              handle: true,
+              displayName: true,
+            },
+          },
         },
         orderBy: {
           submittedAt: 'desc',
         },
       });
 
-      if (recentSubmission) {
-        const availableAt =
-          recentSubmission.submittedAt.getTime() + cooldownWindowMs;
-        const remainingMs = availableAt - Date.now();
-
-        if (remainingMs > 0) {
-          const remainingSeconds = Math.ceil(remainingMs / 1000);
-          throw new HttpException(
-            `You can submit this problem again in ${remainingSeconds} second${remainingSeconds === 1 ? '' : 's'}.`,
-            HttpStatus.TOO_MANY_REQUESTS,
-          );
-        }
+      if (inFlightDuplicate) {
+        return {
+          submission: serializeSubmission(inFlightDuplicate, dto.sourceCode),
+          deduplicated: true,
+        };
       }
-    }
 
-    await this.ensureCaptchaIfNeeded(user, dto, problem, requestMeta?.ip ?? null);
+      try {
+        await this.storage.putSubmissionText(sourceStorageKey, dto.sourceCode);
+      } catch {
+        throw new BadGatewayException('Failed to store submission source.');
+      }
 
-    const inFlightDuplicate = await this.prisma.submission.findFirst({
-      where: {
-        userId: user.sub,
-        problemId: problem.id,
-        languageKey: dto.languageKey,
-        sourceHash,
-        judgeFingerprint,
-        status: {
-          in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
-        },
-      },
-      include: {
-        problem: {
-          select: {
-            number: true,
-            title: true,
-          },
-        },
-        user: {
-          select: {
-            handle: true,
-            displayName: true,
-          },
-        },
-      },
-      orderBy: {
-        submittedAt: 'desc',
-      },
-    });
-
-    if (inFlightDuplicate) {
-      return {
-        submission: serializeSubmission(inFlightDuplicate, dto.sourceCode),
-        deduplicated: true,
-      };
-    }
-
-    try {
-      await this.storage.putSubmissionText(sourceStorageKey, dto.sourceCode);
-    } catch {
-      throw new BadGatewayException('Failed to store submission source.');
-    }
-
-    let submission;
-    try {
-      submission = await this.prisma.$transaction(async (tx) => {
-        const created = await tx.submission.create({
-          data: {
-            id: submissionId,
-            userId: user.sub,
-            problemId: problem.id,
-            contestId: contest?.id,
-            sourceStorageKey,
-            sourceHash,
-            judgeFingerprint,
-            sourceLength,
-            languageKey: dto.languageKey,
-            status: SubmissionStatus.QUEUED,
-            verdict: SubmissionVerdict.PENDING,
-          },
-          include: {
-            problem: {
-              select: {
-                number: true,
-                title: true,
+      let submission;
+      try {
+        submission = await this.prisma.$transaction(async (tx) => {
+          const created = await tx.submission.create({
+            data: {
+              id: submissionId,
+              userId: user.sub,
+              problemId: problem.id,
+              contestId: contest?.id,
+              sourceStorageKey,
+              sourceHash,
+              judgeFingerprint,
+              sourceLength,
+              languageKey: dto.languageKey,
+              status: SubmissionStatus.QUEUED,
+              verdict: SubmissionVerdict.PENDING,
+            },
+            include: {
+              problem: {
+                select: {
+                  number: true,
+                  title: true,
+                },
+              },
+              user: {
+                select: {
+                  handle: true,
+                  displayName: true,
+                },
               },
             },
-            user: {
-              select: {
-                handle: true,
-                displayName: true,
+          });
+
+          await Promise.all([
+            tx.user.update({
+              where: { id: user.sub },
+              data: {
+                submissionCount: { increment: 1 },
+                lastActiveAt: new Date(),
               },
-            },
-          },
+            }),
+            tx.problem.update({
+              where: { id: problem.id },
+              data: {
+                submissionCount: { increment: 1 },
+              },
+            }),
+          ]);
+
+          return created;
         });
+      } catch (error) {
+        await this.storage.deleteSubmissionObject(sourceStorageKey);
+        throw error;
+      }
 
-        await Promise.all([
-          tx.user.update({
-            where: { id: user.sub },
-            data: {
-              submissionCount: { increment: 1 },
-              lastActiveAt: new Date(),
-            },
-          }),
-          tx.problem.update({
-            where: { id: problem.id },
-            data: {
-              submissionCount: { increment: 1 },
-            },
-          }),
-        ]);
+      await this.dispatchToOrchestrator(submission.id);
 
-        return created;
-      });
-    } catch (error) {
-      await this.storage.deleteSubmissionObject(sourceStorageKey);
-      throw error;
+      return {
+        submission: serializeSubmission(submission, dto.sourceCode),
+      };
+    } finally {
+      await this.redis.releaseLock(submissionLockKey, submissionLockToken);
     }
-
-    await this.dispatchToOrchestrator(submission.id);
-
-    return {
-      submission: serializeSubmission(submission, dto.sourceCode),
-    };
   }
 
   async list(
@@ -286,6 +302,43 @@ export class SubmissionsService {
 
     const problemNumber = parseOptionalProblemNumber(query.problemNumber);
     const search = query.search?.trim();
+    const andFilters: Prisma.SubmissionWhereInput[] = [];
+
+    const visibilityFilter = buildSubmissionVisibilityWhere(currentUser);
+    if (visibilityFilter) {
+      andFilters.push(visibilityFilter);
+    }
+
+    if (search) {
+      andFilters.push({
+        OR: [
+          {
+            problem: {
+              title: {
+                contains: search,
+                mode: 'insensitive',
+              },
+            },
+          },
+          {
+            user: {
+              handle: {
+                contains: search,
+                mode: 'insensitive',
+              },
+            },
+          },
+          {
+            user: {
+              displayName: {
+                contains: search,
+                mode: 'insensitive',
+              },
+            },
+          },
+        ],
+      });
+    }
 
     const where: Prisma.SubmissionWhereInput = {
       languageKey: query.languageKey,
@@ -293,38 +346,7 @@ export class SubmissionsService {
       problem: problemNumber ? { number: problemNumber } : undefined,
       user: query.handle ? { handle: query.handle } : undefined,
       userId: onlyMine ? currentUser?.sub : undefined,
-      AND: search
-        ? [
-            {
-              OR: [
-                {
-                  problem: {
-                    title: {
-                      contains: search,
-                      mode: 'insensitive',
-                    },
-                  },
-                },
-                {
-                  user: {
-                    handle: {
-                      contains: search,
-                      mode: 'insensitive',
-                    },
-                  },
-                },
-                {
-                  user: {
-                    displayName: {
-                      contains: search,
-                      mode: 'insensitive',
-                    },
-                  },
-                },
-              ],
-            },
-          ]
-        : undefined,
+      AND: andFilters.length ? andFilters : undefined,
     };
 
     const [items, total] = await this.prisma.$transaction([
@@ -369,6 +391,8 @@ export class SubmissionsService {
           select: {
             number: true,
             title: true,
+            visibility: true,
+            createdById: true,
           },
         },
         user: {
@@ -385,6 +409,10 @@ export class SubmissionsService {
     });
 
     if (!submission) {
+      throw new NotFoundException('Submission does not exist.');
+    }
+
+    if (!canViewSubmission(submission, currentUser)) {
       throw new NotFoundException('Submission does not exist.');
     }
 
@@ -668,6 +696,27 @@ export class SubmissionsService {
   private async getSubmissionSource(sourceStorageKey: string) {
     return this.storage.getSubmissionText(sourceStorageKey);
   }
+
+  private async acquireSubmissionCreateLock(
+    key: string,
+    token: string,
+  ): Promise<void> {
+    const startedAt = Date.now();
+
+    while (Date.now() - startedAt < 5000) {
+      const acquired = await this.redis.acquireLock(key, token, 30000);
+      if (acquired) {
+        return;
+      }
+
+      await delay(100);
+    }
+
+    throw new HttpException(
+      'Another submission request is already being processed. Please try again.',
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
 }
 
 @Controller()
@@ -776,6 +825,73 @@ function serializeSubmission(
   };
 }
 
+function buildSubmissionVisibilityWhere(
+  currentUser?: AuthenticatedUser,
+): Prisma.SubmissionWhereInput | undefined {
+  if (
+    currentUser &&
+    (currentUser.role === UserRole.ADMIN || currentUser.role === UserRole.MODERATOR)
+  ) {
+    return undefined;
+  }
+
+  const orFilters: Prisma.SubmissionWhereInput[] = [
+    {
+      problem: {
+        visibility: ProblemVisibility.PUBLIC,
+      },
+    },
+  ];
+
+  if (currentUser) {
+    orFilters.push(
+      {
+        userId: currentUser.sub,
+      },
+      {
+        problem: {
+          createdById: currentUser.sub,
+        },
+      },
+    );
+  }
+
+  return {
+    OR: orFilters,
+  };
+}
+
+function canViewSubmission(
+  submission: {
+    userId: string;
+    problem: {
+      visibility: ProblemVisibility;
+      createdById: string;
+    };
+  },
+  currentUser?: AuthenticatedUser,
+) {
+  if (submission.problem.visibility === ProblemVisibility.PUBLIC) {
+    return true;
+  }
+
+  if (!currentUser) {
+    return false;
+  }
+
+  if (
+    currentUser.role === UserRole.ADMIN ||
+    currentUser.role === UserRole.MODERATOR
+  ) {
+    return true;
+  }
+
+  return (
+    currentUser.sub === submission.userId ||
+    currentUser.sub === submission.problem.createdById
+  );
+}
+
 function parseOptionalProblemNumber(value: string | undefined) {
   if (!value?.trim()) {
     return undefined;
@@ -828,6 +944,14 @@ function buildSubmissionSourceKey(submissionId: string) {
 
 function buildSubmissionCaptchaPassKey(userId: string) {
   return `oj:submission:captcha:pass:${userId}`;
+}
+
+function buildSubmissionCreateLockKey(userId: string) {
+  return `oj:submission:create:${userId}`;
+}
+
+function delay(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function getRequestIp(request: Request) {

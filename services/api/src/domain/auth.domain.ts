@@ -6,8 +6,11 @@ import {
   ForbiddenException,
   Get,
   HttpCode,
+  HttpException,
+  HttpStatus,
   Injectable,
   Post,
+  Req,
   Res,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -23,11 +26,12 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { CurrentUser, Public, type AuthenticatedUser } from '../common/auth';
 import { apiConfig } from '../common/config';
 import { SUPPORTED_LOCALES, normalizeLocale } from '../common/locales';
 import { MainPrismaService } from '../common/prisma.service';
+import { AppRedisService } from '../common/redis.service';
 import {
   getRestrictionErrorMessage,
   getRestrictionSnapshot,
@@ -90,13 +94,24 @@ export class AuthService {
   constructor(
     private readonly prisma: MainPrismaService,
     private readonly jwtService: JwtService,
+    private readonly redis: AppRedisService,
   ) {}
 
-  async register(dto: RegisterDto): Promise<{
+  async register(
+    dto: RegisterDto,
+    requestMeta?: { ip?: string | null },
+  ): Promise<{
     payload: AuthResponse;
     accessToken: string;
     refreshToken: string;
   }> {
+    await this.assertPublicAuthRateLimit(
+      'register',
+      requestMeta?.ip ?? null,
+      5,
+      60 * 60,
+    );
+
     const handle = dto.handle.trim();
     const email = dto.email.trim().toLowerCase();
     const displayName = dto.displayName.trim();
@@ -113,7 +128,7 @@ export class AuthService {
     });
 
     if (existing) {
-      throw new ConflictException('Handle or email is already in use.');
+      throw new ConflictException('Registration could not be completed.');
     }
 
     let user;
@@ -132,7 +147,7 @@ export class AuthService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        throw new ConflictException('Handle or email is already in use.');
+        throw new ConflictException('Registration could not be completed.');
       }
       throw error;
     }
@@ -146,12 +161,30 @@ export class AuthService {
     };
   }
 
-  async login(dto: LoginDto): Promise<{
+  async login(
+    dto: LoginDto,
+    requestMeta?: { ip?: string | null },
+  ): Promise<{
     payload: AuthResponse;
     accessToken: string;
     refreshToken: string;
   }> {
     const handleOrEmail = dto.handleOrEmail.trim();
+    const normalizedIdentifier = handleOrEmail.toLowerCase();
+
+    await this.assertPublicAuthRateLimit(
+      'login:ip',
+      requestMeta?.ip ?? null,
+      30,
+      60 * 10,
+    );
+    await this.assertPublicAuthRateLimit(
+      `login:id:${normalizedIdentifier}`,
+      requestMeta?.ip ?? null,
+      10,
+      60 * 10,
+    );
+
     const user = await this.prisma.user.findFirst({
       where: {
         OR: [
@@ -181,11 +214,21 @@ export class AuthService {
     };
   }
 
-  async refresh(rawRefreshToken: string | undefined): Promise<{
+  async refresh(
+    rawRefreshToken: string | undefined,
+    requestMeta?: { ip?: string | null },
+  ): Promise<{
     payload: AuthResponse;
     accessToken: string;
     refreshToken: string;
   }> {
+    await this.assertPublicAuthRateLimit(
+      'refresh',
+      requestMeta?.ip ?? null,
+      60,
+      60 * 10,
+    );
+
     if (!rawRefreshToken) {
       throw new UnauthorizedException('Refresh token is missing.');
     }
@@ -201,33 +244,48 @@ export class AuthService {
       throw new UnauthorizedException('Invalid refresh token.');
     }
 
-    const activeTokens = await this.prisma.refreshToken.findMany({
-      where: {
-        userId: refreshPayload.sub,
-        revokedAt: null,
-        expiresAt: { gt: new Date() },
-      },
+    const now = new Date();
+    const user = await this.prisma.$transaction(async (tx) => {
+      const activeTokens = await tx.refreshToken.findMany({
+        where: {
+          userId: refreshPayload.sub,
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+      });
+
+      const matchedToken = await findMatchingRefreshToken(
+        activeTokens,
+        rawRefreshToken,
+      );
+      if (!matchedToken) {
+        throw new UnauthorizedException('Refresh token is not recognized.');
+      }
+
+      const revoked = await tx.refreshToken.updateMany({
+        where: {
+          id: matchedToken.id,
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { revokedAt: now },
+      });
+
+      if (revoked.count !== 1) {
+        throw new UnauthorizedException('Refresh token is not recognized.');
+      }
+
+      const currentUser = await tx.user.findUnique({
+        where: { id: refreshPayload.sub },
+      });
+
+      if (!currentUser) {
+        throw new UnauthorizedException('User does not exist.');
+      }
+
+      assertAccountAvailable(currentUser);
+      return currentUser;
     });
-
-    const matchedToken = await findMatchingRefreshToken(activeTokens, rawRefreshToken);
-    if (!matchedToken) {
-      throw new UnauthorizedException('Refresh token is not recognized.');
-    }
-
-    await this.prisma.refreshToken.update({
-      where: { id: matchedToken.id },
-      data: { revokedAt: new Date() },
-    });
-
-    const user = await this.prisma.user.findUnique({
-      where: { id: refreshPayload.sub },
-    });
-
-    if (!user) {
-      throw new UnauthorizedException('User does not exist.');
-    }
-
-    assertAccountAvailable(user);
 
     const tokens = await this.issueTokens(user.id, user.handle, user.role);
     return {
@@ -258,8 +316,8 @@ export class AuthService {
       });
       const matchedToken = await findMatchingRefreshToken(activeTokens, rawRefreshToken);
       if (matchedToken) {
-        await this.prisma.refreshToken.update({
-          where: { id: matchedToken.id },
+        await this.prisma.refreshToken.updateMany({
+          where: { id: matchedToken.id, revokedAt: null },
           data: { revokedAt: new Date() },
         });
       }
@@ -314,6 +372,25 @@ export class AuthService {
       refreshToken,
     };
   }
+
+  private async assertPublicAuthRateLimit(
+    scope: string,
+    ipAddress: string | null | undefined,
+    limit: number,
+    ttlSeconds: number,
+  ) {
+    const count = await this.redis.incrementWithTtl(
+      buildAuthRateLimitKey(scope, normalizeAuthIp(ipAddress)),
+      ttlSeconds,
+    );
+
+    if (count > limit) {
+      throw new HttpException(
+        'Too many authentication requests. Please try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+  }
 }
 
 @Controller('auth')
@@ -324,10 +401,11 @@ export class AuthController {
   @Post('register')
   async register(
     @Body() dto: RegisterDto,
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthResponse> {
     const { payload, accessToken, refreshToken } =
-      await this.authService.register(dto);
+      await this.authService.register(dto, { ip: request.ip });
     writeAuthCookies(response, accessToken, refreshToken);
     return payload;
   }
@@ -337,10 +415,11 @@ export class AuthController {
   @Post('login')
   async login(
     @Body() dto: LoginDto,
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthResponse> {
     const { payload, accessToken, refreshToken } =
-      await this.authService.login(dto);
+      await this.authService.login(dto, { ip: request.ip });
     writeAuthCookies(response, accessToken, refreshToken);
     return payload;
   }
@@ -349,6 +428,7 @@ export class AuthController {
   @HttpCode(200)
   @Post('refresh')
   async refresh(
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
     @Body() body: Record<string, never>,
   ): Promise<AuthResponse> {
@@ -357,7 +437,9 @@ export class AuthController {
     }
 
     const { payload, accessToken, refreshToken } =
-      await this.authService.refresh(response.req.cookies?.oj_refresh);
+      await this.authService.refresh(response.req.cookies?.oj_refresh, {
+        ip: request.ip,
+      });
     writeAuthCookies(response, accessToken, refreshToken);
     return payload;
   }
@@ -493,4 +575,12 @@ async function findMatchingRefreshToken(
   }
 
   return undefined;
+}
+
+function normalizeAuthIp(ipAddress: string | null | undefined) {
+  return ipAddress?.trim() || 'unknown';
+}
+
+function buildAuthRateLimitKey(scope: string, ipAddress: string) {
+  return `oj:auth-rate:${scope}:${ipAddress}`;
 }

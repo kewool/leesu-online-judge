@@ -13,7 +13,15 @@ import {
   Query,
   UnauthorizedException,
 } from '@nestjs/common';
-import { BoardKind, BoardScope, Prisma, UserRole } from '@prisma/client';
+import {
+  BoardKind,
+  BoardScope,
+  ContestVisibility,
+  GroupVisibility,
+  Prisma,
+  ProblemVisibility,
+  UserRole,
+} from '@prisma/client';
 import { IsEnum, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import { CurrentUser, Public, Roles, type AuthenticatedUser } from '../common/auth';
 import { MainPrismaService } from '../common/prisma.service';
@@ -94,13 +102,21 @@ class CreateCommentDto {
 export class BoardsService {
   constructor(private readonly prisma: MainPrismaService) {}
 
-  async list(query: Record<string, string | undefined>) {
+  async list(
+    query: Record<string, string | undefined>,
+    user?: AuthenticatedUser,
+  ) {
     const scope = query.scope as BoardScope | undefined;
     const kind = parseBoardKind(query.kind);
     const items = await this.prisma.board.findMany({
       where: {
-        scope,
-        kind,
+        AND: [
+          {
+            scope,
+            kind,
+          },
+          buildBoardReadWhere(user),
+        ],
       },
       include: {
         group: {
@@ -129,9 +145,12 @@ export class BoardsService {
     };
   }
 
-  async detail(slug: string) {
-    const board = await this.prisma.board.findUnique({
-      where: { slug },
+  async detail(slug: string, user?: AuthenticatedUser) {
+    const board = await this.prisma.board.findFirst({
+      where: {
+        slug,
+        AND: [buildBoardReadWhere(user)],
+      },
       include: {
         group: {
           select: {
@@ -159,6 +178,8 @@ export class BoardsService {
               select: {
                 title: true,
                 number: true,
+                visibility: true,
+                createdById: true,
               },
             },
             _count: {
@@ -191,13 +212,16 @@ export class BoardsService {
               title: board.title,
               kind: board.kind,
             },
-          }),
+          }, undefined, user),
         ),
       },
     };
   }
 
-  async listPosts(query: Record<string, string | undefined>) {
+  async listPosts(
+    query: Record<string, string | undefined>,
+    user?: AuthenticatedUser,
+  ) {
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(100, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim();
@@ -205,6 +229,9 @@ export class BoardsService {
     const authorHandle = query.authorHandle?.trim();
     const kind = query.kind?.trim();
     const filters: Prisma.PostWhereInput[] = [];
+    filters.push({
+      board: buildBoardReadWhere(user),
+    });
 
     if (query.boardSlug?.trim()) {
       filters.push({
@@ -326,6 +353,8 @@ export class BoardsService {
             select: {
               title: true,
               number: true,
+              visibility: true,
+              createdById: true,
             },
           },
           _count: {
@@ -342,7 +371,7 @@ export class BoardsService {
     ]);
 
     return {
-      items: items.map((post) => serializePost(post)),
+      items: items.map((post) => serializePost(post, undefined, user)),
       pagination: {
         page,
         pageSize,
@@ -410,12 +439,7 @@ export class BoardsService {
 
     const board = await this.prisma.board.findUnique({
       where: { slug: boardSlug },
-      select: {
-        id: true,
-        slug: true,
-        title: true,
-        kind: true,
-      },
+      select: boardWriteAccessSelect(actor.sub),
     });
     if (!board) {
       throw new NotFoundException('Board does not exist.');
@@ -423,7 +447,7 @@ export class BoardsService {
 
     this.assertCanPostToBoard(actor, board);
 
-    const problem = await this.resolveProblem(dto.problemNumber ?? undefined);
+    const problem = await this.resolveProblem(dto.problemNumber ?? undefined, actor);
 
     const post = await this.prisma.post.create({
       data: {
@@ -452,6 +476,8 @@ export class BoardsService {
           select: {
             title: true,
             number: true,
+            visibility: true,
+            createdById: true,
           },
         },
         _count: {
@@ -462,12 +488,15 @@ export class BoardsService {
       },
     });
 
-    return { post: serializePost(post) };
+    return { post: serializePost(post, undefined, actor) };
   }
 
-  async getPost(id: string) {
-    const existing = await this.prisma.post.findUnique({
-      where: { id },
+  async getPost(id: string, user?: AuthenticatedUser) {
+    const existing = await this.prisma.post.findFirst({
+      where: {
+        id,
+        board: buildBoardReadWhere(user),
+      },
       select: { id: true },
     });
 
@@ -501,6 +530,8 @@ export class BoardsService {
           select: {
             title: true,
             number: true,
+            visibility: true,
+            createdById: true,
           },
         },
         comments: {
@@ -526,7 +557,7 @@ export class BoardsService {
     return {
       post: serializePost(post, {
         comments: post.comments.map((comment) => serializeComment(comment)),
-      }),
+      }, user),
     };
   }
 
@@ -541,10 +572,20 @@ export class BoardsService {
 
     await this.assertCanWriteBoard(actor.sub);
 
-    const post = await this.prisma.post.findUnique({ where: { id: postId } });
+    const post = await this.prisma.post.findUnique({
+      where: { id: postId },
+      select: {
+        id: true,
+        board: {
+          select: boardWriteAccessSelect(actor.sub),
+        },
+      },
+    });
     if (!post) {
       throw new NotFoundException('Post does not exist.');
     }
+
+    this.assertCanPostToBoard(actor, post.board);
 
     const comment = await this.prisma.comment.create({
       data: {
@@ -583,11 +624,7 @@ export class BoardsService {
         id: true,
         authorId: true,
         board: {
-          select: {
-            slug: true,
-            title: true,
-            kind: true,
-          },
+          select: boardWriteAccessSelect(actor.sub),
         },
       },
     });
@@ -608,12 +645,7 @@ export class BoardsService {
     const nextBoard = dto.boardSlug
       ? await this.prisma.board.findUnique({
           where: { slug: dto.boardSlug },
-          select: {
-            id: true,
-            slug: true,
-            title: true,
-            kind: true,
-          },
+          select: boardWriteAccessSelect(actor.sub),
         })
       : null;
 
@@ -628,7 +660,7 @@ export class BoardsService {
         ? undefined
         : dto.problemNumber === null
           ? null
-          : await this.resolveProblem(dto.problemNumber);
+          : await this.resolveProblem(dto.problemNumber, actor);
 
     const updated = await this.prisma.post.update({
       where: { id },
@@ -657,6 +689,8 @@ export class BoardsService {
           select: {
             title: true,
             number: true,
+            visibility: true,
+            createdById: true,
           },
         },
         comments: {
@@ -682,7 +716,7 @@ export class BoardsService {
     return {
       post: serializePost(updated, {
         comments: updated.comments.map((comment) => serializeComment(comment)),
-      }),
+      }, actor),
     };
   }
 
@@ -698,6 +732,9 @@ export class BoardsService {
       select: {
         id: true,
         authorId: true,
+        board: {
+          select: boardWriteAccessSelect(actor.sub),
+        },
       },
     });
 
@@ -714,6 +751,8 @@ export class BoardsService {
       throw new ForbiddenException('You do not have permission to delete this post.');
     }
 
+    this.assertCanPostToBoard(actor, post.board);
+
     await this.prisma.post.delete({
       where: { id },
     });
@@ -721,7 +760,10 @@ export class BoardsService {
     return { deleted: true };
   }
 
-  private async resolveProblem(problemNumber: number | undefined) {
+  private async resolveProblem(
+    problemNumber: number | undefined,
+    actor: AuthenticatedUser,
+  ) {
     if (!problemNumber) {
       return null;
     }
@@ -730,10 +772,16 @@ export class BoardsService {
       where: { number: problemNumber },
       select: {
         id: true,
+        visibility: true,
+        createdById: true,
       },
     });
 
     if (!problem) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    if (!canReadLinkedProblem(problem, actor)) {
       throw new NotFoundException('Problem does not exist.');
     }
 
@@ -777,20 +825,63 @@ export class BoardsService {
   private assertCanPostToBoard(
     actor: AuthenticatedUser,
     board: {
+      id: string;
       slug: string;
       title: string;
       kind: BoardKind;
+      scope: BoardScope;
+      group?: {
+        id: string;
+        ownerId: string;
+        visibility: GroupVisibility;
+        members?: Array<{ userId: string }>;
+      } | null;
+      contest?: {
+        id: string;
+        visibility: ContestVisibility;
+        hostId: string;
+        participants?: Array<{ userId: string }>;
+        group?: {
+          id: string;
+          ownerId: string;
+          visibility: GroupVisibility;
+          members?: Array<{ userId: string }>;
+        } | null;
+      } | null;
     },
   ) {
-    if (
-      board.kind === BoardKind.NOTICE &&
-      actor.role !== UserRole.ADMIN &&
-      actor.role !== UserRole.MODERATOR
-    ) {
+    if (actor.role === UserRole.ADMIN || actor.role === UserRole.MODERATOR) {
+      return;
+    }
+
+    if (board.kind === BoardKind.NOTICE) {
       throw new ForbiddenException(
         'Only moderators and administrators can write posts in the notice board.',
       );
     }
+
+    if (board.scope === BoardScope.GLOBAL) {
+      return;
+    }
+
+    if (board.scope === BoardScope.GROUP) {
+      if (canManageGroupScope(board.group, actor.sub)) {
+        return;
+      }
+
+      throw new ForbiddenException(
+        'You do not have permission to write in this board.',
+      );
+    }
+
+    if (
+      board.scope === BoardScope.CONTEST &&
+      canManageContestScope(board.contest, actor.sub)
+    ) {
+      return;
+    }
+
+    throw new ForbiddenException('You do not have permission to write in this board.');
   }
 }
 
@@ -800,26 +891,38 @@ export class BoardsController {
 
   @Public()
   @Get('boards')
-  async list(@Query() query: Record<string, string | undefined>) {
-    return this.boardsService.list(query);
+  async list(
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.boardsService.list(query, user);
   }
 
   @Public()
   @Get('boards/:slug')
-  async detail(@Param('slug') slug: string) {
-    return this.boardsService.detail(slug);
+  async detail(
+    @Param('slug') slug: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.boardsService.detail(slug, user);
   }
 
   @Public()
   @Get('posts')
-  async listPosts(@Query() query: Record<string, string | undefined>) {
-    return this.boardsService.listPosts(query);
+  async listPosts(
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.boardsService.listPosts(query, user);
   }
 
   @Public()
   @Get('posts/:id')
-  async getPost(@Param('id') id: string) {
-    return this.boardsService.getPost(id);
+  async getPost(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.boardsService.getPost(id, user);
   }
 
   @Roles('ADMIN', 'MODERATOR')
@@ -909,12 +1012,18 @@ function serializePost(
     updatedAt: Date;
     board: { slug: string; title: string; kind: BoardKind };
     author: { id: string; handle: string; displayName: string };
-    problem?: { title: string; number: number } | null;
+    problem?: {
+      title: string;
+      number: number;
+      visibility: ProblemVisibility;
+      createdById: string;
+    } | null;
     _count?: { comments: number };
   },
   extra?: {
     comments?: Array<ReturnType<typeof serializeComment>>;
   },
+  viewer?: AuthenticatedUser,
 ) {
   return {
     id: post.id,
@@ -927,7 +1036,13 @@ function serializePost(
     updatedAt: post.updatedAt,
     board: post.board,
     author: post.author,
-    problem: post.problem ?? null,
+    problem:
+      post.problem && canReadLinkedProblem(post.problem, viewer)
+        ? {
+            title: post.problem.title,
+            number: post.problem.number,
+          }
+        : null,
     commentCount: post._count?.comments ?? 0,
     comments: extra?.comments,
   };
@@ -970,6 +1085,197 @@ function parseOptionalProblemNumber(value: string | undefined) {
   }
 
   return parsed;
+}
+
+function buildBoardReadWhere(
+  user?: AuthenticatedUser,
+): Prisma.BoardWhereInput {
+  if (user && (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)) {
+    return {};
+  }
+
+  if (!user) {
+    return {
+      OR: [
+        { scope: BoardScope.GLOBAL },
+        {
+          scope: BoardScope.GROUP,
+          group: {
+            visibility: GroupVisibility.PUBLIC,
+          },
+        },
+        {
+          scope: BoardScope.CONTEST,
+          contest: {
+            visibility: ContestVisibility.PUBLIC,
+          },
+        },
+      ],
+    };
+  }
+
+  return {
+    OR: [
+      { scope: BoardScope.GLOBAL },
+      {
+        scope: BoardScope.GROUP,
+        group: {
+          OR: [
+            { visibility: GroupVisibility.PUBLIC },
+            { ownerId: user.sub },
+            {
+              members: {
+                some: {
+                  userId: user.sub,
+                },
+              },
+            },
+          ],
+        },
+      },
+      {
+        scope: BoardScope.CONTEST,
+        contest: {
+          OR: [
+            { visibility: ContestVisibility.PUBLIC },
+            { hostId: user.sub },
+            {
+              participants: {
+                some: {
+                  userId: user.sub,
+                },
+              },
+            },
+            {
+              visibility: ContestVisibility.GROUP_ONLY,
+              group: {
+                OR: [
+                  { ownerId: user.sub },
+                  {
+                    members: {
+                      some: {
+                        userId: user.sub,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    ],
+  };
+}
+
+function boardWriteAccessSelect(userId: string) {
+  return {
+    id: true,
+    slug: true,
+    title: true,
+    kind: true,
+    scope: true,
+    group: {
+      select: {
+        id: true,
+        ownerId: true,
+        visibility: true,
+        members: {
+          where: { userId },
+          select: { userId: true },
+          take: 1,
+        },
+      },
+    },
+    contest: {
+      select: {
+        id: true,
+        visibility: true,
+        hostId: true,
+        participants: {
+          where: { userId },
+          select: { userId: true },
+          take: 1,
+        },
+        group: {
+          select: {
+            id: true,
+            ownerId: true,
+            visibility: true,
+            members: {
+              where: { userId },
+              select: { userId: true },
+              take: 1,
+            },
+          },
+        },
+      },
+    },
+  } as const;
+}
+
+function canReadLinkedProblem(
+  problem: {
+    visibility: ProblemVisibility;
+    createdById: string;
+  },
+  user?: AuthenticatedUser,
+) {
+  if (problem.visibility === ProblemVisibility.PUBLIC) {
+    return true;
+  }
+
+  if (!user) {
+    return false;
+  }
+
+  return (
+    problem.createdById === user.sub ||
+    user.role === UserRole.ADMIN ||
+    user.role === UserRole.MODERATOR
+  );
+}
+
+function canManageGroupScope(
+  group:
+    | {
+        ownerId: string;
+        members?: Array<{ userId: string }>;
+      }
+    | null
+    | undefined,
+  userId: string,
+) {
+  return !!group && (group.ownerId === userId || !!group.members?.length);
+}
+
+function canManageContestScope(
+  contest:
+    | {
+        visibility: ContestVisibility;
+        hostId: string;
+        participants?: Array<{ userId: string }>;
+        group?: {
+          ownerId: string;
+          members?: Array<{ userId: string }>;
+        } | null;
+      }
+    | null
+    | undefined,
+  userId: string,
+) {
+  if (!contest) {
+    return false;
+  }
+
+  if (contest.hostId === userId || !!contest.participants?.length) {
+    return true;
+  }
+
+  return (
+    contest.visibility === ContestVisibility.GROUP_ONLY &&
+    canManageGroupScope(contest.group, userId)
+  );
 }
 
 function serializeComment(comment: {

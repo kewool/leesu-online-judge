@@ -17,7 +17,12 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { Prisma, UserRole } from '@prisma/client';
+import {
+  Prisma,
+  ProblemVisibility,
+  SubmissionVerdict,
+  UserRole,
+} from '@prisma/client';
 import {
   IsBoolean,
   IsEnum,
@@ -124,7 +129,7 @@ export class UsersService {
     private readonly storage: StorageService,
   ) {}
 
-  async getProfile(handle: string) {
+  async getProfile(handle: string, viewer?: AuthenticatedUser) {
     const user = await this.prisma.user.findUnique({
       where: { handle },
       select: {
@@ -145,24 +150,6 @@ export class UsersService {
         acceptedCount: true,
         submissionCount: true,
         createdAt: true,
-        submissions: {
-          orderBy: { submittedAt: 'desc' },
-          take: 8,
-          select: {
-            id: true,
-            verdict: true,
-            score: true,
-            runtimeMs: true,
-            memoryKb: true,
-            submittedAt: true,
-            problem: {
-              select: {
-                number: true,
-                title: true,
-              },
-            },
-          },
-        },
       },
     });
 
@@ -170,15 +157,24 @@ export class UsersService {
       throw new NotFoundException('User does not exist.');
     }
 
-    return { user: serializePublicUser(user) };
+    const counts = await this.loadVisibleUserCounts(
+      user.id,
+      canViewPrivateUserActivity(user.id, viewer),
+    );
+
+    return {
+      user: serializePublicUser({
+        ...user,
+        ...counts,
+      }),
+    };
   }
 
-  async getProfileStats(handle: string) {
+  async getProfileStats(handle: string, viewer?: AuthenticatedUser) {
     const user = await this.prisma.user.findUnique({
       where: { handle },
       select: {
         id: true,
-        submissionCount: true,
       },
     });
 
@@ -186,12 +182,22 @@ export class UsersService {
       throw new NotFoundException('User does not exist.');
     }
 
-    const [verdictGroups, contributionRows] = await Promise.all([
+    const canViewPrivate = canViewPrivateUserActivity(user.id, viewer);
+    const submissionWhere: Prisma.SubmissionWhereInput = {
+      userId: user.id,
+      ...(canViewPrivate
+        ? {}
+        : {
+            problem: {
+              visibility: ProblemVisibility.PUBLIC,
+            },
+          }),
+    };
+
+    const [verdictGroups, contributionRows, total] = await Promise.all([
       this.prisma.submission.groupBy({
         by: ['verdict'],
-        where: {
-          userId: user.id,
-        },
+        where: submissionWhere,
         _count: {
           _all: true,
         },
@@ -199,15 +205,24 @@ export class UsersService {
       this.prisma.$queryRaw<Array<{ date: Date; count: number | bigint }>>(
         Prisma.sql`
           SELECT
-            DATE_TRUNC('day', "submittedAt")::date AS "date",
+            DATE_TRUNC('day', s."submittedAt")::date AS "date",
             COUNT(*)::int AS "count"
-          FROM "Submission"
-          WHERE "userId" = ${user.id}
-            AND "submittedAt" >= (CURRENT_DATE - INTERVAL '364 days')
+          FROM "Submission" s
+          INNER JOIN "Problem" p ON p."id" = s."problemId"
+          WHERE s."userId" = ${user.id}
+            AND s."submittedAt" >= (CURRENT_DATE - INTERVAL '364 days')
+            ${
+              canViewPrivate
+                ? Prisma.empty
+                : Prisma.sql`AND p."visibility" = 'PUBLIC'`
+            }
           GROUP BY 1
           ORDER BY 1 ASC
         `,
       ),
+      this.prisma.submission.count({
+        where: submissionWhere,
+      }),
     ]);
 
     const verdictCounts = new Map(
@@ -216,8 +231,8 @@ export class UsersService {
 
     return {
       stats: {
-        total: user.submissionCount,
-        accepted: verdictCounts.get('ACCEPTED') ?? 0,
+        total,
+        accepted: verdictCounts.get(SubmissionVerdict.ACCEPTED) ?? 0,
         wrong: verdictCounts.get('WRONG_ANSWER') ?? 0,
         timeLimitExceeded: verdictCounts.get('TIME_LIMIT_EXCEEDED') ?? 0,
         memoryLimitExceeded: verdictCounts.get('MEMORY_LIMIT_EXCEEDED') ?? 0,
@@ -229,6 +244,55 @@ export class UsersService {
           count: Number(row.count),
         })),
       },
+    };
+  }
+
+  private async loadVisibleUserCounts(
+    userId: string,
+    includePrivate: boolean,
+  ) {
+    const acceptedWhere: Prisma.SubmissionWhereInput = {
+      userId,
+      verdict: SubmissionVerdict.ACCEPTED,
+      ...(includePrivate
+        ? {}
+        : {
+            problem: {
+              visibility: ProblemVisibility.PUBLIC,
+            },
+          }),
+    };
+    const submissionWhere: Prisma.SubmissionWhereInput = {
+      userId,
+      ...(includePrivate
+        ? {}
+        : {
+            problem: {
+              visibility: ProblemVisibility.PUBLIC,
+            },
+          }),
+    };
+
+    const [submissionCount, acceptedCount, solvedProblems] = await Promise.all([
+      this.prisma.submission.count({
+        where: submissionWhere,
+      }),
+      this.prisma.submission.count({
+        where: acceptedWhere,
+      }),
+      this.prisma.submission.findMany({
+        where: acceptedWhere,
+        distinct: ['problemId'],
+        select: {
+          problemId: true,
+        },
+      }),
+    ]);
+
+    return {
+      submissionCount,
+      acceptedCount,
+      solvedCount: solvedProblems.length,
     };
   }
 
@@ -829,14 +893,20 @@ export class UsersController {
 
   @Public()
   @Get('users/profile/:handle')
-  async getProfile(@Param('handle') handle: string) {
-    return this.usersService.getProfile(handle);
+  async getProfile(
+    @Param('handle') handle: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.usersService.getProfile(handle, user);
   }
 
   @Public()
   @Get('users/profile/:handle/stats')
-  async getProfileStats(@Param('handle') handle: string) {
-    return this.usersService.getProfileStats(handle);
+  async getProfileStats(
+    @Param('handle') handle: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.usersService.getProfileStats(handle, user);
   }
 
   @Public()
@@ -1044,24 +1114,27 @@ function serializePublicUser(user: {
   acceptedCount: number;
   submissionCount: number;
   createdAt: Date;
-  submissions: Array<{
-    id: string;
-    verdict: string;
-    score: number;
-    runtimeMs: number | null;
-    memoryKb: number | null;
-    submittedAt: Date;
-    problem: {
-      number: number;
-      title: string;
-    };
-  }>;
 }) {
   const { avatarKey, ...rest } = user;
   return {
     ...rest,
     avatarUrl: buildAvatarUrl(user.handle, avatarKey),
   };
+}
+
+function canViewPrivateUserActivity(
+  profileUserId: string,
+  viewer?: AuthenticatedUser,
+) {
+  if (!viewer) {
+    return false;
+  }
+
+  return (
+    viewer.sub === profileUserId ||
+    viewer.role === UserRole.ADMIN ||
+    viewer.role === UserRole.MODERATOR
+  );
 }
 
 function buildAvatarUrl(handle: string, avatarKey: string | null) {

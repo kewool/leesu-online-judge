@@ -5,6 +5,8 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
   Param,
@@ -13,6 +15,7 @@ import {
   Query,
   UnauthorizedException,
 } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { Type } from 'class-transformer';
 import {
   JudgeStrategy,
@@ -46,6 +49,7 @@ import {
   type AuthenticatedUser,
 } from '../common/auth';
 import { MainPrismaService } from '../common/prisma.service';
+import { AppRedisService } from '../common/redis.service';
 import { StorageService } from '../common/storage.service';
 import {
   RANK_WEIGHT_EXPONENT,
@@ -250,6 +254,7 @@ class UpdateProblemDuelSettingsDto {
 export class ProblemsService {
   constructor(
     private readonly prisma: MainPrismaService,
+    private readonly redis: AppRedisService,
     private readonly storage: StorageService,
   ) {}
 
@@ -532,72 +537,80 @@ export class ProblemsService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    const latest = await this.prisma.problem.findFirst({
-      orderBy: {
-        number: 'desc',
-      },
-      select: {
-        number: true,
-      },
-    });
+    const lockKey = 'oj:problem-number:create-lock';
+    const lockToken = randomUUID();
 
-    const nextNumber = (latest?.number ?? 0) + 1;
-    const storage = resolveProblemStorage(nextNumber);
+    await this.acquireProblemCreateLock(lockKey, lockToken);
 
-    const problem = await this.prisma.problem.create({
-      data: {
-        number: nextNumber,
-        title: dto.title,
-        difficulty: null,
-        visibility: ProblemVisibility.DRAFT,
-        judgeDataStatus: ProblemJudgeDataStatus.EMPTY,
-        verificationStatus: ProblemVerificationStatus.PENDING,
-        judgeStrategy: dto.judgeStrategy,
-        summary: dto.summary,
-        statementMd: dto.statementMd,
-        inputSpecMd: dto.inputSpecMd,
-        outputSpecMd: dto.outputSpecMd,
-        constraintMd: dto.constraintMd,
-        constraints: dto.constraints ?? [],
-        examplesJson: normalizeExamples(dto.examples),
-        hintMd: dto.hintMd,
-        source: dto.source,
-        timeLimitMs: dto.timeLimitMs,
-        memoryLimitKb: dto.memoryLimitKb,
-        outputLimitKb: dto.outputLimitKb ?? 1024,
-        bundleManifestKey: storage.bundleManifestKey,
-        testcaseBundleKey: storage.testcaseBundleKey,
-        assetPrefix: storage.assetPrefix,
-        createdById: actor.sub,
-        tags: {
-          create: dto.tags.map((tag) => ({
-            tag: {
-              connectOrCreate: {
-                where: { slug: slugifyTag(tag) },
-                create: {
-                  slug: slugifyTag(tag),
-                  name: tag,
+    try {
+      const latest = await this.prisma.problem.findFirst({
+        orderBy: {
+          number: 'desc',
+        },
+        select: {
+          number: true,
+        },
+      });
+      const nextNumber = (latest?.number ?? 0) + 1;
+      const storage = resolveProblemStorage(nextNumber);
+
+      const problem = await this.prisma.problem.create({
+        data: {
+          number: nextNumber,
+          title: dto.title,
+          difficulty: null,
+          visibility: ProblemVisibility.DRAFT,
+          judgeDataStatus: ProblemJudgeDataStatus.EMPTY,
+          verificationStatus: ProblemVerificationStatus.PENDING,
+          judgeStrategy: dto.judgeStrategy,
+          summary: dto.summary,
+          statementMd: dto.statementMd,
+          inputSpecMd: dto.inputSpecMd,
+          outputSpecMd: dto.outputSpecMd,
+          constraintMd: dto.constraintMd,
+          constraints: dto.constraints ?? [],
+          examplesJson: normalizeExamples(dto.examples),
+          hintMd: dto.hintMd,
+          source: dto.source,
+          timeLimitMs: dto.timeLimitMs,
+          memoryLimitKb: dto.memoryLimitKb,
+          outputLimitKb: dto.outputLimitKb ?? 1024,
+          bundleManifestKey: storage.bundleManifestKey,
+          testcaseBundleKey: storage.testcaseBundleKey,
+          assetPrefix: storage.assetPrefix,
+          createdById: actor.sub,
+          tags: {
+            create: dto.tags.map((tag) => ({
+              tag: {
+                connectOrCreate: {
+                  where: { slug: slugifyTag(tag) },
+                  create: {
+                    slug: slugifyTag(tag),
+                    name: tag,
+                  },
                 },
               },
-            },
-          })),
-        },
-      },
-      include: {
-        createdBy: {
-          select: {
-            id: true,
-            handle: true,
-            displayName: true,
+            })),
           },
         },
-        tags: {
-          include: { tag: true },
+        include: {
+          createdBy: {
+            select: {
+              id: true,
+              handle: true,
+              displayName: true,
+            },
+          },
+          tags: {
+            include: { tag: true },
+          },
         },
-      },
-    });
+      });
 
-    return { problem: serializeProblem(problem, actor) };
+      return { problem: serializeProblem(problem, actor) };
+    } finally {
+      await this.redis.releaseLock(lockKey, lockToken);
+    }
   }
 
   async update(
@@ -1391,6 +1404,27 @@ export class ProblemsService {
     };
   }
 
+  private async acquireProblemCreateLock(
+    key: string,
+    token: string,
+  ): Promise<void> {
+    const startedAt = Date.now();
+
+    while (Date.now() - startedAt < 5000) {
+      const acquired = await this.redis.acquireLock(key, token, 30000);
+      if (acquired) {
+        return;
+      }
+
+      await delayProblemCreateLock(100);
+    }
+
+    throw new HttpException(
+      'Another problem creation request is already being processed. Please try again.',
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+  }
+
   private async getManageableProblem(
     problemNumber: number,
     actor: AuthenticatedUser | undefined,
@@ -1877,6 +1911,10 @@ function assertSupportedProblemVisibility(visibility: ProblemVisibility) {
       '문제는 비공개 초안 또는 공개만 사용할 수 있습니다.',
     );
   }
+}
+
+function delayProblemCreateLock(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 type JudgeEditorCase = {

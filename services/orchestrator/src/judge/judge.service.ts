@@ -7,6 +7,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import {
+  DuelMatchStatus,
   Prisma,
   ProblemJudgeDataStatus,
   ProblemVerificationStatus,
@@ -37,6 +38,8 @@ import {
   shouldAnalyzeSubmissionSimilarity,
   type SubmissionSimilarityProfile,
 } from './code-similarity';
+
+const DUEL_RATING_K = 32;
 
 type SubmissionJobData = {
   submissionId: string;
@@ -669,6 +672,13 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       if (submission.contestId) {
         await syncContestStats(tx, submission.contestId);
       }
+      if (aggregate.verdict === SubmissionVerdict.ACCEPTED) {
+        await finalizeAcceptedDuelMatches(
+          tx,
+          submission.problemId,
+          submission.userId,
+        );
+      }
 
       if (
         aggregate.verdict === SubmissionVerdict.ACCEPTED &&
@@ -808,6 +818,13 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       await syncUserAndProblemStats(tx, submission.userId, submission.problemId);
       if (submission.contestId) {
         await syncContestStats(tx, submission.contestId);
+      }
+      if (cachedSubmission.verdict === SubmissionVerdict.ACCEPTED) {
+        await finalizeAcceptedDuelMatches(
+          tx,
+          submission.problemId,
+          submission.userId,
+        );
       }
 
       if (
@@ -1352,6 +1369,127 @@ async function syncContestStats(
       },
     });
   }
+}
+
+async function finalizeAcceptedDuelMatches(
+  tx: Prisma.TransactionClient,
+  problemId: string,
+  userId: string,
+) {
+  const matches = await tx.duelMatch.findMany({
+    where: {
+      status: DuelMatchStatus.ACTIVE,
+      problemId,
+      OR: [{ playerAId: userId }, { playerBId: userId }],
+    },
+    select: {
+      id: true,
+      playerAId: true,
+      playerBId: true,
+      playerARatingBefore: true,
+      playerBRatingBefore: true,
+      drawRequestedByA: true,
+      drawRequestedByB: true,
+      startedAt: true,
+    },
+  });
+
+  for (const match of matches) {
+    const firstAccepted = await tx.submission.findFirst({
+      where: {
+        problemId,
+        userId: {
+          in: [match.playerAId, match.playerBId],
+        },
+        verdict: SubmissionVerdict.ACCEPTED,
+        submittedAt: {
+          gte: match.startedAt,
+        },
+        finishedAt: {
+          not: null,
+        },
+      },
+      orderBy: [{ finishedAt: 'asc' }, { submittedAt: 'asc' }],
+      select: {
+        userId: true,
+        finishedAt: true,
+      },
+    });
+
+    if (!firstAccepted) {
+      continue;
+    }
+
+    const winnerId = firstAccepted.userId;
+    const loserId =
+      winnerId === match.playerAId ? match.playerBId : match.playerAId;
+    const resultA = winnerId === match.playerAId ? 1 : 0;
+    const deltaA = calculateDuelDelta(
+      match.playerARatingBefore,
+      match.playerBRatingBefore,
+      resultA,
+    );
+    const deltaB = -deltaA;
+    const playerARatingAfter = match.playerARatingBefore + deltaA;
+    const playerBRatingAfter = match.playerBRatingBefore + deltaB;
+
+    const completion = await tx.duelMatch.updateMany({
+      where: {
+        id: match.id,
+        status: DuelMatchStatus.ACTIVE,
+      },
+      data: {
+        status: DuelMatchStatus.COMPLETED,
+        winnerId,
+        loserId,
+        isDraw: false,
+        playerARatingAfter,
+        playerBRatingAfter,
+        ratingDeltaA: deltaA,
+        ratingDeltaB: deltaB,
+        finishedAt: firstAccepted.finishedAt,
+      },
+    });
+
+    if (completion.count === 0) {
+      continue;
+    }
+
+    await tx.user.update({
+      where: { id: match.playerAId },
+      data: {
+        duelRating: playerARatingAfter,
+        duelWins: resultA === 1 ? { increment: 1 } : undefined,
+        duelLosses: resultA === 0 ? { increment: 1 } : undefined,
+      },
+    });
+
+    await tx.user.update({
+      where: { id: match.playerBId },
+      data: {
+        duelRating: playerBRatingAfter,
+        duelWins: resultA === 0 ? { increment: 1 } : undefined,
+        duelLosses: resultA === 1 ? { increment: 1 } : undefined,
+      },
+    });
+  }
+}
+
+function calculateDuelDelta(
+  ratingA: number,
+  ratingB: number,
+  actualScoreA: number,
+) {
+  const expectedA = 1 / (1 + Math.pow(10, (ratingB - ratingA) / 400));
+  const ratingGap = Math.abs(ratingA - ratingB);
+  const kFactor =
+    ratingGap >= 300
+      ? DUEL_RATING_K + 8
+      : ratingGap >= 150
+        ? DUEL_RATING_K + 4
+        : DUEL_RATING_K - 4;
+
+  return Math.round(kFactor * (actualScoreA - expectedA));
 }
 
 function hashSource(sourceCode: string) {
