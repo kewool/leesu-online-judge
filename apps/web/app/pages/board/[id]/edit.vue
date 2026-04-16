@@ -56,7 +56,6 @@ const form = reactive({
   boardSlug: '',
   title: '',
   contentMd: '',
-  problemNumber: null as number | null,
 })
 
 watchEffect(() => {
@@ -64,7 +63,6 @@ watchEffect(() => {
   form.boardSlug = post.value.board.slug
   form.title = post.value.title
   form.contentMd = post.value.contentMd
-  form.problemNumber = post.value.problem?.number ?? null
 })
 
 watchEffect(async () => {
@@ -86,7 +84,6 @@ async function handleSubmit() {
         boardSlug: form.boardSlug,
         title: form.title,
         contentMd: form.contentMd,
-        problemNumber: form.problemNumber,
       },
     })
     await navigateTo(`/board/${route.params.id}`)
@@ -124,18 +121,6 @@ async function handleSubmit() {
                   {{ board.title }}
                 </option>
               </select>
-            </div>
-
-            <div class="space-y-2">
-              <label for="problemNumber" class="text-sm font-medium">연결 문제 번호</label>
-              <input
-                id="problemNumber"
-                v-model.number="form.problemNumber"
-                type="number"
-                min="1"
-                class="ui-input"
-                placeholder="선택 사항"
-              />
             </div>
 
             <div class="space-y-2">

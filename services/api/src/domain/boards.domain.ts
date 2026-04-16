@@ -11,8 +11,14 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UnauthorizedException,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { randomUUID } from 'crypto';
+import type { Response } from 'express';
 import {
   BoardKind,
   BoardScope,
@@ -22,13 +28,15 @@ import {
   ProblemVisibility,
   UserRole,
 } from '@prisma/client';
-import { IsEnum, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsEnum, IsInt, IsOptional, IsString, Matches, MaxLength, Min } from 'class-validator';
 import { CurrentUser, Public, Roles, type AuthenticatedUser } from '../common/auth';
+import { apiConfig } from '../common/config';
 import { MainPrismaService } from '../common/prisma.service';
 import {
   getRestrictionErrorMessage,
   getRestrictionSnapshot,
 } from '../common/restrictions';
+import { StorageService } from '../common/storage.service';
 
 class CreateBoardDto {
   @IsString()
@@ -71,6 +79,11 @@ class CreatePostDto {
   @IsInt()
   @Min(1)
   problemNumber?: number | null;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-zA-Z0-9_-]{8,64}$/)
+  draftAssetKey?: string;
 }
 
 class UpdatePostDto {
@@ -98,9 +111,24 @@ class CreateCommentDto {
   contentMd!: string;
 }
 
+type UploadedImageFile = {
+  buffer: Buffer;
+  mimetype: string;
+  originalname: string;
+};
+
+type BoardDraftMigrationResult = {
+  contentMd: string;
+  sourceKeys: string[];
+  targetKeys: string[];
+};
+
 @Injectable()
 export class BoardsService {
-  constructor(private readonly prisma: MainPrismaService) {}
+  constructor(
+    private readonly prisma: MainPrismaService,
+    private readonly storage: StorageService,
+  ) {}
 
   async list(
     query: Record<string, string | undefined>,
@@ -449,46 +477,171 @@ export class BoardsService {
 
     const problem = await this.resolveProblem(dto.problemNumber ?? undefined, actor);
 
-    const post = await this.prisma.post.create({
-      data: {
-        boardId: board.id,
-        authorId: actor.sub,
-        problemId: problem?.id,
-        title: dto.title,
-        contentMd: dto.contentMd,
+    const include = {
+      board: {
+        select: {
+          slug: true,
+          title: true,
+          kind: true,
+        },
       },
-      include: {
-        board: {
-          select: {
-            slug: true,
-            title: true,
-            kind: true,
-          },
+      author: {
+        select: {
+          id: true,
+          handle: true,
+          displayName: true,
         },
-        author: {
-          select: {
-            id: true,
-            handle: true,
-            displayName: true,
-          },
+      },
+      problem: {
+        select: {
+          title: true,
+          number: true,
+          visibility: true,
+          createdById: true,
         },
-        problem: {
-          select: {
-            title: true,
-            number: true,
-            visibility: true,
-            createdById: true,
-          },
+      },
+      _count: {
+        select: {
+          comments: true,
         },
-        _count: {
-          select: {
-            comments: true,
-          },
+      },
+    } satisfies Prisma.PostInclude;
+
+    let postId: string | null = null;
+    let migratedDraftAssets: BoardDraftMigrationResult | null = null;
+    let post;
+
+    try {
+      post = await this.prisma.post.create({
+        data: {
+          boardId: board.id,
+          authorId: actor.sub,
+          problemId: problem?.id,
+          title: dto.title,
+          contentMd: dto.contentMd,
         },
+        include,
+      });
+      postId = post.id;
+
+      if (dto.draftAssetKey) {
+        migratedDraftAssets = await this.migrateDraftAssetsForCreate(
+          post.id,
+          actor.sub,
+          dto.draftAssetKey,
+          dto.contentMd,
+        );
+
+        if (migratedDraftAssets) {
+          post = await this.prisma.post.update({
+            where: { id: post.id },
+            data: {
+              contentMd: migratedDraftAssets.contentMd,
+            },
+            include,
+          });
+        }
+      }
+    } catch (error) {
+      if (migratedDraftAssets) {
+        await Promise.all(
+          migratedDraftAssets.targetKeys.map((targetKey) =>
+            this.storage.deleteProblemObject(targetKey).catch(() => undefined),
+          ),
+        );
+      }
+
+      if (postId) {
+        await this.prisma.post.delete({ where: { id: postId } }).catch(() => undefined);
+      }
+
+      throw error;
+    }
+
+    if (migratedDraftAssets) {
+      await Promise.all(
+        migratedDraftAssets.sourceKeys.map((sourceKey) =>
+          this.storage.deleteProblemObject(sourceKey).catch(() => undefined),
+        ),
+      );
+    }
+
+    return { post: serializePost(post, undefined, actor) };
+  }
+
+  async uploadDraftAsset(
+    draftKey: string,
+    actor: AuthenticatedUser | undefined,
+    file: UploadedImageFile | undefined,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    assertBoardDraftAssetKey(draftKey);
+
+    if (!file) {
+      throw new BadRequestException('Image file is required.');
+    }
+
+    const contentType = normalizeBoardAssetContentType(file.mimetype);
+    if (!contentType) {
+      throw new BadRequestException(
+        'Only PNG, JPG, WEBP, GIF, and AVIF images are allowed.',
+      );
+    }
+
+    const fileName = buildBoardAssetFileName(file.originalname, contentType);
+    const storage = resolveBoardDraftAssetStorage(actor.sub, draftKey);
+    const assetKey = `${storage.assetPrefix}/${fileName}`;
+
+    await this.storage.putProblemBuffer(assetKey, file.buffer, contentType);
+
+    const url = buildBoardDraftAssetUrl(draftKey, fileName);
+    return {
+      asset: {
+        fileName,
+        url,
+        markdown: `![${buildBoardAssetAltText(file.originalname)}](${url})`,
+      },
+    };
+  }
+
+  async getDraftAsset(
+    draftKey: string,
+    fileName: string,
+    actor: AuthenticatedUser | undefined,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    assertBoardDraftAssetKey(draftKey);
+    const storage = resolveBoardDraftAssetStorage(actor.sub, draftKey);
+    return this.storage.getProblemObject(`${storage.assetPrefix}/${fileName}`);
+  }
+
+  async getPostAsset(
+    postId: string,
+    fileName: string,
+    user?: AuthenticatedUser,
+  ) {
+    const post = await this.prisma.post.findFirst({
+      where: {
+        id: postId,
+        board: buildBoardReadWhere(user),
+      },
+      select: {
+        id: true,
       },
     });
 
-    return { post: serializePost(post, undefined, actor) };
+    if (!post) {
+      throw new NotFoundException('Post does not exist.');
+    }
+
+    const storage = resolvePostAssetStorage(post.id);
+    return this.storage.getProblemObject(`${storage.assetPrefix}/${fileName}`);
   }
 
   async getPost(id: string, user?: AuthenticatedUser) {
@@ -760,6 +913,47 @@ export class BoardsService {
     return { deleted: true };
   }
 
+  private async migrateDraftAssetsForCreate(
+    postId: string,
+    userId: string,
+    draftKey: string,
+    contentMd: string,
+  ) {
+    assertBoardDraftAssetKey(draftKey);
+
+    const fileNames = extractBoardDraftAssetFileNames([contentMd], draftKey);
+    if (fileNames.length === 0) {
+      return null;
+    }
+
+    const sourceStorage = resolveBoardDraftAssetStorage(userId, draftKey);
+    const targetStorage = resolvePostAssetStorage(postId);
+    const replacements = new Map<string, string>();
+    const sourceKeys: string[] = [];
+    const targetKeys: string[] = [];
+
+    for (const fileName of fileNames) {
+      const sourceKey = `${sourceStorage.assetPrefix}/${fileName}`;
+      const targetKey = `${targetStorage.assetPrefix}/${fileName}`;
+      const object = await this.storage.getProblemObject(sourceKey);
+
+      await this.storage.putProblemBuffer(targetKey, object.body, object.contentType);
+
+      replacements.set(
+        buildBoardDraftAssetUrl(draftKey, fileName),
+        buildPostAssetUrl(postId, fileName),
+      );
+      sourceKeys.push(sourceKey);
+      targetKeys.push(targetKey);
+    }
+
+    return {
+      contentMd: replaceBoardDraftAssetUrls(contentMd, replacements),
+      sourceKeys,
+      targetKeys,
+    };
+  }
+
   private async resolveProblem(
     problemNumber: number | undefined,
     actor: AuthenticatedUser,
@@ -941,6 +1135,51 @@ export class BoardsController {
     @Body() dto: CreatePostDto,
   ) {
     return this.boardsService.createPost(slug, user, dto);
+  }
+
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 8 * 1024 * 1024,
+      },
+    }),
+  )
+  @Post('board-drafts/:draftKey/assets')
+  async uploadDraftAsset(
+    @Param('draftKey') draftKey: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @UploadedFile() file: UploadedImageFile | undefined,
+  ) {
+    return this.boardsService.uploadDraftAsset(draftKey, user, file);
+  }
+
+  @Get('board-drafts/:draftKey/assets/:filename')
+  async getDraftAsset(
+    @Param('draftKey') draftKey: string,
+    @Param('filename') fileName: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Res() response: Response,
+  ) {
+    const asset = await this.boardsService.getDraftAsset(draftKey, fileName, user);
+    response.setHeader('Content-Type', asset.contentType);
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    response.send(asset.body);
+  }
+
+  @Public()
+  @Get('posts/:id/assets/:filename')
+  async getPostAsset(
+    @Param('id') id: string,
+    @Param('filename') fileName: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Res() response: Response,
+  ) {
+    const asset = await this.boardsService.getPostAsset(id, fileName, user);
+    response.setHeader('Content-Type', asset.contentType);
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    response.send(asset.body);
   }
 
   @Post('posts/:id/comments')
@@ -1292,4 +1531,126 @@ function serializeComment(comment: {
     updatedAt: comment.updatedAt,
     author: comment.author,
   };
+}
+
+function resolvePostAssetStorage(postId: string) {
+  return {
+    assetPrefix: `assets/boards/posts/${postId}`,
+  };
+}
+
+function resolveBoardDraftAssetStorage(userId: string, draftKey: string) {
+  return {
+    assetPrefix: `assets/board-drafts/${userId}/${draftKey}`,
+  };
+}
+
+function normalizeBoardAssetContentType(mimeType: string) {
+  if (mimeType === 'image/png') {
+    return 'image/png';
+  }
+
+  if (mimeType === 'image/jpeg' || mimeType === 'image/jpg') {
+    return 'image/jpeg';
+  }
+
+  if (mimeType === 'image/webp') {
+    return 'image/webp';
+  }
+
+  if (mimeType === 'image/gif') {
+    return 'image/gif';
+  }
+
+  if (mimeType === 'image/avif') {
+    return 'image/avif';
+  }
+
+  return null;
+}
+
+function buildBoardAssetFileName(originalName: string, contentType: string) {
+  const extension = getBoardAssetExtension(contentType);
+  const baseName = originalName.replace(/\.[^.]+$/, '');
+  const slug = baseName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  const prefix = slug || 'image';
+  return `${Date.now()}-${randomUUID().slice(0, 8)}-${prefix}.${extension}`;
+}
+
+function buildBoardAssetAltText(originalName: string) {
+  const value = originalName.replace(/\.[^.]+$/, '').trim();
+  return value || 'image';
+}
+
+function getBoardAssetExtension(contentType: string) {
+  if (contentType === 'image/png') {
+    return 'png';
+  }
+
+  if (contentType === 'image/webp') {
+    return 'webp';
+  }
+
+  if (contentType === 'image/gif') {
+    return 'gif';
+  }
+
+  if (contentType === 'image/avif') {
+    return 'avif';
+  }
+
+  return 'jpg';
+}
+
+function buildPostAssetUrl(postId: string, fileName: string) {
+  const baseUrl = apiConfig.urls.api.replace(/\/$/, '');
+  return `${baseUrl}/posts/${encodeURIComponent(postId)}/assets/${encodeURIComponent(fileName)}`;
+}
+
+function buildBoardDraftAssetUrl(draftKey: string, fileName: string) {
+  const baseUrl = apiConfig.urls.api.replace(/\/$/, '');
+  return `${baseUrl}/board-drafts/${encodeURIComponent(draftKey)}/assets/${encodeURIComponent(fileName)}`;
+}
+
+function assertBoardDraftAssetKey(draftKey: string) {
+  if (!/^[a-zA-Z0-9_-]{8,64}$/.test(draftKey)) {
+    throw new BadRequestException('Invalid draft asset key.');
+  }
+}
+
+function extractBoardDraftAssetFileNames(values: string[], draftKey: string) {
+  const prefix = escapeRegExp(buildBoardDraftAssetUrl(draftKey, ''));
+  const pattern = new RegExp(`${prefix}([^\\s)\"]+)`, 'g');
+  const fileNames = new Set<string>();
+
+  for (const value of values) {
+    let match: RegExpExecArray | null = null;
+    while ((match = pattern.exec(value)) !== null) {
+      fileNames.add(decodeURIComponent(match[1] ?? ''));
+    }
+  }
+
+  return [...fileNames];
+}
+
+function replaceBoardDraftAssetUrls(
+  value: string,
+  replacements: Map<string, string>,
+) {
+  let nextValue = value;
+
+  for (const [source, target] of replacements.entries()) {
+    nextValue = nextValue.split(source).join(target);
+  }
+
+  return nextValue;
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

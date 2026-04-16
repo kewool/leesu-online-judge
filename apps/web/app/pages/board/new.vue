@@ -52,15 +52,25 @@ const backLabel = computed(() =>
     ? text('토론으로 돌아가기', 'Back to discussion')
     : text('게시판으로 돌아가기', 'Back to board'),
 )
+const linkedProblemNumber = computed(() =>
+  isProblemDiscussionEntry.value ? originProblemNumber : null,
+)
 
 const form = reactive({
   boardSlug: '',
   title: '',
   contentMd: '',
-  problemNumber: initialProblemNumber as number | null,
 })
 
+const selectedBoard = computed(
+  () => boards.value.find((board: any) => board.slug === form.boardSlug) ?? null,
+)
 const isSaving = ref(false)
+const errorMessage = ref('')
+const draftAssetKey = ref(
+  globalThis.crypto?.randomUUID?.() ??
+    `board-draft-${Math.random().toString(36).slice(2, 14)}`,
+)
 
 watchEffect(() => {
   if (form.boardSlug && boards.value.some((board: any) => board.slug === form.boardSlug)) {
@@ -72,9 +82,22 @@ watchEffect(() => {
   }
 })
 
+async function handleUploadImage(file: File) {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const response = await useApi<any>(`/board-drafts/${draftAssetKey.value}/assets`, {
+    method: 'POST',
+    body: formData,
+  })
+
+  return response.asset.markdown as string
+}
+
 async function handleSubmit() {
   if (!form.boardSlug || !form.title.trim() || !form.contentMd.trim()) return
 
+  errorMessage.value = ''
   isSaving.value = true
   try {
     const response = await useApi<any>(`/boards/${form.boardSlug}/posts`, {
@@ -82,10 +105,14 @@ async function handleSubmit() {
       body: {
         title: form.title,
         contentMd: form.contentMd,
-        problemNumber: form.problemNumber || undefined,
+        problemNumber: linkedProblemNumber.value ?? undefined,
+        draftAssetKey: draftAssetKey.value,
       },
     })
     await navigateTo(`/board/${response.post.id}`)
+  } catch (error: any) {
+    errorMessage.value =
+      error?.data?.message ?? text('글을 작성하지 못했습니다.', 'Failed to publish the post.')
   } finally {
     isSaving.value = false
   }
@@ -96,7 +123,7 @@ async function handleSubmit() {
   <div class="min-h-screen bg-background">
     <AppHeader />
 
-    <main class="mx-auto max-w-3xl px-4 py-8">
+    <main class="mx-auto max-w-4xl px-4 py-8">
       <NuxtLink
         :to="backHref"
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
@@ -105,72 +132,87 @@ async function handleSubmit() {
         {{ backLabel }}
       </NuxtLink>
 
-      <div class="ui-card">
-        <div class="ui-card-header">
-          <div class="ui-card-title">{{ text('글 작성', 'Write post') }}</div>
-          <div class="ui-card-description">{{ text('토론글, 질문, 팁을 작성할 수 있습니다.', 'Write discussion posts, questions, and tips.') }}</div>
+      <section class="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+        <div class="border-b border-border/80 bg-muted/20 px-6 py-6 sm:px-8">
+          <h1 class="text-2xl font-semibold tracking-tight text-foreground">
+            {{ text('글 작성', 'Write post') }}
+          </h1>
+          <p class="mt-2 text-sm text-muted-foreground">
+            {{ text('토론, 질문, 팁을 작성할 수 있습니다.', 'Write discussion posts, questions, and tips.') }}
+          </p>
         </div>
 
-        <div class="ui-card-content">
-          <form class="space-y-6" @submit.prevent="handleSubmit">
+        <form class="space-y-8 px-6 py-6 sm:px-8 sm:py-8" @submit.prevent="handleSubmit">
+          <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
             <div class="space-y-2">
               <label for="boardSlug" class="text-sm font-medium">{{ text('게시판', 'Board') }}</label>
-              <select id="boardSlug" v-model="form.boardSlug" class="ui-select">
+              <select id="boardSlug" v-model="form.boardSlug" class="ui-select h-11">
                 <option v-for="board in boards" :key="board.slug" :value="board.slug">
                   {{ board.title }}
                 </option>
               </select>
+              <p v-if="selectedBoard?.description" class="text-sm text-muted-foreground">
+                {{ selectedBoard.description }}
+              </p>
             </div>
 
-            <div class="space-y-2">
-              <label for="problemNumber" class="text-sm font-medium">{{ text('연결 문제 번호', 'Linked problem number') }}</label>
-              <input
-                id="problemNumber"
-                v-model.number="form.problemNumber"
-                type="number"
-                min="1"
-                class="ui-input"
-                :placeholder="text('선택 사항', 'Optional')"
-              />
+            <div
+              v-if="linkedProblemNumber"
+              class="rounded-xl border border-border bg-muted/30 p-4"
+            >
+              <div class="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+                {{ text('연결 문제', 'Linked problem') }}
+              </div>
+              <div class="mt-3 flex items-center gap-2">
+                <span class="inline-flex items-center rounded-full border border-border bg-background px-2.5 py-1 text-xs font-semibold text-foreground">
+                  #{{ linkedProblemNumber }}
+                </span>
+                <span class="text-sm font-medium text-foreground">
+                  {{ text('문제 토론에서 작성 중', 'Posting from problem discussion') }}
+                </span>
+              </div>
             </div>
+          </div>
 
-            <div class="space-y-2">
-              <label for="title" class="text-sm font-medium">{{ text('제목', 'Title') }}</label>
-              <input
-                id="title"
-                v-model="form.title"
-                class="ui-input"
-                :placeholder="text('제목을 입력하세요', 'Enter a title')"
-                required
-              />
-            </div>
+          <div class="space-y-2">
+            <label for="title" class="text-sm font-medium">{{ text('제목', 'Title') }}</label>
+            <input
+              id="title"
+              v-model="form.title"
+              class="ui-input h-11"
+              :placeholder="text('제목을 입력하세요', 'Enter a title')"
+              required
+            />
+          </div>
 
-            <div class="space-y-2">
-              <label for="contentMd" class="text-sm font-medium">{{ text('내용', 'Content') }}</label>
-              <textarea
-                id="contentMd"
-                v-model="form.contentMd"
-                class="ui-textarea min-h-[200px]"
-                :placeholder="text('내용을 작성하세요', 'Write your content')"
-                required
-              />
-            </div>
+          <MarkdownEditorField
+            id="contentMd"
+            v-model="form.contentMd"
+            :label="text('내용', 'Content')"
+            :placeholder="text('내용을 작성하세요', 'Write your content')"
+            min-height-class="min-h-[320px]"
+            :required="true"
+            :upload-image="handleUploadImage"
+          />
 
-            <div class="flex flex-col gap-3 sm:flex-row sm:gap-4">
-              <button
-                type="submit"
-                class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
-                :disabled="isSaving || !form.title.trim() || !form.contentMd.trim()"
-              >
-                {{ isSaving ? text('게시 중...', 'Posting...') : text('게시하기', 'Publish') }}
-              </button>
-              <NuxtLink :to="backHref" class="ui-button ui-button-outline ui-button-size-default w-full sm:w-auto">
-                {{ text('취소', 'Cancel') }}
-              </NuxtLink>
-            </div>
-          </form>
-        </div>
-      </div>
+          <div v-if="errorMessage" class="ui-alert ui-alert-destructive">
+            {{ errorMessage }}
+          </div>
+
+          <div class="flex flex-col gap-3 border-t border-border/80 pt-6 sm:flex-row sm:justify-end">
+            <NuxtLink :to="backHref" class="ui-button ui-button-outline ui-button-size-default w-full sm:w-auto">
+              {{ text('취소', 'Cancel') }}
+            </NuxtLink>
+            <button
+              type="submit"
+              class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
+              :disabled="isSaving || !form.title.trim() || !form.contentMd.trim()"
+            >
+              {{ isSaving ? text('게시 중...', 'Posting...') : text('게시하기', 'Publish') }}
+            </button>
+          </div>
+        </form>
+      </section>
     </main>
   </div>
 </template>
