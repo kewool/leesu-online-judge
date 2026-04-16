@@ -38,6 +38,20 @@ const initialProblemNumber =
   typeof route.query.problemNumber === 'string' && /^\d+$/.test(route.query.problemNumber)
     ? Number(route.query.problemNumber)
     : null
+const originProblemNumber = initialProblemNumber
+const isProblemDiscussionEntry = computed(
+  () => route.query.from === 'problem-discussion' && originProblemNumber !== null,
+)
+const backHref = computed(() =>
+  isProblemDiscussionEntry.value
+    ? `/problems/${originProblemNumber}?tab=discussion`
+    : '/board',
+)
+const backLabel = computed(() =>
+  isProblemDiscussionEntry.value
+    ? text('토론으로 돌아가기', 'Back to discussion')
+    : text('게시판으로 돌아가기', 'Back to board'),
+)
 
 const form = reactive({
   boardSlug: '',
@@ -84,11 +98,11 @@ async function handleSubmit() {
 
     <main class="mx-auto max-w-3xl px-4 py-8">
       <NuxtLink
-        to="/board"
+        :to="backHref"
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft class="h-4 w-4" />
-        {{ text('게시판으로 돌아가기', 'Back to board') }}
+        {{ backLabel }}
       </NuxtLink>
 
       <div class="ui-card">
@@ -150,7 +164,7 @@ async function handleSubmit() {
               >
                 {{ isSaving ? text('게시 중...', 'Posting...') : text('게시하기', 'Publish') }}
               </button>
-              <NuxtLink to="/board" class="ui-button ui-button-outline ui-button-size-default w-full sm:w-auto">
+              <NuxtLink :to="backHref" class="ui-button ui-button-outline ui-button-size-default w-full sm:w-auto">
                 {{ text('취소', 'Cancel') }}
               </NuxtLink>
             </div>

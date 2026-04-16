@@ -7,6 +7,7 @@ definePageMeta({
 })
 
 const route = useRoute()
+const router = useRouter()
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const {
@@ -63,7 +64,23 @@ const noteBundle = user.value
     )
   : { data: ref(null), refresh: async () => undefined }
 
-const activeTab = ref<'description' | 'submissions' | 'shortcode' | 'discussion' | 'note'>('description')
+const problemTabs = ['description', 'submissions', 'shortcode', 'discussion', 'note'] as const
+type ProblemTab = (typeof problemTabs)[number]
+
+function normalizeProblemTab(value: unknown): ProblemTab {
+  const tab = typeof value === 'string' ? value : ''
+  if (!problemTabs.includes(tab as ProblemTab)) {
+    return 'description'
+  }
+
+  if (tab === 'note' && !user.value) {
+    return 'description'
+  }
+
+  return tab as ProblemTab
+}
+
+const activeTab = ref<ProblemTab>(normalizeProblemTab(route.query.tab))
 const problem = computed(() => problemData.value?.problem)
 const submissions = computed(() => submissionsData.value?.items ?? [])
 const submissionsPagination = computed(
@@ -107,6 +124,31 @@ const statementHtml = computed(() => useMarkdown(problem.value?.description ?? p
 const inputHtml = computed(() => useMarkdown(problem.value?.inputDescription ?? problem.value?.inputSpecMd ?? ''))
 const outputHtml = computed(() => useMarkdown(problem.value?.outputDescription ?? problem.value?.outputSpecMd ?? ''))
 const constraintHtml = computed(() => useMarkdown(problem.value?.constraintMd ?? ''))
+
+watch(
+  () => route.query.tab,
+  (tab) => {
+    const normalized = normalizeProblemTab(tab)
+    if (activeTab.value !== normalized) {
+      activeTab.value = normalized
+    }
+  },
+  { immediate: true },
+)
+
+watch(activeTab, async (tab) => {
+  const current = typeof route.query.tab === 'string' ? route.query.tab : undefined
+  if (current === tab) {
+    return
+  }
+
+  await router.replace({
+    query: {
+      ...route.query,
+      tab,
+    },
+  })
+})
 
 function handleDifficultyVoteUpdated(updatedProblem: any) {
   problemData.value = {
@@ -565,7 +607,7 @@ async function deleteNote() {
           <h3 class="font-semibold">{{ text('토론', 'Discussion') }}</h3>
           <NuxtLink
             v-if="user"
-            :to="`/board/new?problemNumber=${problem.number}`"
+            :to="`/board/new?problemNumber=${problem.number}&from=problem-discussion`"
             class="ui-button ui-button-outline ui-button-size-sm w-full sm:w-auto"
           >
             <MessageSquare class="h-4 w-4" />
