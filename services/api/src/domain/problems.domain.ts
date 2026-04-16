@@ -1312,6 +1312,20 @@ export class ProblemsService {
             displayName: true,
           },
         },
+        ...(user
+          ? {
+              submissions: {
+                where: {
+                  userId: user.sub,
+                  verdict: SubmissionVerdict.ACCEPTED,
+                },
+                select: {
+                  id: true,
+                },
+                take: 1,
+              },
+            }
+          : {}),
         tags: {
           include: { tag: true },
         },

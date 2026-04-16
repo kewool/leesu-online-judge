@@ -36,6 +36,8 @@ const MATCH_WINDOW_STEP_SECONDS = 30;
 const MATCH_WINDOW_MAX = 700;
 const MATCH_CANDIDATE_SLICE = 20;
 const FORCED_MATCH_WAIT_SECONDS = 60;
+const UNRATED_DUEL_DIFFICULTY_SNAPSHOT = -1;
+const UNRATED_DUEL_PROBLEM_SCORE = getProblemScoring(0).problemScore ?? 100;
 
 @Injectable()
 export class DuelsService {
@@ -399,7 +401,8 @@ export class DuelsService {
               playerBStandardScore: candidate.standardScoreSnapshot,
               playerARatingBefore: queueEntry.duelRatingSnapshot,
               playerBRatingBefore: candidate.duelRatingSnapshot,
-              problemDifficultySnapshot: problem.difficulty,
+              problemDifficultySnapshot:
+                problem.difficulty ?? UNRATED_DUEL_DIFFICULTY_SNAPSHOT,
               problemScoreSnapshot: problem.problemScore,
             },
           });
@@ -841,33 +844,24 @@ async function pickProblemForMatch(
       visibility: ProblemVisibility.PUBLIC,
       judgeDataStatus: ProblemJudgeDataStatus.READY,
       verificationStatus: ProblemVerificationStatus.VERIFIED,
-      difficulty: {
-        not: null,
-      },
-      NOT: [
-        {
-          submissions: {
-            some: {
-              userId: payload.playerAId,
-              verdict: SubmissionVerdict.ACCEPTED,
-            },
-          },
-        },
-        {
-          submissions: {
-            some: {
-              userId: payload.playerBId,
-              verdict: SubmissionVerdict.ACCEPTED,
-            },
-          },
-        },
-      ],
     },
     select: {
       id: true,
       number: true,
       title: true,
       difficulty: true,
+      submissions: {
+        where: {
+          verdict: SubmissionVerdict.ACCEPTED,
+          userId: {
+            in: [payload.playerAId, payload.playerBId],
+          },
+        },
+        select: {
+          userId: true,
+        },
+        take: 1,
+      },
     },
   });
 
@@ -878,21 +872,30 @@ async function pickProblemForMatch(
   const rankedCandidates = problems
     .flatMap((problem) => {
       const scoring = getProblemScoring(problem.difficulty);
-
-      if (problem.difficulty === null || scoring.problemScore === null) {
-        return [];
-      }
+      const problemScore = scoring.problemScore ?? UNRATED_DUEL_PROBLEM_SCORE;
+      const alreadySolved = problem.submissions.length > 0;
+      const isHigherThanTarget = problemScore > targetProblemScore;
 
       return [
         {
           ...problem,
           difficulty: problem.difficulty,
-          problemScore: scoring.problemScore,
-          distance: Math.abs(scoring.problemScore - targetProblemScore),
+          problemScore,
+          alreadySolved,
+          isHigherThanTarget,
+          distance: Math.abs(problemScore - targetProblemScore),
         },
       ];
     })
     .sort((left, right) => {
+      if (left.alreadySolved !== right.alreadySolved) {
+        return Number(left.alreadySolved) - Number(right.alreadySolved);
+      }
+
+      if (left.isHigherThanTarget !== right.isHigherThanTarget) {
+        return Number(left.isHigherThanTarget) - Number(right.isHigherThanTarget);
+      }
+
       if (left.distance !== right.distance) {
         return left.distance - right.distance;
       }

@@ -5,7 +5,7 @@ definePageMeta({ titleText: { ko: '1vs1', en: '1vs1' } })
 
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
-const { getTierClass, formatDateTime } = useUi()
+const { getTierClass, hasProblemTier, formatDateTime } = useUi()
 
 await fetchMe()
 
@@ -23,6 +23,8 @@ const recentMatches = computed(() => state.value?.recentMatches ?? [])
 
 const isMutating = ref(false)
 let pollTimer: ReturnType<typeof setInterval> | null = null
+const nowMs = ref(Date.now())
+let elapsedTimer: ReturnType<typeof setInterval> | null = null
 
 function clearPoll() {
   if (!pollTimer) return
@@ -30,14 +32,25 @@ function clearPoll() {
   pollTimer = null
 }
 
+function clearElapsedTimer() {
+  if (!elapsedTimer) return
+  clearInterval(elapsedTimer)
+  elapsedTimer = null
+}
+
 function syncPolling() {
   if (!import.meta.client) return
   clearPoll()
+  clearElapsedTimer()
 
   if (queueEntry.value || activeMatch.value) {
+    nowMs.value = Date.now()
     pollTimer = setInterval(() => {
       refresh()
     }, 5000)
+    elapsedTimer = setInterval(() => {
+      nowMs.value = Date.now()
+    }, 1000)
   }
 }
 
@@ -47,6 +60,7 @@ watch([queueEntry, activeMatch], () => {
 
 onBeforeUnmount(() => {
   clearPoll()
+  clearElapsedTimer()
 })
 
 async function runAction(action: () => Promise<unknown>) {
@@ -89,6 +103,34 @@ function getRecentResultClass(match: any) {
   if (match.didWin) return 'bg-green-500/10 text-green-600 border-green-500/20'
   if (match.didLose) return 'bg-red-500/10 text-red-600 border-red-500/20'
   return 'bg-muted text-muted-foreground border-border'
+}
+
+function formatElapsedFrom(value?: string | Date | null) {
+  if (!value) {
+    return '-'
+  }
+
+  const diffMs = Math.max(0, nowMs.value - new Date(value).getTime())
+  const totalSeconds = Math.floor(diffMs / 1000)
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+
+  if (hours > 0) {
+    return text('{hours}시간 {minutes}분', '{hours}h {minutes}m', {
+      hours,
+      minutes,
+    })
+  }
+
+  if (minutes > 0) {
+    return text('{minutes}분 {seconds}초', '{minutes}m {seconds}s', {
+      minutes,
+      seconds,
+    })
+  }
+
+  return text('{seconds}초', '{seconds}s', { seconds })
 }
 </script>
 
@@ -168,6 +210,9 @@ function getRecentResultClass(match: any) {
                   {{ text('시작', 'Started') }}: {{ formatDateTime(activeMatch.startedAt) }}
                 </div>
                 <div class="text-sm text-muted-foreground">
+                  {{ text('진행 시간', 'Elapsed') }}: {{ formatElapsedFrom(activeMatch.startedAt) }}
+                </div>
+                <div class="text-sm text-muted-foreground">
                   {{ text('무승부 상태', 'Draw status') }}:
                   <span class="text-foreground">
                     {{ activeMatch.drawRequestedByMe ? text('내 신청 완료', 'Requested by me') : text('내 신청 없음', 'Not requested by me') }}
@@ -183,12 +228,13 @@ function getRecentResultClass(match: any) {
               <div class="space-y-2">
                 <p class="font-medium">{{ text('매칭 대기 중', 'Waiting for a match') }}</p>
                 <p class="text-sm text-muted-foreground">{{ text('대기 시작', 'Queued at') }}: {{ formatDateTime(queueEntry.joinedAt) }}</p>
+                <p class="text-sm text-muted-foreground">{{ text('대기 시간', 'Elapsed') }}: {{ formatElapsedFrom(queueEntry.joinedAt) }}</p>
               </div>
             </template>
             <template v-else>
               <div class="space-y-2">
                 <p class="font-medium">{{ text('현재 진행 중인 매치가 없습니다.', 'There is no active match right now.') }}</p>
-                <p class="text-sm text-muted-foreground">{{ text('이미 푼 문제는 매칭 대상에서 제외됩니다.', 'Problems you have already solved are excluded from matchmaking.') }}</p>
+                <p class="text-sm text-muted-foreground">{{ text('가능하면 아직 풀지 않은 문제를 우선 배정합니다.', 'Unsolved problems are preferred whenever possible.') }}</p>
               </div>
             </template>
           </div>
@@ -199,7 +245,10 @@ function getRecentResultClass(match: any) {
         <div class="ui-card-header">
           <div class="ui-card-title flex items-center justify-between gap-3">
             <span>{{ text('진행 중 매치', 'Active match') }}</span>
-            <span :class="['ui-badge ui-badge-outline', getTierClass(activeMatch.problem.problemTier)]">
+            <span
+              v-if="hasProblemTier(activeMatch.problem.problemTier)"
+              :class="['ui-badge ui-badge-outline', getTierClass(activeMatch.problem.problemTier)]"
+            >
               {{ activeMatch.problem.problemTier }}
             </span>
           </div>
@@ -257,7 +306,8 @@ function getRecentResultClass(match: any) {
         </div>
         <div class="ui-card-content flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="text-sm text-muted-foreground">
-            {{ text('매칭을 찾는 동안 페이지를 닫아도 다시 들어오면 상태가 이어집니다.', 'You can leave the page and return later while matchmaking continues.') }}
+            <div>{{ text('매칭을 찾는 동안 페이지를 닫아도 다시 들어오면 상태가 이어집니다.', 'You can leave the page and return later while matchmaking continues.') }}</div>
+            <div class="mt-1">{{ text('현재 대기 시간', 'Current wait') }}: {{ formatElapsedFrom(queueEntry.joinedAt) }}</div>
           </div>
           <button
             type="button"
@@ -276,7 +326,7 @@ function getRecentResultClass(match: any) {
         </div>
         <div class="ui-card-content flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="text-sm text-muted-foreground">
-            {{ text('내 점수대에 맞는 아직 풀지 않은 공개 문제 하나로 매칭됩니다.', 'You will be matched on one unsolved public problem near your score range.') }}
+            {{ text('두 사람 평균 점수대 문제를 우선 고르고, 없으면 더 쉬운 문제나 이미 푼 문제까지 순서대로 사용합니다.', 'The system first targets a problem near your average rating, then falls back to easier or previously solved problems if needed.') }}
           </div>
           <button
             type="button"

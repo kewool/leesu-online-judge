@@ -140,6 +140,10 @@ function normalizeDifficulty(difficulty?: number | null) {
     ? Math.trunc(difficulty as number)
     : 0;
 
+  if (numericDifficulty < 0) {
+    return null;
+  }
+
   return Math.min(
     Math.max(numericDifficulty, 0),
     problemTierDefinitions.length - 1,
