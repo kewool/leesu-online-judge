@@ -9,6 +9,7 @@ const props = defineProps<{
   voteCount: number
   initialVote?: number | null
   canVote: boolean
+  maxVoteIndex?: number | null
 }>()
 
 const emit = defineEmits<{
@@ -21,11 +22,29 @@ const selectedIndex = ref(0)
 const isSaving = ref(false)
 const message = ref('')
 
+const maxSelectableIndex = computed(() => {
+  if (!props.canVote) {
+    return problemTierScale.length - 1
+  }
+
+  const rawValue = props.maxVoteIndex ?? problemTierScale.length - 1
+  return Math.min(problemTierScale.length - 1, Math.max(0, rawValue))
+})
+
+const effectiveInitialVote = computed(() => {
+  const rawValue = props.initialVote ?? 0
+  return Math.min(maxSelectableIndex.value, Math.max(0, rawValue))
+})
+
 watchEffect(() => {
-  selectedIndex.value = props.initialVote ?? 0
+  selectedIndex.value = effectiveInitialVote.value
 })
 
 const selectedTier = computed(() => getProblemTierMeta(selectedIndex.value))
+const maxSelectableTier = computed(() => getProblemTierMeta(maxSelectableIndex.value))
+const isVoteRangeLimited = computed(
+  () => props.canVote && maxSelectableIndex.value < problemTierScale.length - 1,
+)
 const selectedTierDetail = computed(() => {
   const prefix = `${selectedTier.value.family} `
   return selectedTier.value.label.startsWith(prefix)
@@ -38,13 +57,21 @@ const hasChanged = computed(() => {
     return true
   }
 
-  return props.initialVote !== selectedIndex.value
+  return effectiveInitialVote.value !== selectedIndex.value
 })
 
 function move(delta: number) {
   selectedIndex.value = Math.min(
-    problemTierScale.length - 1,
+    maxSelectableIndex.value,
     Math.max(0, selectedIndex.value + delta),
+  )
+}
+
+function handleSliderInput(event: Event) {
+  const nextValue = Number((event.target as HTMLInputElement).value)
+  selectedIndex.value = Math.min(
+    maxSelectableIndex.value,
+    Math.max(0, Math.round(nextValue)),
   )
 }
 
@@ -123,25 +150,26 @@ async function submitVote() {
               <GripHorizontal class="h-4 w-4" />
             </div>
             <input
-              v-model.number="selectedIndex"
               type="range"
+              :value="selectedIndex"
               min="0"
-              max="28"
+              :max="maxSelectableIndex"
               step="1"
               class="h-2 w-full cursor-pointer accent-foreground"
               :disabled="!canVote || isSaving"
+              @input="handleSliderInput"
             />
             <div class="mt-2 flex items-center justify-between text-xs text-muted-foreground">
               <span>Bronze 5</span>
-              <span>Diamond 1</span>
-              <span>Zenith</span>
+              <span v-if="!isVoteRangeLimited">Diamond 1</span>
+              <span>{{ maxSelectableTier.label }}</span>
             </div>
           </div>
 
           <button
             type="button"
             class="ui-button ui-button-outline ui-button-size-sm"
-            :disabled="!canVote || isSaving || selectedIndex === problemTierScale.length - 1"
+            :disabled="!canVote || isSaving || selectedIndex >= maxSelectableIndex"
             @click="move(1)"
           >
             <ChevronRight class="h-4 w-4" />

@@ -233,6 +233,7 @@ model Problem {
   memoryLimitKb       Int
   outputLimitKb       Int                   @default(1024)
   submissionCooldownSec Int                @default(3)
+  duelEligible        Boolean               @default(true)
   bundleManifestKey   String
   testcaseBundleKey   String
   assetPrefix         String?

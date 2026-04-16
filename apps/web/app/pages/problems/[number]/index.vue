@@ -274,6 +274,7 @@ async function deleteNote() {
           :vote-count="problem.difficultyVoteCount ?? 0"
           :initial-vote="problem.viewerDifficultyVote"
           :can-vote="problem.canVoteDifficulty"
+          :max-vote-index="problem.difficultyVoteMaxTierIndex"
           @updated="handleDifficultyVoteUpdated"
         />
       </div>

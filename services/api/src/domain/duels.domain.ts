@@ -27,7 +27,7 @@ import {
   RANK_WEIGHT_EXPONENT,
   getDuelTier,
   getProblemScoring,
-  getUserTier,
+  getUserTierFamily,
 } from './scoring';
 
 const DUEL_RATING_K = 32;
@@ -904,6 +904,7 @@ async function pickProblemForMatch(
       visibility: ProblemVisibility.PUBLIC,
       judgeDataStatus: ProblemJudgeDataStatus.READY,
       verificationStatus: ProblemVerificationStatus.VERIFIED,
+      duelEligible: true,
     },
     select: {
       id: true,
@@ -983,7 +984,7 @@ function getMatchWindow(joinedAt: Date, now: Date) {
 }
 
 function mapStandardScoreToTargetProblemScore(score: number) {
-  const tier = getUserTier(score);
+  const tier = getUserTierFamily(score);
 
   if (tier === 'Bronze') return 160;
   if (tier === 'Silver') return 270;

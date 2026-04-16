@@ -42,6 +42,7 @@ if (!user.value) {
 const problemNumber = computed(() => String(route.params.number))
 const isSaving = ref(false)
 const isPublishing = ref(false)
+const isUpdatingDuelSettings = ref(false)
 const errorMessage = ref('')
 const testcaseFileInput = ref<HTMLInputElement | null>(null)
 const testcaseTemplateHref = '/examples/problem-testcases.json'
@@ -61,6 +62,10 @@ const [problemBundle, judgeDataBundle] = await Promise.all([
 ])
 
 const problem = computed(() => problemBundle.data.value?.problem)
+const isAdmin = computed(() => user.value?.role === 'ADMIN')
+const duelEligible = computed(() =>
+  judgeDataBundle.data.value?.judgeData?.duelEligible ?? problem.value?.duelEligible ?? true,
+)
 const canPublish = computed(
   () =>
     problem.value?.judgeDataStatus === 'READY' &&
@@ -279,6 +284,31 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
     isPublishing.value = false
   }
 }
+
+async function updateDuelEligible(nextValue: boolean) {
+  errorMessage.value = ''
+  isUpdatingDuelSettings.value = true
+
+  try {
+    const response = await useApi<any>(`/admin/problems/${problemNumber.value}/duel-settings`, {
+      method: 'PATCH',
+      body: {
+        duelEligible: nextValue,
+      },
+    })
+
+    judgeDataBundle.data.value = {
+      judgeData: {
+        ...(judgeDataBundle.data.value?.judgeData ?? {}),
+        duelEligible: response.duelEligible,
+      },
+    }
+  } catch (error: any) {
+    errorMessage.value = error?.data?.message ?? text('1vs1 설정을 변경하지 못했습니다.', 'Failed to update 1vs1 settings.')
+  } finally {
+    isUpdatingDuelSettings.value = false
+  }
+}
 </script>
 
 <template>
@@ -322,6 +352,37 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
           class="ui-alert"
         >
           {{ text('검증 제출이 통과해야 공개할 수 있습니다.', 'You can publish this problem only after a successful verification submission.') }}
+        </div>
+
+        <div v-if="isAdmin" class="ui-card">
+          <div class="ui-card-header">
+            <div class="ui-card-title">{{ text('1vs1 설정', '1vs1 settings') }}</div>
+          </div>
+
+          <div class="ui-card-content flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div class="text-sm text-muted-foreground">
+              {{
+                duelEligible
+                  ? text('현재 1vs1 문제 풀에 포함됩니다.', 'Currently included in the 1vs1 problem pool.')
+                  : text('현재 1vs1 문제 풀에서 제외됩니다.', 'Currently excluded from the 1vs1 problem pool.')
+              }}
+            </div>
+
+            <button
+              type="button"
+              class="ui-button ui-button-outline ui-button-size-default"
+              :disabled="isUpdatingDuelSettings"
+              @click="updateDuelEligible(!duelEligible)"
+            >
+              {{
+                isUpdatingDuelSettings
+                  ? text('변경 중...', 'Updating...')
+                  : duelEligible
+                    ? text('1vs1 제외', 'Exclude from 1vs1')
+                    : text('1vs1 포함', 'Include in 1vs1')
+              }}
+            </button>
+          </div>
         </div>
 
         <div class="ui-card">

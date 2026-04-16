@@ -28,6 +28,7 @@ import {
   ArrayMinSize,
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   IsOptional,
@@ -41,11 +42,18 @@ import JSZip from 'jszip';
 import {
   CurrentUser,
   Public,
+  Roles,
   type AuthenticatedUser,
 } from '../common/auth';
 import { MainPrismaService } from '../common/prisma.service';
 import { StorageService } from '../common/storage.service';
-import { getProblemScoring } from './scoring';
+import {
+  RANK_WEIGHT_EXPONENT,
+  RANKED_PROBLEM_LIMIT,
+  buildProblemScoreCase,
+  getDifficultyVoteLimit,
+  getProblemScoring,
+} from './scoring';
 
 type ProblemExampleInput = {
   input?: string;
@@ -231,6 +239,11 @@ class UpsertProblemJudgeDataDto {
   @ValidateNested({ each: true })
   @Type(() => UpsertProblemJudgeCaseDto)
   cases!: UpsertProblemJudgeCaseDto[];
+}
+
+class UpdateProblemDuelSettingsDto {
+  @IsBoolean()
+  duelEligible!: boolean;
 }
 
 @Injectable()
@@ -768,6 +781,7 @@ export class ProblemsService {
       judgeData: {
         status: problem.judgeDataStatus,
         strategy: problem.judgeStrategy,
+        duelEligible: problem.duelEligible,
         cases,
       },
     };
@@ -849,8 +863,68 @@ export class ProblemsService {
       judgeData: {
         status: ProblemJudgeDataStatus.READY,
         strategy: problem.judgeStrategy,
+        duelEligible: updated.duelEligible,
         cases: cases.map(({ inputKey: _inputKey, outputKey: _outputKey, ...rest }) => rest),
       },
+    };
+  }
+
+  async updateDuelSettings(
+    problemNumber: number,
+    actor: AuthenticatedUser | undefined,
+    dto: UpdateProblemDuelSettingsDto,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    if (actor.role !== UserRole.ADMIN) {
+      throw new ForbiddenException(
+        'Only administrators can update duel eligibility.',
+      );
+    }
+
+    const problem = await this.prisma.problem.findUnique({
+      where: { number: problemNumber },
+      include: {
+        createdBy: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+        tags: {
+          include: { tag: true },
+        },
+      },
+    });
+
+    if (!problem) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    const updated = await this.prisma.problem.update({
+      where: { id: problem.id },
+      data: {
+        duelEligible: dto.duelEligible,
+      },
+      include: {
+        createdBy: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+        tags: {
+          include: { tag: true },
+        },
+      },
+    });
+
+    return {
+      duelEligible: updated.duelEligible,
     };
   }
 
@@ -876,6 +950,16 @@ export class ProblemsService {
     if (!solved) {
       throw new ForbiddenException(
         'You can vote on difficulty only after solving the problem.',
+      );
+    }
+
+    const voteLimit = getDifficultyVoteLimit(
+      await this.getUserProblemRankingScore(user.sub),
+    );
+
+    if (dto.tierIndex > voteLimit.maxTierIndex) {
+      throw new ForbiddenException(
+        `Your current rank allows voting up to ${voteLimit.maxTierLabel}.`,
       );
     }
 
@@ -939,6 +1023,8 @@ export class ProblemsService {
         difficultyVoteAverage: summary.average,
         viewerDifficultyVote: dto.tierIndex,
         canVoteDifficulty: true,
+        difficultyVoteMaxTierIndex: voteLimit.maxTierIndex,
+        difficultyVoteMaxTierLabel: voteLimit.maxTierLabel,
       },
       vote: {
         tierIndex: dto.tierIndex,
@@ -1065,6 +1151,10 @@ export class ProblemsService {
       aggregate._avg.tierIndex === null
         ? null
         : Number(aggregate._avg.tierIndex);
+    const voteLimit =
+      user && solved
+        ? getDifficultyVoteLimit(await this.getUserProblemRankingScore(user.sub))
+        : null;
 
     return {
       difficultyVoteCount: aggregate._count._all,
@@ -1072,7 +1162,51 @@ export class ProblemsService {
         averageValue === null ? null : Number(averageValue.toFixed(2)),
       viewerDifficultyVote: viewerVote?.tierIndex ?? null,
       canVoteDifficulty: !!solved,
+      difficultyVoteMaxTierIndex: voteLimit?.maxTierIndex ?? null,
+      difficultyVoteMaxTierLabel: voteLimit?.maxTierLabel ?? null,
     };
+  }
+
+  private async getUserProblemRankingScore(userId: string) {
+    const problemScoreCase = buildProblemScoreCase('p."difficulty"');
+    const [result] = await this.prisma.$queryRaw<Array<{ score: number }>>(
+      Prisma.sql`
+        WITH solved AS (
+          SELECT DISTINCT
+            s."problemId",
+            p."difficulty",
+            ${problemScoreCase} AS "problemScore"
+          FROM "Submission" s
+          INNER JOIN "Problem" p ON p."id" = s."problemId"
+          WHERE s."userId" = ${userId}
+            AND s."verdict" = 'ACCEPTED'
+            AND p."visibility" = 'PUBLIC'
+            AND p."difficulty" IS NOT NULL
+        ),
+        ranked AS (
+          SELECT
+            solved."problemId",
+            solved."difficulty",
+            solved."problemScore",
+            ROW_NUMBER() OVER (
+              ORDER BY solved."problemScore" DESC, solved."difficulty" DESC, solved."problemId" ASC
+            ) AS "problemRank"
+          FROM solved
+        )
+        SELECT
+          ROUND(
+            COALESCE(
+              SUM(
+                ranked."problemScore" * POWER(ranked."problemRank", ${RANK_WEIGHT_EXPONENT})
+              ) FILTER (WHERE ranked."problemRank" <= ${RANKED_PROBLEM_LIMIT}),
+              0
+            )
+          )::int AS "score"
+        FROM ranked
+      `,
+    );
+
+    return Number(result?.score ?? 0);
   }
 
   private async getShortCodeState(problemId: string) {
@@ -1271,6 +1405,7 @@ export class ProblemsService {
         id: true,
         number: true,
         createdById: true,
+        duelEligible: true,
         visibility: true,
         judgeDataStatus: true,
         verificationStatus: true,
@@ -1417,6 +1552,20 @@ export class ProblemsController {
     @Body() dto: UpsertProblemJudgeDataDto,
   ) {
     return this.problemsService.upsertJudgeData(
+      parseProblemNumber(numberParam),
+      user,
+      dto,
+    );
+  }
+
+  @Roles('ADMIN')
+  @Patch('admin/problems/:number/duel-settings')
+  async updateDuelSettings(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateProblemDuelSettingsDto,
+  ) {
+    return this.problemsService.updateDuelSettings(
       parseProblemNumber(numberParam),
       user,
       dto,

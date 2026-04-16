@@ -136,9 +136,9 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             <div>
               <h1 class="mb-2 text-2xl font-bold">{{ profileUser.displayName }}</h1>
               <div class="flex flex-wrap items-center gap-2">
-                <span :class="['ui-badge ui-badge-outline', getTierClass(rankedEntry?.userTier ?? 'Bronze')]">
+                <span :class="['ui-badge ui-badge-outline', getTierClass(rankedEntry?.userTier ?? 'Bronze 5')]">
                   <Trophy class="mr-1 h-3 w-3" />
-                  {{ rankedEntry?.userTier ?? 'Bronze' }}
+                  {{ rankedEntry?.userTier ?? 'Bronze 5' }}
                 </span>
                 <span class="text-muted-foreground">{{ text('점수 {score}', 'Score {score}', { score: rankedEntry?.score ?? 0 }) }}</span>
               </div>
