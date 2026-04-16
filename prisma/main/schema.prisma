@@ -135,6 +135,18 @@ enum SubmissionSimilarityReviewStatus {
   DISMISSED
 }
 
+enum SubmissionAutomationReviewStatus {
+  PENDING
+  CONFIRMED
+  DISMISSED
+}
+
+enum SubmissionAutomationRiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
 model User {
   id               String               @id @default(cuid())
   handle           String               @unique
@@ -192,6 +204,8 @@ model User {
   similarityReviewsAsBaseline SubmissionSimilarityReview[] @relation("SimilarityBaselineUser")
   similarityReviewsAsCandidate SubmissionSimilarityReview[] @relation("SimilarityCandidateUser")
   similarityReviewsReviewed  SubmissionSimilarityReview[] @relation("SimilarityReviewer")
+  automationReviews   SubmissionAutomationReview[] @relation("AutomationCandidateUser")
+  automationReviewsReviewed SubmissionAutomationReview[] @relation("AutomationReviewer")
 }
 
 model RefreshToken {
@@ -252,6 +266,7 @@ model Problem {
   workbookProblems    WorkbookProblem[]
   duelMatches         DuelMatch[]
   similarityReviews   SubmissionSimilarityReview[]
+  automationReviews   SubmissionAutomationReview[]
 }
 
 model DuelQueueEntry {
@@ -540,6 +555,7 @@ model Submission {
   similarityProfile  SubmissionSimilarityProfile?
   similarityReviewsAsBaseline SubmissionSimilarityReview[] @relation("SimilarityBaselineSubmission")
   similarityReviewsAsCandidate SubmissionSimilarityReview[] @relation("SimilarityCandidateSubmission")
+  automationReview   SubmissionAutomationReview?
 
   @@index([problemId, verdict])
   @@index([problemId, verdict, sourceLength, submittedAt])
@@ -614,6 +630,34 @@ model SubmissionSimilarityReview {
   @@index([problemId, status, createdAt])
   @@index([candidateUserId, status, createdAt])
   @@index([baselineUserId, status, createdAt])
+}
+
+model SubmissionAutomationReview {
+  id                   String                           @id @default(cuid())
+  submissionId         String                           @unique
+  userId               String
+  problemId            String
+  languageKey          String
+  status               SubmissionAutomationReviewStatus @default(PENDING)
+  riskLevel            SubmissionAutomationRiskLevel
+  suspicionScore       Int
+  triggeredByCaptcha   Boolean                          @default(false)
+  sourceLength         Int
+  riskFactorsJson      Json?
+  reviewNote           String?                          @db.Text
+  reviewedById         String?
+  reviewedAt           DateTime?
+  createdAt            DateTime                         @default(now())
+  updatedAt            DateTime                         @updatedAt
+  submission           Submission                       @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  user                 User                             @relation("AutomationCandidateUser", fields: [userId], references: [id], onDelete: Cascade)
+  problem              Problem                          @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  reviewedBy           User?                            @relation("AutomationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([riskLevel, createdAt])
+  @@index([problemId, status, createdAt])
+  @@index([userId, status, createdAt])
 }
 
 model Notification {

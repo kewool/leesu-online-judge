@@ -20,13 +20,22 @@ import type { Request } from 'express';
 import { StorageService } from '../common/storage.service';
 import {
   ProblemJudgeDataStatus,
+  SubmissionAutomationReviewStatus,
   ProblemVisibility,
   Prisma,
+  SubmissionAutomationRiskLevel,
   SubmissionStatus,
   SubmissionVerdict,
   UserRole,
 } from '@prisma/client';
-import { IsInt, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
+import {
+  IsInt,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
 import { CurrentUser, Public, Roles, type AuthenticatedUser } from '../common/auth';
 import { apiConfig } from '../common/config';
 import { SUPPORTED_LANGUAGES } from '../common/languages';
@@ -58,7 +67,24 @@ class CreateSubmissionDto {
   @IsString()
   @MaxLength(4096)
   captchaToken?: string;
-}
+};
+
+type SubmissionAutomationRiskAssessment = {
+  suspicious: boolean;
+  reviewNeeded: boolean;
+  riskLevel: SubmissionAutomationRiskLevel;
+  suspicionScore: number;
+  captchaRequired: boolean;
+  factors: string[];
+  signals: {
+    shortBurstCount: number;
+    mediumBurstCount: number;
+    uniqueProblemCount: number;
+    uniqueLanguageCount: number;
+    recentSubmissionCount: number;
+    sourceLength: number;
+  };
+};
 
 @Injectable()
 export class SubmissionsService {
@@ -94,6 +120,7 @@ export class SubmissionsService {
         judgeDataStatus: true,
         visibility: true,
         judgeStrategy: true,
+        difficulty: true,
         timeLimitMs: true,
         memoryLimitKb: true,
         outputLimitKb: true,
@@ -172,10 +199,19 @@ export class SubmissionsService {
         }
       }
 
+      const automationRisk = await this.assessSubmissionAutomationRisk(
+        user.sub,
+        {
+          difficulty: problem.difficulty,
+        },
+        sourceLength,
+      );
+
       await this.ensureCaptchaIfNeeded(
         user,
         dto,
         problem,
+        automationRisk,
         requestMeta?.ip ?? null,
       );
 
@@ -254,6 +290,26 @@ export class SubmissionsService {
               },
             },
           });
+
+          if (automationRisk.reviewNeeded) {
+            await tx.submissionAutomationReview.create({
+              data: {
+                submissionId,
+                userId: user.sub,
+                problemId: problem.id,
+                languageKey: dto.languageKey,
+                status: SubmissionAutomationReviewStatus.PENDING,
+                riskLevel: automationRisk.riskLevel,
+                suspicionScore: automationRisk.suspicionScore,
+                triggeredByCaptcha: automationRisk.captchaRequired,
+                sourceLength,
+                riskFactorsJson: {
+                  factors: automationRisk.factors,
+                  signals: automationRisk.signals,
+                },
+              },
+            });
+          }
 
           await Promise.all([
             tx.user.update({
@@ -478,6 +534,7 @@ export class SubmissionsService {
       number: number;
       title: string;
     },
+    automationRisk: SubmissionAutomationRiskAssessment,
     ipAddress: string | null,
   ) {
     if (
@@ -488,8 +545,7 @@ export class SubmissionsService {
       return;
     }
 
-    const risk = await this.getSubmissionRisk(user.sub);
-    if (!risk.suspicious) {
+    if (!automationRisk.suspicious) {
       return;
     }
 
@@ -540,7 +596,13 @@ export class SubmissionsService {
     );
   }
 
-  private async getSubmissionRisk(userId: string) {
+  private async assessSubmissionAutomationRisk(
+    userId: string,
+    problem: {
+      difficulty: number | null;
+    },
+    sourceLength: number,
+  ): Promise<SubmissionAutomationRiskAssessment> {
     const now = Date.now();
     const shortWindowStart = new Date(now - 60 * 1000);
     const mediumWindowStart = new Date(now - 10 * 60 * 1000);
@@ -579,18 +641,79 @@ export class SubmissionsService {
 
     const uniqueProblemCount = new Set(spread.map((item) => item.problemId)).size;
     const uniqueLanguageCount = new Set(spread.map((item) => item.languageKey)).size;
-    const suspicious =
-      shortBurstCount >= 4 ||
-      mediumBurstCount >= 12 ||
-      uniqueProblemCount >= 5 ||
-      (uniqueProblemCount >= 3 && uniqueLanguageCount >= 3 && spread.length >= 6);
+    const factors: string[] = [];
+    let suspicionScore = 0;
+
+    if (shortBurstCount >= 4) {
+      suspicionScore += 24;
+      factors.push('rapid_submission_burst');
+    }
+
+    if (mediumBurstCount >= 12) {
+      suspicionScore += 16;
+      factors.push('elevated_submission_volume');
+    }
+
+    if (uniqueProblemCount >= 5) {
+      suspicionScore += 18;
+      factors.push('wide_problem_spread');
+    }
+
+    if (uniqueProblemCount >= 3 && uniqueLanguageCount >= 3 && spread.length >= 6) {
+      suspicionScore += 14;
+      factors.push('multi_language_problem_spread');
+    }
+
+    if (shortBurstCount >= 6 && mediumBurstCount >= 10) {
+      suspicionScore += 12;
+      factors.push('sustained_submission_burst');
+    }
+
+    if (spread.length >= 8 && uniqueProblemCount >= 4) {
+      suspicionScore += 10;
+      factors.push('high_recent_submission_volume');
+    }
+
+    if (sourceLength >= 600 && shortBurstCount >= 4) {
+      suspicionScore += 8;
+      factors.push('large_source_under_burst');
+    }
+
+    if ((problem.difficulty ?? -1) >= 10 && suspicionScore >= 45) {
+      suspicionScore += 8;
+      factors.push('high_difficulty_target');
+    }
+
+    const riskLevel =
+      suspicionScore >= 70
+        ? SubmissionAutomationRiskLevel.HIGH
+        : suspicionScore >= 45
+          ? SubmissionAutomationRiskLevel.MEDIUM
+          : SubmissionAutomationRiskLevel.LOW;
+    const suspicious = suspicionScore >= 45;
+    const reviewNeeded =
+      suspicionScore >= 75 ||
+      ((problem.difficulty ?? -1) >= 10 && suspicionScore >= 60);
 
     return {
       suspicious,
-      shortBurstCount,
-      mediumBurstCount,
-      uniqueProblemCount,
-      uniqueLanguageCount,
+      reviewNeeded,
+      riskLevel,
+      suspicionScore,
+      captchaRequired:
+        suspicious &&
+        apiConfig.turnstile.enabled &&
+        !!apiConfig.turnstile.siteKey &&
+        !!apiConfig.turnstile.secretKey,
+      factors,
+      signals: {
+        shortBurstCount,
+        mediumBurstCount,
+        uniqueProblemCount,
+        uniqueLanguageCount,
+        recentSubmissionCount: spread.length,
+        sourceLength,
+      },
     };
   }
 

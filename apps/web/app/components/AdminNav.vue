@@ -1,6 +1,6 @@
 <script setup lang="ts">
 const props = defineProps<{
-  current: 'users' | 'similarity'
+  current: 'users' | 'similarity' | 'automation'
 }>()
 
 const { text } = useLocale()
@@ -15,6 +15,11 @@ const links = computed(() => [
     key: 'similarity' as const,
     href: '/admin/code-similarity',
     label: text('유사도 검토', 'Similarity review'),
+  },
+  {
+    key: 'automation' as const,
+    href: '/admin/automation-reviews',
+    label: text('자동화 검토', 'Automation review'),
   },
 ])
 </script>

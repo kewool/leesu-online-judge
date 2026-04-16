@@ -12,6 +12,7 @@ import { InfraModule } from './infra/infra.module';
 import { ProblemModule } from './problem/problem.module';
 import { RankingModule } from './ranking/ranking.module';
 import { SubmissionModule } from './submission/submission.module';
+import { SubmissionAutomationModule } from './submission-automation/submission-automation.module';
 import { UserModule } from './user/user.module';
 import { WorkbookModule } from './workbook/workbook.module';
 
@@ -28,6 +29,7 @@ import { WorkbookModule } from './workbook/workbook.module';
     CodeSimilarityModule,
     ProblemModule,
     SubmissionModule,
+    SubmissionAutomationModule,
     WorkbookModule,
     BoardModule,
     DuelModule,
