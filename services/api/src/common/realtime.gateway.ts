@@ -50,4 +50,12 @@ export class RealtimeGateway implements OnGatewayConnection {
   emitNotification(userId: string, payload: unknown): void {
     this.server.to(`user:${userId}`).emit('notification.created', payload);
   }
+
+  emitDuelUpdate(userId: string, payload: unknown): void {
+    this.server.to(`user:${userId}`).emit('duel.updated', payload);
+  }
+
+  emitDuelMatched(userId: string, payload: unknown): void {
+    this.server.to(`user:${userId}`).emit('duel.matched', payload);
+  }
 }

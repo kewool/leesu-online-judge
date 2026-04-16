@@ -6,6 +6,7 @@ definePageMeta({ titleText: { ko: '1vs1', en: '1vs1' } })
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { getTierClass, hasProblemTier, formatDateTime } = useUi()
+const { connect, disconnect } = useRealtime()
 
 await fetchMe()
 
@@ -22,9 +23,12 @@ const activeMatch = computed(() => state.value?.activeMatch ?? null)
 const recentMatches = computed(() => state.value?.recentMatches ?? [])
 
 const isMutating = ref(false)
+const statusMessage = ref('')
 let pollTimer: ReturnType<typeof setInterval> | null = null
 const nowMs = ref(Date.now())
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
+let statusMessageTimer: ReturnType<typeof setTimeout> | null = null
+const hasInitializedState = ref(false)
 
 function clearPoll() {
   if (!pollTimer) return
@@ -36,6 +40,21 @@ function clearElapsedTimer() {
   if (!elapsedTimer) return
   clearInterval(elapsedTimer)
   elapsedTimer = null
+}
+
+function clearStatusMessageTimer() {
+  if (!statusMessageTimer) return
+  clearTimeout(statusMessageTimer)
+  statusMessageTimer = null
+}
+
+function showStatusMessage(message: string) {
+  statusMessage.value = message
+  clearStatusMessageTimer()
+  statusMessageTimer = setTimeout(() => {
+    statusMessage.value = ''
+    statusMessageTimer = null
+  }, 8000)
 }
 
 function syncPolling() {
@@ -58,9 +77,47 @@ watch([queueEntry, activeMatch], () => {
   syncPolling()
 }, { immediate: true })
 
+watch(
+  activeMatch,
+  (next, prev) => {
+    const previousId = prev?.id ?? null
+    const nextId = next?.id ?? null
+    if (!hasInitializedState.value) {
+      hasInitializedState.value = true
+      return
+    }
+
+    if (!previousId && nextId) {
+      showStatusMessage(
+        text('1vs1 매칭이 성사되었습니다. 바로 제출하실 수 있습니다.', 'A 1vs1 match has been found. You can submit right away.'),
+      )
+    }
+  },
+)
+
+onMounted(() => {
+  const socket = connect()
+
+  socket.on('duel.updated', async () => {
+    await Promise.all([refresh(), fetchMe()])
+  })
+
+  socket.on('duel.matched', async (payload: { problem?: { number?: number; title?: string } }) => {
+    const title = payload?.problem?.title
+    showStatusMessage(
+      title
+        ? text('매칭되었습니다. 문제: {title}', 'Match found. Problem: {title}', { title })
+        : text('매칭되었습니다.', 'Match found.'),
+    )
+    await Promise.all([refresh(), fetchMe()])
+  })
+})
+
 onBeforeUnmount(() => {
   clearPoll()
   clearElapsedTimer()
+  clearStatusMessageTimer()
+  disconnect()
 })
 
 async function runAction(action: () => Promise<unknown>) {
@@ -156,6 +213,10 @@ function formatElapsedFrom(value?: string | Date | null) {
           <RefreshCw class="h-4 w-4" />
           {{ text('새로고침', 'Refresh') }}
         </button>
+      </div>
+
+      <div v-if="statusMessage" class="ui-alert border-green-500/20 bg-green-500/10 text-green-600">
+        {{ statusMessage }}
       </div>
 
       <section v-if="profile" class="grid gap-4 md:grid-cols-4">

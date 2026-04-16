@@ -17,6 +17,7 @@ import {
   SubmissionVerdict,
 } from '@prisma/client';
 import { CurrentUser, type AuthenticatedUser } from '../common/auth';
+import { RealtimeGateway } from '../common/realtime.gateway';
 import {
   getRestrictionErrorMessage,
   getRestrictionSnapshot,
@@ -41,7 +42,10 @@ const UNRATED_DUEL_PROBLEM_SCORE = getProblemScoring(0).problemScore ?? 100;
 
 @Injectable()
 export class DuelsService {
-  constructor(private readonly prisma: MainPrismaService) {}
+  constructor(
+    private readonly prisma: MainPrismaService,
+    private readonly realtimeGateway: RealtimeGateway,
+  ) {}
 
   async getMyState(user: AuthenticatedUser | undefined) {
     if (!user) {
@@ -175,7 +179,7 @@ export class DuelsService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const affectedUserIds = await this.prisma.$transaction(async (tx) => {
       const match = await tx.duelMatch.findFirst({
         where: {
           status: DuelMatchStatus.ACTIVE,
@@ -209,9 +213,12 @@ export class DuelsService {
           data,
         });
       }
+
+      return [match.playerAId, match.playerBId];
     });
 
     await this.synchronizeOutstandingDuels(user.sub);
+    this.emitDuelUpdateForUsers(affectedUserIds);
     return this.getMyState(user);
   }
 
@@ -220,7 +227,7 @@ export class DuelsService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const affectedUserIds = await this.prisma.$transaction(async (tx) => {
       const match = await tx.duelMatch.findFirst({
         where: {
           status: DuelMatchStatus.ACTIVE,
@@ -254,8 +261,11 @@ export class DuelsService {
           data,
         });
       }
+
+      return [match.playerAId, match.playerBId];
     });
 
+    this.emitDuelUpdateForUsers(affectedUserIds);
     return this.getMyState(user);
   }
 
@@ -290,7 +300,7 @@ export class DuelsService {
   }
 
   private async tryMatchFromQueue(userId: string) {
-    await this.prisma.$transaction(
+    const matchedPayload = await this.prisma.$transaction(
       async (tx) => {
         const [queueEntry, activeMatch] = await Promise.all([
           tx.duelQueueEntry.findUnique({
@@ -392,7 +402,7 @@ export class DuelsService {
             },
           });
 
-          await tx.duelMatch.create({
+          const createdMatch = await tx.duelMatch.create({
             data: {
               playerAId: userId,
               playerBId: candidate.userId,
@@ -407,13 +417,33 @@ export class DuelsService {
             },
           });
 
-          return;
+          return {
+            userIds: [userId, candidate.userId],
+            matchId: createdMatch.id,
+            problem: {
+              number: problem.number,
+              title: problem.title,
+            },
+          };
         }
+
+        return null;
       },
       {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       },
     );
+
+    if (!matchedPayload) {
+      return;
+    }
+
+    this.emitDuelMatchedForUsers(
+      matchedPayload.userIds,
+      matchedPayload.matchId,
+      matchedPayload.problem,
+    );
+    this.emitDuelUpdateForUsers(matchedPayload.userIds);
   }
 
   private async finalizeMatchIfNeeded(match: {
@@ -532,6 +562,8 @@ export class DuelsService {
         },
       });
     });
+
+    this.emitDuelUpdateForUsers([match.playerAId, match.playerBId]);
   }
 
   private async assertCanParticipate(userId: string) {
@@ -589,6 +621,34 @@ export class DuelsService {
           submissionRestriction.until,
         ),
       );
+    }
+  }
+
+  private emitDuelUpdateForUsers(userIds: string[]) {
+    const uniqueUserIds = [...new Set(userIds)];
+    for (const userId of uniqueUserIds) {
+      this.realtimeGateway.emitDuelUpdate(userId, {
+        userId,
+        at: new Date().toISOString(),
+      });
+    }
+  }
+
+  private emitDuelMatchedForUsers(
+    userIds: string[],
+    matchId: string,
+    problem: {
+      number: number;
+      title: string;
+    },
+  ) {
+    const uniqueUserIds = [...new Set(userIds)];
+    for (const userId of uniqueUserIds) {
+      this.realtimeGateway.emitDuelMatched(userId, {
+        matchId,
+        problem,
+        at: new Date().toISOString(),
+      });
     }
   }
 }
