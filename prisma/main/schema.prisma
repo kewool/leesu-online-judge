@@ -507,6 +507,7 @@ model Submission {
   sourceHash         String?            @db.VarChar(64)
   judgeFingerprint   String?            @db.VarChar(64)
   sourceStorageKey   String
+  sourceLength       Int                @default(0)
   languageKey        String
   status             SubmissionStatus   @default(QUEUED)
   verdict            SubmissionVerdict  @default(PENDING)
@@ -527,6 +528,7 @@ model Submission {
   testcaseResults    SubmissionCaseResult[]
 
   @@index([problemId, verdict])
+  @@index([problemId, verdict, sourceLength, submittedAt])
   @@index([userId, submittedAt])
   @@index([contestId, submittedAt])
   @@index([problemId, languageKey, sourceHash, judgeFingerprint, finishedAt])

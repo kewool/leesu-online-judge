@@ -11,6 +11,7 @@ const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const {
   formatDate,
+  formatSourceLength,
   getJudgeDataStatusLabel,
   getProblemVisibilityLabel,
   getProblemVerificationLabel,
@@ -24,6 +25,15 @@ const {
 await fetchMe()
 
 const problemNumber = computed(() => String(route.params.number))
+const submissionsPage = ref(1)
+const rankingPage = ref(1)
+const discussionPage = ref(1)
+
+watch(problemNumber, () => {
+  submissionsPage.value = 1
+  rankingPage.value = 1
+  discussionPage.value = 1
+})
 
 const { data: problemData } = await useAsyncData(
   () => `problem-${problemNumber.value}`,
@@ -31,13 +41,21 @@ const { data: problemData } = await useAsyncData(
 )
 
 const { data: submissionsData } = await useAsyncData(
-  () => `problem-submissions-${problemNumber.value}`,
-  () => useApi<any>(`/submissions?pageSize=20&problemNumber=${problemNumber.value}`),
+  () => `problem-submissions-${problemNumber.value}-${submissionsPage.value}`,
+  () => useApi<any>(`/submissions?page=${submissionsPage.value}&pageSize=10&problemNumber=${problemNumber.value}`),
+  { watch: [problemNumber, submissionsPage] },
+)
+
+const { data: rankingData } = await useAsyncData(
+  () => `problem-ranking-${problemNumber.value}-${rankingPage.value}`,
+  () => useApi<any>(`/problems/${problemNumber.value}/ranking?page=${rankingPage.value}&pageSize=10`),
+  { watch: [problemNumber, rankingPage] },
 )
 
 const { data: postsData } = await useAsyncData(
-  () => `problem-posts-${problemNumber.value}`,
-  () => useApi<any>(`/posts?pageSize=10&problemNumber=${problemNumber.value}`),
+  () => `problem-posts-${problemNumber.value}-${discussionPage.value}`,
+  () => useApi<any>(`/posts?page=${discussionPage.value}&pageSize=10&problemNumber=${problemNumber.value}`),
+  { watch: [problemNumber, discussionPage] },
 )
 
 const noteBundle = user.value
@@ -47,11 +65,23 @@ const noteBundle = user.value
     )
   : { data: ref(null), refresh: async () => undefined }
 
-const activeTab = ref<'description' | 'submissions' | 'discussion' | 'note'>('description')
+const activeTab = ref<'description' | 'submissions' | 'shortcode' | 'discussion' | 'note'>('description')
 const problem = computed(() => problemData.value?.problem)
 const submissions = computed(() => submissionsData.value?.items ?? [])
+const submissionsPagination = computed(
+  () => submissionsData.value?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+)
+const problemRankings = computed(() => rankingData.value?.items ?? [])
+const rankingPagination = computed(
+  () => rankingData.value?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+)
 const discussions = computed(() => postsData.value?.items ?? [])
+const discussionsPagination = computed(
+  () => postsData.value?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+)
 const examples = computed(() => problem.value?.examples ?? [])
+const shortCodeEntries = computed(() => problem.value?.shortCodeEntries ?? [])
+const shortCodeByLanguage = computed(() => problem.value?.shortCodeByLanguage ?? [])
 const showDifficultyVote = computed(
   () => !!user.value && !!problem.value?.canVoteDifficulty,
 )
@@ -230,6 +260,10 @@ async function deleteNote() {
                 : '0.0%'
             }}
           </div>
+          <div>
+            {{ text('숏코딩:', 'Shortest code:') }}
+            {{ formatSourceLength(problem.shortCodeLength) }}
+          </div>
         </div>
       </div>
 
@@ -259,6 +293,13 @@ async function deleteNote() {
             @click="activeTab = 'submissions'"
           >
             {{ text('제출 현황', 'Submissions') }}
+          </button>
+          <button
+            type="button"
+            :class="['ui-tabs-trigger', activeTab === 'shortcode' ? 'ui-tabs-trigger-active' : '']"
+            @click="activeTab = 'shortcode'"
+          >
+            {{ text('숏코딩', 'Short code') }}
           </button>
           <button
             type="button"
@@ -354,12 +395,13 @@ async function deleteNote() {
                 <th class="h-12 w-36 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('결과', 'Result') }}</th>
                 <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">{{ text('실행 시간', 'Runtime') }}</th>
                 <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell">{{ text('메모리', 'Memory') }}</th>
+                <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell">{{ text('코드 길이', 'Code length') }}</th>
                 <th class="hidden h-12 w-40 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">{{ text('제출 시각', 'Submitted at') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr
-                v-for="submission in submissions.slice(0, 10)"
+                v-for="submission in submissions"
                 :key="submission.id"
                 class="border-b transition-colors hover:bg-muted/50"
               >
@@ -387,6 +429,9 @@ async function deleteNote() {
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
                   {{ submission.memoryKb ? `${Math.round(submission.memoryKb / 1024)}MB` : '-' }}
                 </td>
+                <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
+                  {{ formatSourceLength(submission.sourceLength) }}
+                </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle text-sm text-muted-foreground md:table-cell">
                   {{ formatDate(submission.submittedAt) }}
                 </td>
@@ -394,6 +439,128 @@ async function deleteNote() {
             </tbody>
           </table>
         </div>
+        <PaginationControls
+          v-model:page="submissionsPage"
+          :page-size="submissionsPagination.pageSize"
+          :total="submissionsPagination.total"
+        />
+      </div>
+
+      <div v-else-if="activeTab === 'shortcode'" class="space-y-6">
+        <div v-if="shortCodeEntries.length === 0" class="ui-empty">
+          {{ text('아직 정답 제출이 없어 숏코딩 기록이 없습니다.', 'There are no accepted submissions for short code yet.') }}
+        </div>
+        <template v-else>
+          <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+            <div class="ui-card">
+              <div class="ui-card-header">
+                <div class="ui-card-title">{{ text('최단 코드 기록', 'Shortest code record') }}</div>
+                <div class="ui-card-description">
+                  {{ text('가장 짧은 정답 제출 기준입니다.', 'Based on the shortest accepted submission.') }}
+                </div>
+              </div>
+              <div class="ui-card-content">
+                <div class="flex flex-wrap items-center gap-3">
+                  <span class="text-3xl font-bold">{{ formatSourceLength(shortCodeEntries[0]?.sourceLength) }}</span>
+                  <span class="ui-badge ui-badge-secondary">
+                    {{ getLanguageLabel(shortCodeEntries[0]?.languageKey) }}
+                  </span>
+                </div>
+                <div class="mt-3 text-sm text-muted-foreground">
+                  <NuxtLink
+                    :to="`/profile/${shortCodeEntries[0]?.user.handle}`"
+                    class="font-medium text-foreground hover:underline"
+                  >
+                    {{ shortCodeEntries[0]?.user.displayName }}
+                  </NuxtLink>
+                  · {{ formatDate(shortCodeEntries[0]?.submittedAt) }}
+                </div>
+              </div>
+            </div>
+
+            <div class="ui-card">
+              <div class="ui-card-header">
+                <div class="ui-card-title">{{ text('언어별 최단 기록', 'Best by language') }}</div>
+              </div>
+              <div class="ui-card-content">
+                <div class="space-y-3">
+                  <div
+                    v-for="entry in shortCodeByLanguage"
+                    :key="entry.languageKey"
+                    class="flex items-center justify-between gap-3 border-b border-border pb-3 last:border-0 last:pb-0"
+                  >
+                    <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(entry.languageKey) }}</span>
+                    <span class="font-mono text-sm text-muted-foreground">
+                      {{ formatSourceLength(entry.sourceLength) }}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-3">
+            <div>
+              <h3 class="text-lg font-semibold">{{ text('문제 랭킹', 'Problem ranking') }}</h3>
+              <p class="text-sm text-muted-foreground">
+                {{ text('사용자별 최고 정답 기준입니다.', 'Based on each user’s best accepted submission.') }}
+              </p>
+            </div>
+          </div>
+
+          <div v-if="problemRankings.length === 0" class="ui-empty">
+            {{ text('아직 정답자가 없습니다.', 'There are no accepted users yet.') }}
+          </div>
+          <div v-else class="overflow-x-auto border border-border">
+            <table class="w-full caption-bottom text-sm">
+              <thead>
+                <tr class="border-b">
+                  <th class="h-12 w-16 px-4 text-left align-middle font-medium text-muted-foreground">#</th>
+                  <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('사용자', 'User') }}</th>
+                  <th class="h-12 w-32 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('언어', 'Language') }}</th>
+                  <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">{{ text('실행 시간', 'Runtime') }}</th>
+                  <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell">{{ text('메모리', 'Memory') }}</th>
+                  <th class="h-12 w-28 px-4 text-right align-middle font-medium text-muted-foreground">{{ text('코드 길이', 'Code length') }}</th>
+                  <th class="hidden h-12 w-40 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">{{ text('정답 시각', 'Solved at') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="entry in problemRankings"
+                  :key="entry.id"
+                  class="border-b transition-colors hover:bg-muted/50"
+                >
+                  <td class="p-4 align-middle font-mono text-sm text-muted-foreground">{{ entry.rank }}</td>
+                  <td class="p-4 align-middle">
+                    <NuxtLink :to="`/profile/${entry.user.handle}`" class="font-medium hover:underline">
+                      {{ entry.user.displayName }}
+                    </NuxtLink>
+                  </td>
+                  <td class="p-4 align-middle">
+                    <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(entry.languageKey) }}</span>
+                  </td>
+                  <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground md:table-cell">
+                    {{ entry.runtimeMs ? `${entry.runtimeMs}ms` : '-' }}
+                  </td>
+                  <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
+                    {{ entry.memoryKb ? `${Math.round(entry.memoryKb / 1024)}MB` : '-' }}
+                  </td>
+                  <td class="p-4 text-right align-middle font-mono text-sm">
+                    {{ formatSourceLength(entry.sourceLength) }}
+                  </td>
+                  <td class="hidden whitespace-nowrap p-4 text-right align-middle text-sm text-muted-foreground md:table-cell">
+                    {{ formatDate(entry.submittedAt) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <PaginationControls
+            v-model:page="rankingPage"
+            :page-size="rankingPagination.pageSize"
+            :total="rankingPagination.total"
+          />
+        </template>
       </div>
 
       <div v-else-if="activeTab === 'discussion'">
@@ -424,6 +591,11 @@ async function deleteNote() {
             </div>
           </NuxtLink>
         </div>
+        <PaginationControls
+          v-model:page="discussionPage"
+          :page-size="discussionsPagination.pageSize"
+          :total="discussionsPagination.total"
+        />
       </div>
 
       <div v-else-if="user">

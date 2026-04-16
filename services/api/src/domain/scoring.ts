@@ -6,10 +6,10 @@ type TierFamily =
   | 'Gold'
   | 'Platinum'
   | 'Diamond'
-  | 'Meteorite'
   | 'Mithril'
-  | 'Demigod'
-  | 'Eternity';
+  | 'Astra'
+  | 'Paragon'
+  | 'Zenith';
 
 type ProblemTierDefinition = {
   family: TierFamily;
@@ -52,17 +52,17 @@ const problemTierDefinitions: ProblemTierDefinition[] = [
   { family: 'Diamond', label: 'Diamond 3', minDifficulty: 22, baseScore: 1440 },
   { family: 'Diamond', label: 'Diamond 2', minDifficulty: 23, baseScore: 1590 },
   { family: 'Diamond', label: 'Diamond 1', minDifficulty: 24, baseScore: 1750 },
-  { family: 'Meteorite', label: 'Meteorite', minDifficulty: 25, baseScore: 1920 },
-  { family: 'Mithril', label: 'Mithril', minDifficulty: 26, baseScore: 2110 },
-  { family: 'Demigod', label: 'Demigod', minDifficulty: 27, baseScore: 2320 },
-  { family: 'Eternity', label: 'Eternity', minDifficulty: 28, baseScore: 2550 },
+  { family: 'Mithril', label: 'Mithril', minDifficulty: 25, baseScore: 1920 },
+  { family: 'Astra', label: 'Astra', minDifficulty: 26, baseScore: 2110 },
+  { family: 'Paragon', label: 'Paragon', minDifficulty: 27, baseScore: 2320 },
+  { family: 'Zenith', label: 'Zenith', minDifficulty: 28, baseScore: 2550 },
 ];
 
 const userTierDefinitions: UserTierDefinition[] = [
-  { label: 'Eternity', minScore: 21000 },
-  { label: 'Demigod', minScore: 14000 },
-  { label: 'Mithril', minScore: 8800 },
-  { label: 'Meteorite', minScore: 5200 },
+  { label: 'Zenith', minScore: 21000 },
+  { label: 'Paragon', minScore: 14000 },
+  { label: 'Astra', minScore: 8800 },
+  { label: 'Mithril', minScore: 5200 },
   { label: 'Diamond', minScore: 2800 },
   { label: 'Platinum', minScore: 1400 },
   { label: 'Gold', minScore: 600 },
@@ -71,10 +71,10 @@ const userTierDefinitions: UserTierDefinition[] = [
 ];
 
 const duelTierDefinitions: UserTierDefinition[] = [
-  { label: 'Eternity', minScore: 3300 },
-  { label: 'Demigod', minScore: 2800 },
-  { label: 'Mithril', minScore: 2400 },
-  { label: 'Meteorite', minScore: 2100 },
+  { label: 'Zenith', minScore: 3300 },
+  { label: 'Paragon', minScore: 2800 },
+  { label: 'Astra', minScore: 2400 },
+  { label: 'Mithril', minScore: 2100 },
   { label: 'Diamond', minScore: 1800 },
   { label: 'Platinum', minScore: 1500 },
   { label: 'Gold', minScore: 1300 },

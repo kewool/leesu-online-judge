@@ -424,14 +424,36 @@ export class ProblemsService {
 
   async detail(problemNumber: number, user?: AuthenticatedUser) {
     const problem = await this.getAccessibleProblem(problemNumber, user);
-    const viewerState = await this.getDifficultyVoteState(problem.id, user);
+    const [viewerState, shortCodeState] = await Promise.all([
+      this.getDifficultyVoteState(problem.id, user),
+      this.getShortCodeState(problem.id),
+    ]);
 
     return {
       problem: {
         ...serializeProblem(problem, user),
         ...viewerState,
+        ...shortCodeState,
       },
     };
+  }
+
+  async listRanking(
+    problemNumber: number,
+    query: Record<string, string | undefined>,
+    user?: AuthenticatedUser,
+  ) {
+    const problem = await this.getAccessibleProblem(problemNumber, user);
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
+    const ranking = await this.getProblemRankingState(
+      problem.id,
+      page,
+      pageSize,
+      100,
+    );
+
+    return ranking;
   }
 
   async listTags(query: Record<string, string | undefined>) {
@@ -1053,6 +1075,188 @@ export class ProblemsService {
     };
   }
 
+  private async getShortCodeState(problemId: string) {
+    const acceptedWhere: Prisma.SubmissionWhereInput = {
+      problemId,
+      verdict: SubmissionVerdict.ACCEPTED,
+      sourceLength: {
+        gt: 0,
+      },
+    };
+
+    const [aggregate, entries, byLanguage] = await Promise.all([
+      this.prisma.submission.aggregate({
+        where: acceptedWhere,
+        _min: {
+          sourceLength: true,
+        },
+      }),
+      this.prisma.submission.findMany({
+        where: acceptedWhere,
+        select: {
+          id: true,
+          languageKey: true,
+          sourceLength: true,
+          submittedAt: true,
+          user: {
+            select: {
+              handle: true,
+              displayName: true,
+            },
+          },
+        },
+        orderBy: [{ sourceLength: 'asc' }, { submittedAt: 'asc' }],
+        take: 20,
+      }),
+      this.prisma.submission.groupBy({
+        by: ['languageKey'],
+        where: acceptedWhere,
+        _min: {
+          sourceLength: true,
+        },
+      }),
+    ]);
+
+    return {
+      shortCodeLength: aggregate._min.sourceLength ?? null,
+      shortCodeEntries: entries.map((entry, index) => ({
+        rank: index + 1,
+        id: entry.id,
+        languageKey: entry.languageKey,
+        sourceLength: entry.sourceLength,
+        submittedAt: entry.submittedAt,
+        user: entry.user,
+      })),
+      shortCodeByLanguage: byLanguage
+        .filter((entry) => typeof entry._min.sourceLength === 'number')
+        .sort((a, b) => {
+          const left = a._min.sourceLength ?? Number.MAX_SAFE_INTEGER;
+          const right = b._min.sourceLength ?? Number.MAX_SAFE_INTEGER;
+          return left - right || a.languageKey.localeCompare(b.languageKey);
+        })
+        .map((entry) => ({
+          languageKey: entry.languageKey,
+          sourceLength: entry._min.sourceLength,
+        })),
+    };
+  }
+
+  private async getProblemRankingState(
+    problemId: string,
+    page = 1,
+    pageSize = 20,
+    hardCap = 100,
+  ) {
+    type ProblemRankingRow = {
+      id: string;
+      languageKey: string;
+      runtimeMs: number | null;
+      memoryKb: number | null;
+      sourceLength: number;
+      submittedAt: Date;
+      handle: string;
+      displayName: string;
+    };
+
+    const safePage = Math.max(1, page);
+    const safePageSize = Math.min(50, Math.max(1, pageSize));
+    const cappedTotal = Math.max(0, hardCap);
+    const offset = (safePage - 1) * safePageSize;
+    const remaining = Math.max(0, cappedTotal - offset);
+    const take = Math.min(safePageSize, remaining);
+
+    const [countRows, rows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ count: number }>>(Prisma.sql`
+        SELECT COUNT(*)::int AS "count"
+        FROM (
+          SELECT DISTINCT ON (submissions."userId")
+            submissions."userId"
+          FROM "Submission" submissions
+          WHERE submissions."problemId" = ${problemId}
+            AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+          ORDER BY
+            submissions."userId",
+            submissions."score" DESC,
+            submissions."runtimeMs" ASC NULLS LAST,
+            submissions."memoryKb" ASC NULLS LAST,
+            CASE WHEN submissions."sourceLength" > 0 THEN submissions."sourceLength" ELSE 2147483647 END ASC,
+            submissions."submittedAt" ASC
+        ) ranked
+        INNER JOIN "User" users
+          ON users."id" = ranked."userId"
+        WHERE users."role" = CAST(${UserRole.USER} AS "UserRole")
+      `),
+      take > 0
+        ? this.prisma.$queryRaw<ProblemRankingRow[]>(Prisma.sql`
+      SELECT
+        ranked."id",
+        ranked."languageKey",
+        ranked."runtimeMs",
+        ranked."memoryKb",
+        ranked."sourceLength",
+        ranked."submittedAt",
+        users."handle",
+        users."displayName"
+      FROM (
+        SELECT DISTINCT ON (submissions."userId")
+          submissions."id",
+          submissions."userId",
+          submissions."languageKey",
+          submissions."runtimeMs",
+          submissions."memoryKb",
+          submissions."sourceLength",
+          submissions."submittedAt",
+          submissions."score"
+        FROM "Submission" submissions
+        WHERE submissions."problemId" = ${problemId}
+          AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+        ORDER BY
+          submissions."userId",
+          submissions."score" DESC,
+          submissions."runtimeMs" ASC NULLS LAST,
+          submissions."memoryKb" ASC NULLS LAST,
+          CASE WHEN submissions."sourceLength" > 0 THEN submissions."sourceLength" ELSE 2147483647 END ASC,
+          submissions."submittedAt" ASC
+      ) ranked
+      INNER JOIN "User" users
+        ON users."id" = ranked."userId"
+      WHERE users."role" = CAST(${UserRole.USER} AS "UserRole")
+      ORDER BY
+        ranked."score" DESC,
+        ranked."runtimeMs" ASC NULLS LAST,
+        ranked."memoryKb" ASC NULLS LAST,
+        CASE WHEN ranked."sourceLength" > 0 THEN ranked."sourceLength" ELSE 2147483647 END ASC,
+        ranked."submittedAt" ASC
+      LIMIT ${take}
+      OFFSET ${offset}
+    `)
+        : Promise.resolve([]),
+    ]);
+
+    const total = Math.min(cappedTotal, countRows[0]?.count ?? 0);
+
+    return {
+      items: rows.map((entry, index) => ({
+        rank: offset + index + 1,
+        id: entry.id,
+        languageKey: entry.languageKey,
+        runtimeMs: entry.runtimeMs,
+        memoryKb: entry.memoryKb,
+        sourceLength: entry.sourceLength,
+        submittedAt: entry.submittedAt,
+        user: {
+          handle: entry.handle,
+          displayName: entry.displayName,
+        },
+      })),
+      pagination: {
+        page: safePage,
+        pageSize: safePageSize,
+        total,
+      },
+    };
+  }
+
   private async getManageableProblem(
     problemNumber: number,
     actor: AuthenticatedUser | undefined,
@@ -1152,6 +1356,20 @@ export class ProblemsController {
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
     return this.problemsService.detail(parseProblemNumber(numberParam), user);
+  }
+
+  @Public()
+  @Get('problems/:number/ranking')
+  async listRanking(
+    @Param('number') numberParam: string,
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.listRanking(
+      parseProblemNumber(numberParam),
+      query,
+      user,
+    );
   }
 
   @Post('problems/:number/difficulty-vote')

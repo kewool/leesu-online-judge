@@ -121,6 +121,7 @@ export class SubmissionsService {
     }
 
     const sourceHash = hashSubmissionSource(dto.sourceCode);
+    const sourceLength = getSubmissionSourceLength(dto.sourceCode);
     const judgeFingerprint = buildJudgeFingerprint(problem);
     const submissionId = randomUUID();
     const sourceStorageKey = buildSubmissionSourceKey(submissionId);
@@ -210,6 +211,7 @@ export class SubmissionsService {
             sourceStorageKey,
             sourceHash,
             judgeFingerprint,
+            sourceLength,
             languageKey: dto.languageKey,
             status: SubmissionStatus.QUEUED,
             verdict: SubmissionVerdict.PENDING,
@@ -546,6 +548,7 @@ function serializeSubmission(
     id: string;
     userId: string;
     languageKey: string;
+    sourceLength: number;
     cacheHit?: boolean;
     status: SubmissionStatus;
     verdict: SubmissionVerdict;
@@ -577,6 +580,7 @@ function serializeSubmission(
   return {
     id: submission.id,
     languageKey: submission.languageKey,
+    sourceLength: submission.sourceLength,
     sourceCode,
     cacheHit: submission.cacheHit ?? false,
     status: submission.status,
@@ -611,6 +615,10 @@ function parseOptionalProblemNumber(value: string | undefined) {
 
 function hashSubmissionSource(sourceCode: string) {
   return createHash('sha256').update(sourceCode, 'utf8').digest('hex');
+}
+
+function getSubmissionSourceLength(sourceCode: string) {
+  return Buffer.byteLength(sourceCode, 'utf8');
 }
 
 function buildJudgeFingerprint(problem: {

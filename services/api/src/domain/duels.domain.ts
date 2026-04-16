@@ -927,9 +927,9 @@ function mapStandardScoreToTargetProblemScore(score: number) {
   if (tier === 'Gold') return 480;
   if (tier === 'Platinum') return 840;
   if (tier === 'Diamond') return 1440;
-  if (tier === 'Meteorite') return 1920;
-  if (tier === 'Mithril') return 2110;
-  if (tier === 'Demigod') return 2320;
+  if (tier === 'Mithril') return 1920;
+  if (tier === 'Astra') return 2110;
+  if (tier === 'Paragon') return 2320;
   return 2550;
 }
 

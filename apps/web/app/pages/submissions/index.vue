@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ titleText: { ko: '제출 현황', en: 'Submissions' } })
 
-const { getLanguageLabel, getVerdictClass, getVerdictLabel, formatDateTime } = useUi()
+const { getLanguageLabel, getVerdictClass, getVerdictLabel, formatDateTime, formatSourceLength } = useUi()
 const { text } = useLocale()
 
 const search = ref('')
@@ -99,11 +99,12 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
               <th class="h-12 w-36 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('결과', 'Result') }}</th>
               <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">{{ text('실행 시간', 'Runtime') }}</th>
               <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell">{{ text('메모리', 'Memory') }}</th>
+              <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell">{{ text('코드 길이', 'Code length') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="submissions.length === 0">
-              <td colspan="7" class="py-8 text-center text-muted-foreground">{{ text('제출 기록이 없습니다.', 'No submissions found.') }}</td>
+              <td colspan="8" class="py-8 text-center text-muted-foreground">{{ text('제출 기록이 없습니다.', 'No submissions found.') }}</td>
             </tr>
             <tr
               v-for="submission in submissions"
@@ -143,6 +144,9 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
               </td>
               <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
                 {{ submission.memoryKb ? `${Math.round(submission.memoryKb / 1024)}MB` : '-' }}
+              </td>
+              <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
+                {{ formatSourceLength(submission.sourceLength) }}
               </td>
             </tr>
           </tbody>

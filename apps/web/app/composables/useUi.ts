@@ -4,10 +4,10 @@ const tierClasses: Record<string, string> = {
   Gold: 'bg-yellow-500/10 text-yellow-600 border-yellow-500/20',
   Platinum: 'bg-teal-500/10 text-teal-600 border-teal-500/20',
   Diamond: 'bg-sky-500/10 text-sky-500 border-sky-500/20',
-  Meteorite: 'bg-rose-500/10 text-rose-600 border-rose-500/20',
-  Mithril: 'bg-indigo-500/10 text-indigo-600 border-indigo-500/20',
-  Demigod: 'bg-fuchsia-500/10 text-fuchsia-600 border-fuchsia-500/20',
-  Eternity: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20',
+  Mithril: 'bg-rose-500/10 text-rose-600 border-rose-500/20',
+  Astra: 'bg-indigo-500/10 text-indigo-600 border-indigo-500/20',
+  Paragon: 'bg-fuchsia-500/10 text-fuchsia-600 border-fuchsia-500/20',
+  Zenith: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20',
 }
 
 const problemTierScale = [
@@ -36,10 +36,10 @@ const problemTierScale = [
   { index: 22, label: 'Diamond 3', family: 'Diamond', score: 1440 },
   { index: 23, label: 'Diamond 2', family: 'Diamond', score: 1590 },
   { index: 24, label: 'Diamond 1', family: 'Diamond', score: 1750 },
-  { index: 25, label: 'Meteorite', family: 'Meteorite', score: 1920 },
-  { index: 26, label: 'Mithril', family: 'Mithril', score: 2110 },
-  { index: 27, label: 'Demigod', family: 'Demigod', score: 2320 },
-  { index: 28, label: 'Eternity', family: 'Eternity', score: 2550 },
+  { index: 25, label: 'Mithril', family: 'Mithril', score: 1920 },
+  { index: 26, label: 'Astra', family: 'Astra', score: 2110 },
+  { index: 27, label: 'Paragon', family: 'Paragon', score: 2320 },
+  { index: 28, label: 'Zenith', family: 'Zenith', score: 2550 },
 ] as const
 
 const difficultyClasses: Record<'Easy' | 'Medium' | 'Hard', string> = {
@@ -156,6 +156,14 @@ function getLanguageLabel(languageKey?: string | null) {
   return languageLabels[languageKey || ''] || languageKey || '-'
 }
 
+function formatSourceLength(value?: number | null) {
+  if (!value || value <= 0) {
+    return '-'
+  }
+
+  return `${value}B`
+}
+
 function getPaginationWindow(page: number, totalPages: number) {
   const windowSize = Math.min(5, totalPages)
 
@@ -230,6 +238,7 @@ export function useUi() {
     getVerdictClass,
     getVerdictLabel,
     getLanguageLabel,
+    formatSourceLength,
     getPaginationWindow,
     formatDate,
     formatDateTime,

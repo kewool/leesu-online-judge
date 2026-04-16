@@ -23,6 +23,7 @@ const {
   getLanguageLabel,
   formatDate,
   formatDateTime,
+  formatSourceLength,
 } = useUi()
 
 await fetchMe()
@@ -376,6 +377,9 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
               <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(submission.languageKey) }}</span>
               <span :class="['ui-badge ui-badge-outline', getVerdictClass(submission.status, submission.verdict)]">
                 {{ getVerdictLabel(submission.status, submission.verdict) }}
+              </span>
+              <span class="font-mono text-sm text-muted-foreground">
+                {{ formatSourceLength(submission.sourceLength) }}
               </span>
             </div>
           </div>

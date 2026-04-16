@@ -134,7 +134,7 @@ async function submitVote() {
             <div class="mt-2 flex items-center justify-between text-xs text-muted-foreground">
               <span>Bronze 5</span>
               <span>Diamond 1</span>
-              <span>Eternity</span>
+              <span>Zenith</span>
             </div>
           </div>
 
