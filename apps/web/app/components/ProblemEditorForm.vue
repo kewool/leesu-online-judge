@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MarkdownEditorField from '~/components/MarkdownEditorField.vue'
+
 const { text } = useLocale()
 
 type ProblemExample = {
@@ -206,24 +208,43 @@ function handleSubmit() {
         <section class="space-y-4">
           <div class="space-y-2">
             <label for="problem-statement" class="text-sm font-medium">{{ text('문제 설명', 'Statement') }}</label>
-            <textarea id="problem-statement" v-model="form.statementMd" class="ui-textarea min-h-[220px]" required />
+            <MarkdownEditorField
+              id="problem-statement"
+              v-model="form.statementMd"
+              min-height-class="min-h-[220px]"
+              required
+            />
           </div>
 
           <div class="grid gap-4 md:grid-cols-2">
             <div class="space-y-2">
               <label for="problem-input" class="text-sm font-medium">{{ text('입력', 'Input') }}</label>
-              <textarea id="problem-input" v-model="form.inputSpecMd" class="ui-textarea min-h-[160px]" required />
+              <MarkdownEditorField
+                id="problem-input"
+                v-model="form.inputSpecMd"
+                min-height-class="min-h-[160px]"
+                required
+              />
             </div>
 
             <div class="space-y-2">
               <label for="problem-output" class="text-sm font-medium">{{ text('출력', 'Output') }}</label>
-              <textarea id="problem-output" v-model="form.outputSpecMd" class="ui-textarea min-h-[160px]" required />
+              <MarkdownEditorField
+                id="problem-output"
+                v-model="form.outputSpecMd"
+                min-height-class="min-h-[160px]"
+                required
+              />
             </div>
           </div>
 
           <div class="space-y-2">
             <label for="problem-constraint-md" class="text-sm font-medium">{{ text('제약 설명', 'Constraint description') }}</label>
-            <textarea id="problem-constraint-md" v-model="form.constraintMd" class="ui-textarea min-h-[120px]" />
+            <MarkdownEditorField
+              id="problem-constraint-md"
+              v-model="form.constraintMd"
+              min-height-class="min-h-[120px]"
+            />
           </div>
 
           <div class="space-y-2">
@@ -238,7 +259,11 @@ function handleSubmit() {
 
           <div class="space-y-2">
             <label for="problem-hint" class="text-sm font-medium">{{ text('힌트', 'Hint') }}</label>
-            <textarea id="problem-hint" v-model="form.hintMd" class="ui-textarea min-h-[120px]" />
+            <MarkdownEditorField
+              id="problem-hint"
+              v-model="form.hintMd"
+              min-height-class="min-h-[120px]"
+            />
           </div>
         </section>
 
@@ -273,7 +298,10 @@ function handleSubmit() {
 
               <div class="mt-4 space-y-2">
                 <label class="text-sm font-medium">{{ text('설명', 'Explanation') }}</label>
-                <textarea v-model="example.explanation" class="ui-textarea min-h-[96px]" />
+                <MarkdownEditorField
+                  v-model="example.explanation"
+                  min-height-class="min-h-[96px]"
+                />
               </div>
             </div>
           </div>

@@ -361,9 +361,9 @@ async function deleteNote() {
               </div>
               <div
                 v-if="example.explanation"
-                class="border-t border-border p-4 text-sm text-muted-foreground"
+                class="ui-markdown border-t border-border p-4 text-sm text-muted-foreground"
+                v-html="useMarkdown(example.explanation)"
               >
-                {{ example.explanation }}
               </div>
             </div>
           </div>
