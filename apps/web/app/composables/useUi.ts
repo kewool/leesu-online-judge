@@ -6,10 +6,10 @@ const tierClasses: Record<string, string> = {
   Gold: 'bg-yellow-500/10 text-yellow-600 border-yellow-500/20',
   Platinum: 'bg-teal-500/10 text-teal-600 border-teal-500/20',
   Diamond: 'bg-sky-500/10 text-sky-500 border-sky-500/20',
-  Mithril: 'bg-rose-500/10 text-rose-600 border-rose-500/20',
+  Mithril: 'bg-blue-600/10 text-blue-700 border-blue-600/20',
   Astra: 'bg-indigo-500/10 text-indigo-600 border-indigo-500/20',
   Paragon: 'bg-fuchsia-500/10 text-fuchsia-600 border-fuchsia-500/20',
-  Zenith: 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20',
+  Zenith: 'bg-rose-500/10 text-rose-600 border-rose-500/20',
 }
 
 const problemTierScale = [
