@@ -18,8 +18,6 @@ type GlobalRankingRow = {
   avatarKey: string | null;
   rating: number;
   solvedCount: number;
-  acceptedCount: number;
-  submissionCount: number;
   countryCode: string | null;
   score: number;
   scoredProblemCount: number;
@@ -88,6 +86,23 @@ export class RankingsService {
           COUNT(*) FILTER (WHERE ranked."problemRank" <= ${RANKED_PROBLEM_LIMIT})::int AS "scoredProblemCount"
         FROM ranked
         GROUP BY ranked."userId"
+      ),
+      highest_difficulties AS (
+        SELECT
+          solved."userId",
+          MAX(solved."difficulty")::int AS "highestSolvedDifficulty"
+        FROM solved
+        GROUP BY solved."userId"
+      ),
+      highest_tier_counts AS (
+        SELECT
+          solved."userId",
+          COUNT(*)::int AS "highestTierSolvedCount"
+        FROM solved
+        INNER JOIN highest_difficulties
+          ON highest_difficulties."userId" = solved."userId"
+         AND highest_difficulties."highestSolvedDifficulty" = solved."difficulty"
+        GROUP BY solved."userId"
       )
       SELECT
         u."handle",
@@ -95,19 +110,19 @@ export class RankingsService {
         u."avatarKey",
         u."rating",
         u."solvedCount",
-        u."acceptedCount",
-        u."submissionCount",
         u."countryCode",
         COALESCE(scores."score", 0)::int AS "score",
         COALESCE(scores."scoredProblemCount", 0)::int AS "scoredProblemCount"
       FROM "User" u
       LEFT JOIN scores ON scores."userId" = u."id"
+      LEFT JOIN highest_difficulties ON highest_difficulties."userId" = u."id"
+      LEFT JOIN highest_tier_counts ON highest_tier_counts."userId" = u."id"
       WHERE u."role" NOT IN ('ADMIN', 'MODERATOR')
       ORDER BY
         COALESCE(scores."score", 0) DESC,
         u."solvedCount" DESC,
-        u."acceptedCount" DESC,
-        u."submissionCount" ASC,
+        COALESCE(highest_difficulties."highestSolvedDifficulty", -1) DESC,
+        COALESCE(highest_tier_counts."highestTierSolvedCount", 0) DESC,
         u."handle" ASC
     `);
 
@@ -184,27 +199,55 @@ export class RankingsService {
     const search = query.search?.trim().toLowerCase();
     const currentHandle = query.currentHandle?.trim();
 
-    const items = await this.prisma.user.findMany({
-      where: {
-        role: UserRole.USER,
-      },
-      select: {
-        handle: true,
-        displayName: true,
-        avatarKey: true,
-        duelRating: true,
-        duelWins: true,
-        duelLosses: true,
-        duelDraws: true,
-        countryCode: true,
-      },
-      orderBy: [
-        { duelRating: 'desc' },
-        { duelWins: 'desc' },
-        { duelLosses: 'asc' },
-        { handle: 'asc' },
-      ],
-    });
+    const items = await this.prisma.$queryRaw<DuelRankingRow[]>(Prisma.sql`
+      WITH solved AS (
+        SELECT DISTINCT
+          s."userId",
+          s."problemId",
+          p."difficulty"
+        FROM "Submission" s
+        INNER JOIN "Problem" p ON p."id" = s."problemId"
+        WHERE s."verdict" = 'ACCEPTED'
+          AND p."visibility" = 'PUBLIC'
+          AND p."difficulty" IS NOT NULL
+      ),
+      highest_difficulties AS (
+        SELECT
+          solved."userId",
+          MAX(solved."difficulty")::int AS "highestSolvedDifficulty"
+        FROM solved
+        GROUP BY solved."userId"
+      ),
+      highest_tier_counts AS (
+        SELECT
+          solved."userId",
+          COUNT(*)::int AS "highestTierSolvedCount"
+        FROM solved
+        INNER JOIN highest_difficulties
+          ON highest_difficulties."userId" = solved."userId"
+         AND highest_difficulties."highestSolvedDifficulty" = solved."difficulty"
+        GROUP BY solved."userId"
+      )
+      SELECT
+        u."handle",
+        u."displayName",
+        u."avatarKey",
+        u."duelRating",
+        u."duelWins",
+        u."duelLosses",
+        u."duelDraws",
+        u."countryCode"
+      FROM "User" u
+      LEFT JOIN highest_difficulties ON highest_difficulties."userId" = u."id"
+      LEFT JOIN highest_tier_counts ON highest_tier_counts."userId" = u."id"
+      WHERE u."role" = 'USER'
+      ORDER BY
+        u."duelRating" DESC,
+        u."duelWins" DESC,
+        COALESCE(highest_difficulties."highestSolvedDifficulty", -1) DESC,
+        COALESCE(highest_tier_counts."highestTierSolvedCount", 0) DESC,
+        u."handle" ASC
+    `);
 
     const rankedItems = items.map((item, index) => ({
         ...item,

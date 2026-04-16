@@ -31,6 +31,7 @@ type DuelTierDefinition = {
 
 export const RANKED_PROBLEM_LIMIT = 100;
 export const RANK_WEIGHT_EXPONENT = -0.35;
+export const HARD_PROBLEM_MIN_DIFFICULTY = 10;
 
 const problemTierDefinitions: ProblemTierDefinition[] = [
   { family: 'Bronze', label: 'Bronze 5', minDifficulty: 0, baseScore: 35 },
