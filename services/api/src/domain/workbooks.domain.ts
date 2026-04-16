@@ -733,7 +733,7 @@ function serializeWorkbook(workbook: {
     problem: {
       number: number;
       title: string;
-      difficulty: number;
+      difficulty: number | null;
       acceptedCount: number;
       submissionCount: number;
       submissions?: Array<{ id: string }>;

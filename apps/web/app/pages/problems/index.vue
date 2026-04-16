@@ -4,7 +4,7 @@ definePageMeta({ title: '문제' })
 const route = useRoute()
 const router = useRouter()
 const { user, fetchMe } = useSession()
-const { getTierClass, problemTierScale } = useUi()
+const { getTierClass, hasProblemTier, problemTierScale } = useUi()
 
 await fetchMe()
 
@@ -339,7 +339,10 @@ function getTierLabel(index: string) {
                       {{ problem.title }}
                     </NuxtLink>
                   </div>
-                  <span :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]">
+                  <span
+                    v-if="hasProblemTier(problem.problemTier)"
+                    :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
+                  >
                     {{ problem.problemTier }}
                   </span>
                 </div>

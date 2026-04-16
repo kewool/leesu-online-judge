@@ -12,9 +12,25 @@ type JudgeCase = {
   memoryLimitKb?: number | null
 }
 
+type JudgeCaseUploadItem = {
+  input: string
+  output: string
+  score?: number | null
+  timeLimitMs?: number | null
+  memoryLimitKb?: number | null
+}
+
+type JudgeCaseUploadPayload = {
+  cases: JudgeCaseUploadItem[]
+}
+
 const route = useRoute()
 const { user, fetchMe } = useSession()
-const { getJudgeDataStatusLabel, getProblemVisibilityLabel, getProblemVerificationLabel } = useUi()
+const {
+  getJudgeDataStatusLabel,
+  getProblemVisibilityLabel,
+  getProblemVerificationLabel,
+} = useUi()
 
 await fetchMe()
 
@@ -26,7 +42,11 @@ const problemNumber = computed(() => String(route.params.number))
 const isSaving = ref(false)
 const isPublishing = ref(false)
 const errorMessage = ref('')
-const cases = ref<JudgeCase[]>([{ input: '', output: '', score: 100, timeLimitMs: null, memoryLimitKb: null }])
+const testcaseFileInput = ref<HTMLInputElement | null>(null)
+const testcaseTemplateHref = '/examples/problem-testcases.json'
+const cases = ref<JudgeCase[]>([
+  { input: '', output: '', score: 100, timeLimitMs: null, memoryLimitKb: null },
+])
 
 const [problemBundle, judgeDataBundle] = await Promise.all([
   useAsyncData(
@@ -78,7 +98,7 @@ function addCase() {
   cases.value.push({
     input: '',
     output: '',
-    score: 0,
+    score: 1,
     timeLimitMs: null,
     memoryLimitKb: null,
   })
@@ -103,6 +123,115 @@ function normalizeCases() {
   }))
 }
 
+function openTestcaseFileDialog() {
+  testcaseFileInput.value?.click()
+}
+
+function parseRequiredText(value: unknown, label: string) {
+  if (typeof value !== 'string') {
+    throw new Error(`${label}은 문자열이어야 합니다.`)
+  }
+
+  return value
+}
+
+function parseRequiredInt(value: unknown, label: string, min: number) {
+  const parsed = Number(value)
+  if (!Number.isInteger(parsed) || parsed < min) {
+    throw new Error(`${label}은 ${min} 이상의 정수여야 합니다.`)
+  }
+
+  return parsed
+}
+
+function parseOptionalInt(value: unknown, label: string, min: number) {
+  if (value === undefined || value === null || value === '') {
+    return null
+  }
+
+  const parsed = Number(value)
+  if (!Number.isInteger(parsed) || parsed < min) {
+    throw new Error(`${label}은 ${min} 이상의 정수여야 합니다.`)
+  }
+
+  return parsed
+}
+
+function buildDefaultScores(count: number) {
+  if (count > 100) {
+    return Array.from({ length: count }, () => 1)
+  }
+
+  const base = Math.floor(100 / count)
+  const remainder = 100 % count
+
+  return Array.from({ length: count }, (_, index) => base + (index < remainder ? 1 : 0))
+}
+
+function parseUploadedCases(raw: string) {
+  const normalizedRaw = raw.replace(/^\uFEFF/, '').trim()
+
+  if (!normalizedRaw) {
+    throw new Error('빈 파일입니다.')
+  }
+
+  let payload: JudgeCaseUploadPayload
+  try {
+    payload = JSON.parse(normalizedRaw) as JudgeCaseUploadPayload
+  } catch {
+    throw new Error('JSON 형식이 올바르지 않습니다.')
+  }
+
+  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.cases)) {
+    throw new Error('파일 형식이 올바르지 않습니다. cases 배열이 필요합니다.')
+  }
+
+  if (payload.cases.length < 1 || payload.cases.length > 200) {
+    throw new Error('테스트케이스는 1개 이상 200개 이하만 업로드할 수 있습니다.')
+  }
+
+  const hasAnyScore = payload.cases.some(
+    (item) => item?.score !== undefined && item?.score !== null && item?.score !== '',
+  )
+  const hasAllScores = payload.cases.every(
+    (item) => item?.score !== undefined && item?.score !== null && item?.score !== '',
+  )
+
+  if (hasAnyScore && !hasAllScores) {
+    throw new Error('점수는 모든 케이스에 넣거나, 전부 비워 두어야 합니다.')
+  }
+
+  const defaultScores = hasAllScores ? [] : buildDefaultScores(payload.cases.length)
+
+  return payload.cases.map((item, index) => ({
+    input: parseRequiredText(item?.input, `케이스 ${index + 1} 입력`),
+    output: parseRequiredText(item?.output, `케이스 ${index + 1} 출력`),
+    score: hasAllScores
+      ? parseRequiredInt(item?.score, `케이스 ${index + 1} 점수`, 1)
+      : defaultScores[index],
+    timeLimitMs: parseOptionalInt(item?.timeLimitMs, `케이스 ${index + 1} 시간 제한`, 100),
+    memoryLimitKb: parseOptionalInt(item?.memoryLimitKb, `케이스 ${index + 1} 메모리 제한`, 32768),
+  }))
+}
+
+async function handleCaseFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+
+  if (!file) {
+    return
+  }
+
+  errorMessage.value = ''
+
+  try {
+    const uploadedCases = parseUploadedCases(await file.text())
+    cases.value = uploadedCases
+  } catch (error: any) {
+    errorMessage.value = error?.message ?? '테스트케이스 파일을 불러오지 못했습니다.'
+  }
+}
 async function saveJudgeData() {
   errorMessage.value = ''
   isSaving.value = true
@@ -144,7 +273,7 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
       problem: response.problem,
     }
   } catch (error: any) {
-    errorMessage.value = error?.data?.message ?? '공개 상태를 바꾸지 못했습니다.'
+    errorMessage.value = error?.data?.message ?? '공개 상태를 변경하지 못했습니다.'
   } finally {
     isPublishing.value = false
   }
@@ -191,16 +320,40 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
           v-if="problem.judgeDataStatus === 'READY' && problem.verificationStatus !== 'VERIFIED'"
           class="ui-alert"
         >
-          정답 제출을 통과해야 공개할 수 있습니다.
+          검증 제출이 통과해야 공개할 수 있습니다.
         </div>
 
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">테스트케이스</div>
+            <div class="ui-card-title">테스트케이스 편집</div>
             <div class="ui-card-description">총 점수 {{ totalScore }}</div>
           </div>
 
           <div class="ui-card-content space-y-4">
+            <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+              <input
+                ref="testcaseFileInput"
+                type="file"
+                accept=".json,application/json"
+                class="hidden"
+                @change="handleCaseFileChange"
+              />
+              <button
+                type="button"
+                class="ui-button ui-button-outline ui-button-size-default"
+                @click="openTestcaseFileDialog"
+              >
+                JSON 불러오기
+              </button>
+              <a
+                :href="testcaseTemplateHref"
+                download
+                class="ui-button ui-button-outline ui-button-size-default"
+              >
+                예시 파일
+              </a>
+            </div>
+
             <div
               v-for="(testcase, index) in cases"
               :key="index"
@@ -232,12 +385,12 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
                 </div>
 
                 <div class="space-y-2">
-                  <label class="text-sm font-medium">시간 제한 (선택)</label>
+                  <label class="text-sm font-medium">시간 제한</label>
                   <input v-model.number="testcase.timeLimitMs" type="number" min="100" class="ui-input" />
                 </div>
 
                 <div class="space-y-2">
-                  <label class="text-sm font-medium">메모리 제한 (선택)</label>
+                  <label class="text-sm font-medium">메모리 제한</label>
                   <input v-model.number="testcase.memoryLimitKb" type="number" min="32768" class="ui-input" />
                 </div>
               </div>
@@ -264,7 +417,7 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
 
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">정답 검증</div>
+            <div class="ui-card-title">검증 제출</div>
           </div>
 
           <div class="ui-card-content">
@@ -273,14 +426,14 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
               :to="`/problems/${problem.number}/submit`"
               class="ui-button ui-button-outline ui-button-size-default"
             >
-              검증 제출로 이동
+              제출 페이지로 이동
             </NuxtLink>
           </div>
         </div>
 
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">공개 상태</div>
+            <div class="ui-card-title">공개 상태 변경</div>
           </div>
 
           <div class="ui-card-content flex flex-col gap-3 sm:flex-row">
@@ -290,7 +443,7 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
               :disabled="isPublishing || !canPublish"
               @click="setVisibility('PUBLIC')"
             >
-              {{ isPublishing ? '처리 중...' : '공개하기' }}
+              {{ isPublishing ? '변경 중...' : '공개로 전환' }}
             </button>
 
             <button
@@ -305,7 +458,7 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
         </div>
       </div>
 
-      <div v-else class="ui-empty">문제를 불러오는 중입니다.</div>
+      <div v-else class="ui-empty">문제 정보를 불러오지 못했습니다.</div>
     </main>
   </div>
 </template>

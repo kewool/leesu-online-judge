@@ -2,7 +2,7 @@
 definePageMeta({ title: '내 문제' })
 
 const { user, fetchMe } = useSession()
-const { getJudgeDataStatusLabel, getProblemVisibilityLabel, getProblemVerificationLabel, getTierClass } = useUi()
+const { getJudgeDataStatusLabel, getProblemVisibilityLabel, getProblemVerificationLabel, getTierClass, hasProblemTier } = useUi()
 await fetchMe()
 
 if (!user.value) {
@@ -67,7 +67,10 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
               </div>
               <div class="flex items-start justify-between gap-3">
                 <h2 class="text-xl font-semibold">{{ problem.title }}</h2>
-                <span :class="['ui-badge ui-badge-outline shrink-0', getTierClass(problem.problemTier)]">
+                <span
+                  v-if="hasProblemTier(problem.problemTier)"
+                  :class="['ui-badge ui-badge-outline shrink-0', getTierClass(problem.problemTier)]"
+                >
                   {{ problem.problemTier }}
                 </span>
               </div>

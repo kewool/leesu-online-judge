@@ -513,7 +513,7 @@ export class ProblemsService {
       data: {
         number: nextNumber,
         title: dto.title,
-        difficulty: 0,
+        difficulty: null,
         visibility: ProblemVisibility.DRAFT,
         judgeDataStatus: ProblemJudgeDataStatus.EMPTY,
         verificationStatus: ProblemVerificationStatus.PENDING,
@@ -1257,7 +1257,7 @@ function serializeProblem(
     number: number;
     createdById: string;
     title: string;
-    difficulty: number;
+    difficulty: number | null;
     visibility: ProblemVisibility;
     judgeDataStatus: ProblemJudgeDataStatus;
     verificationStatus: ProblemVerificationStatus;

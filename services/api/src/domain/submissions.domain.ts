@@ -5,6 +5,8 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  HttpException,
+  HttpStatus,
   Injectable,
   NotFoundException,
   Param,
@@ -87,6 +89,7 @@ export class SubmissionsService {
         timeLimitMs: true,
         memoryLimitKb: true,
         outputLimitKb: true,
+        submissionCooldownSec: true,
         bundleManifestKey: true,
         verificationRequiredAt: true,
       },
@@ -121,6 +124,36 @@ export class SubmissionsService {
     const judgeFingerprint = buildJudgeFingerprint(problem);
     const submissionId = randomUUID();
     const sourceStorageKey = buildSubmissionSourceKey(submissionId);
+    const cooldownWindowMs = Math.max(0, problem.submissionCooldownSec) * 1000;
+
+    if (cooldownWindowMs > 0) {
+      const recentSubmission = await this.prisma.submission.findFirst({
+        where: {
+          userId: user.sub,
+          problemId: problem.id,
+        },
+        select: {
+          submittedAt: true,
+        },
+        orderBy: {
+          submittedAt: 'desc',
+        },
+      });
+
+      if (recentSubmission) {
+        const availableAt =
+          recentSubmission.submittedAt.getTime() + cooldownWindowMs;
+        const remainingMs = availableAt - Date.now();
+
+        if (remainingMs > 0) {
+          const remainingSeconds = Math.ceil(remainingMs / 1000);
+          throw new HttpException(
+            `You can submit this problem again in ${remainingSeconds} second${remainingSeconds === 1 ? '' : 's'}.`,
+            HttpStatus.TOO_MANY_REQUESTS,
+          );
+        }
+      }
+    }
 
     const inFlightDuplicate = await this.prisma.submission.findFirst({
       where: {

@@ -8,7 +8,7 @@ definePageMeta({
 
 const route = useRoute()
 const { user, fetchMe } = useSession()
-const { formatDate, getTierClass } = useUi()
+const { formatDate, getTierClass, hasProblemTier } = useUi()
 
 await fetchMe()
 
@@ -224,7 +224,10 @@ async function deleteWorkbook() {
                 </NuxtLink>
               </td>
               <td class="p-4 align-middle">
-                <span :class="['ui-badge ui-badge-outline', getTierClass(item.problem.problemTier)]">
+                <span
+                  v-if="hasProblemTier(item.problem.problemTier)"
+                  :class="['ui-badge ui-badge-outline', getTierClass(item.problem.problemTier)]"
+                >
                   {{ item.problem.problemTier }}
                 </span>
               </td>

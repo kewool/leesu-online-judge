@@ -5,7 +5,7 @@ definePageMeta({ title: '홈' })
 
 const runtimeConfig = useRuntimeConfig()
 const { user, fetchMe } = useSession()
-const { getTierClass } = useUi()
+const { getTierClass, hasProblemTier } = useUi()
 
 await fetchMe()
 
@@ -161,7 +161,10 @@ useHead({
                   <span class="mr-2 font-mono text-sm text-muted-foreground">#{{ problem.number }}</span>
                   <span class="font-medium">{{ problem.title }}</span>
                 </div>
-                <span :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]">
+                <span
+                  v-if="hasProblemTier(problem.problemTier)"
+                  :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
+                >
                   {{ problem.problemTier }}
                 </span>
               </NuxtLink>

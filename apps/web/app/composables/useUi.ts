@@ -104,6 +104,10 @@ function getTierClass(tier?: string | null) {
   return tierClasses[family] || 'bg-muted text-muted-foreground border-border'
 }
 
+function hasProblemTier(value?: string | null) {
+  return String(value ?? '').trim().length > 0
+}
+
 function getProblemTierMeta(value?: number | string | null) {
   if (typeof value === 'number' && Number.isFinite(value)) {
     const index = Math.min(problemTierScale.length - 1, Math.max(0, Math.round(value)))
@@ -111,7 +115,7 @@ function getProblemTierMeta(value?: number | string | null) {
   }
 
   const label = String(value ?? '').trim()
-  return problemTierScale.find((item) => item.label === label) || problemTierScale[0]
+  return problemTierScale.find((item) => item.label === label) || null
 }
 
 function getProblemVisibilityLabel(value?: string | null) {
@@ -215,6 +219,7 @@ export function useUi() {
     getJudgeDataStatusLabel,
     getProblemVerificationLabel,
     getTierClass,
+    hasProblemTier,
     getDifficultyTone,
     getVerdictClass,
     getVerdictLabel,

@@ -196,7 +196,7 @@ model Problem {
   id                  String                @id @default(cuid())
   number              Int                   @unique
   title               String
-  difficulty          Int                   @default(0)
+  difficulty          Int?
   visibility          ProblemVisibility     @default(DRAFT)
   judgeDataStatus     ProblemJudgeDataStatus @default(EMPTY)
   verificationStatus  ProblemVerificationStatus @default(PENDING)
@@ -216,6 +216,7 @@ model Problem {
   timeLimitMs         Int
   memoryLimitKb       Int
   outputLimitKb       Int                   @default(1024)
+  submissionCooldownSec Int                @default(3)
   bundleManifestKey   String
   testcaseBundleKey   String
   assetPrefix         String?

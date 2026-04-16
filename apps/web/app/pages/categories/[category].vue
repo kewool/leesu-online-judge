@@ -4,7 +4,7 @@ definePageMeta({ title: '카테고리 상세' })
 const route = useRoute()
 const router = useRouter()
 const { user, fetchMe } = useSession()
-const { getTierClass, problemTierScale } = useUi()
+const { getTierClass, hasProblemTier, problemTierScale } = useUi()
 
 await fetchMe()
 
@@ -252,7 +252,10 @@ function clearFilters() {
                 </NuxtLink>
               </td>
               <td class="p-4 align-middle">
-                <span :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]">
+                <span
+                  v-if="hasProblemTier(problem.problemTier)"
+                  :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
+                >
                   {{ problem.problemTier }}
                 </span>
               </td>

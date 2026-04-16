@@ -4,7 +4,7 @@ import { ArrowLeft, Search, X } from 'lucide-vue-next'
 definePageMeta({ title: '문제집 만들기' })
 
 const { user, fetchMe } = useSession()
-const { getTierClass } = useUi()
+const { getTierClass, hasProblemTier } = useUi()
 
 await fetchMe()
 
@@ -16,7 +16,7 @@ const form = reactive({
   title: '',
   description: '',
   visibility: 'PUBLIC',
-  selectedProblems: [] as Array<{ number: number; title: string; problemTier: string }>,
+  selectedProblems: [] as Array<{ number: number; title: string; problemTier: string | null }>,
 })
 
 const search = ref('')
@@ -183,7 +183,10 @@ async function handleSubmit() {
                   <div class="font-medium">#{{ problem.number }} {{ problem.title }}</div>
                 </div>
                 <div class="flex items-center gap-2">
-                  <span :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]">
+                  <span
+                    v-if="hasProblemTier(problem.problemTier)"
+                    :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
+                  >
                     {{ problem.problemTier }}
                   </span>
                   <button type="button" class="ui-button ui-button-ghost ui-button-size-sm" @click="removeProblem(problem.number)">
@@ -223,7 +226,10 @@ async function handleSubmit() {
                     <td class="p-4 align-middle font-mono text-sm">#{{ problem.number }}</td>
                     <td class="p-4 align-middle">{{ problem.title }}</td>
                     <td class="p-4 align-middle">
-                      <span :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]">
+                      <span
+                        v-if="hasProblemTier(problem.problemTier)"
+                        :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
+                      >
                         {{ problem.problemTier }}
                       </span>
                     </td>

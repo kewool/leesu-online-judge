@@ -10,6 +10,7 @@ const route = useRoute()
 const { user, fetchMe } = useSession()
 const {
   getTierClass,
+  hasProblemTier,
   getLanguageLabel,
   getVerdictClass,
   getVerdictLabel,
@@ -137,7 +138,10 @@ async function submitCode() {
               </div>
               <div class="flex items-start justify-between gap-3">
                 <div class="ui-card-title">{{ problem.title }}</div>
-                <span :class="['ui-badge ui-badge-outline shrink-0', getTierClass(problem.problemTier)]">
+                <span
+                  v-if="hasProblemTier(problem.problemTier)"
+                  :class="['ui-badge ui-badge-outline shrink-0', getTierClass(problem.problemTier)]"
+                >
                   {{ problem.problemTier }}
                 </span>
               </div>

@@ -14,6 +14,7 @@ const {
   getProblemVisibilityLabel,
   getProblemVerificationLabel,
   getTierClass,
+  hasProblemTier,
   getLanguageLabel,
   getVerdictClass,
   getVerdictLabel,
@@ -142,7 +143,10 @@ async function deleteNote() {
             </div>
             <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <h1 class="text-2xl font-bold">{{ problem.title }}</h1>
-              <span :class="['ui-badge ui-badge-outline shrink-0', getTierClass(problem.problemTier)]">
+              <span
+                v-if="hasProblemTier(problem.problemTier)"
+                :class="['ui-badge ui-badge-outline shrink-0', getTierClass(problem.problemTier)]"
+              >
                 {{ problem.problemTier }}
               </span>
             </div>

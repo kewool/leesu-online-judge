@@ -713,7 +713,7 @@ function serializeDuelMatch(
       id: string;
       number: number;
       title: string;
-      difficulty: number;
+      difficulty: number | null;
     };
   },
   viewerId: string,
@@ -810,6 +810,7 @@ async function computeUserStandardScore(
 
   const scores = solvedProblems
     .map((item) => getProblemScoring(item.problem.difficulty).problemScore)
+    .filter((score): score is number => score !== null)
     .sort((left, right) => right - left)
     .slice(0, 100);
 
@@ -840,6 +841,9 @@ async function pickProblemForMatch(
       visibility: ProblemVisibility.PUBLIC,
       judgeDataStatus: ProblemJudgeDataStatus.READY,
       verificationStatus: ProblemVerificationStatus.VERIFIED,
+      difficulty: {
+        not: null,
+      },
       NOT: [
         {
           submissions: {
@@ -872,13 +876,21 @@ async function pickProblemForMatch(
   }
 
   const rankedCandidates = problems
-    .map((problem) => {
+    .flatMap((problem) => {
       const scoring = getProblemScoring(problem.difficulty);
-      return {
-        ...problem,
-        problemScore: scoring.problemScore,
-        distance: Math.abs(scoring.problemScore - targetProblemScore),
-      };
+
+      if (problem.difficulty === null || scoring.problemScore === null) {
+        return [];
+      }
+
+      return [
+        {
+          ...problem,
+          difficulty: problem.difficulty,
+          problemScore: scoring.problemScore,
+          distance: Math.abs(scoring.problemScore - targetProblemScore),
+        },
+      ];
     })
     .sort((left, right) => {
       if (left.distance !== right.distance) {

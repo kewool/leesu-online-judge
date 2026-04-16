@@ -20,7 +20,7 @@ const prisma = new PrismaClient();
 type ProblemSeed = {
   number: number;
   title: string;
-  difficulty: number;
+  difficulty: number | null;
   visibility: ProblemVisibility;
   judgeDataStatus: ProblemJudgeDataStatus;
   verificationStatus: ProblemVerificationStatus;
@@ -52,7 +52,7 @@ const problemSeeds: ProblemSeed[] = [
   {
     number: 1,
     title: 'Hello, world!',
-    difficulty: 0,
+    difficulty: null,
     visibility: ProblemVisibility.PUBLIC,
     judgeDataStatus: ProblemJudgeDataStatus.READY,
     verificationStatus: ProblemVerificationStatus.VERIFIED,

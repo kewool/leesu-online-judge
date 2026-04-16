@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, GripHorizontal, Vote } from 'lucide-vue-next
 
 const props = defineProps<{
   problemNumber: number
-  currentTier: string
+  currentTier: string | null
   voteCount: number
   initialVote?: number | null
   canVote: boolean
@@ -20,10 +20,17 @@ const isSaving = ref(false)
 const message = ref('')
 
 watchEffect(() => {
-  selectedIndex.value = props.initialVote ?? getProblemTierMeta(props.currentTier).index
+  selectedIndex.value = props.initialVote ?? 0
 })
 
 const selectedTier = computed(() => getProblemTierMeta(selectedIndex.value))
+const selectedTierDetail = computed(() => {
+  const prefix = `${selectedTier.value.family} `
+  return selectedTier.value.label.startsWith(prefix)
+    ? selectedTier.value.label.slice(prefix.length)
+    : ''
+})
+const currentTierLabel = computed(() => props.currentTier || '집계 없음')
 const hasChanged = computed(() => {
   if (props.initialVote === null || props.initialVote === undefined) {
     return true
@@ -71,7 +78,7 @@ async function submitVote() {
         난이도 투표
       </div>
       <div class="ui-card-description">
-        {{ currentTier }}
+        {{ currentTierLabel }}
         <template v-if="voteCount > 0"> · 투표 {{ voteCount }}개</template>
       </div>
     </div>
@@ -84,8 +91,11 @@ async function submitVote() {
             getTierClass(selectedTier.label),
           ]"
         >
-          <span class="text-xs font-semibold">{{ selectedTier.family }}</span>
-          <span class="text-sm font-bold">{{ selectedTier.label.replace(`${selectedTier.family} `, '') }}</span>
+          <template v-if="selectedTierDetail">
+            <span class="text-xs font-semibold">{{ selectedTier.family }}</span>
+            <span class="text-sm font-bold">{{ selectedTierDetail }}</span>
+          </template>
+          <span v-else class="text-sm font-bold">{{ selectedTier.label }}</span>
         </div>
       </div>
 
@@ -135,7 +145,7 @@ async function submitVote() {
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-          <span>현재 집계: {{ currentTier }}</span>
+          <span>현재 집계: {{ currentTierLabel }}</span>
           <span v-if="initialVote !== null && initialVote !== undefined">
             내 투표: {{ getProblemTierMeta(initialVote).label }}
           </span>

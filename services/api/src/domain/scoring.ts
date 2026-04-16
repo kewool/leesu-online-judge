@@ -84,8 +84,16 @@ const duelTierDefinitions: UserTierDefinition[] = [
 
 export function getProblemScoring(difficulty?: number | null) {
   const normalizedDifficulty = normalizeDifficulty(difficulty);
-  const profile =
-    problemTierDefinitions[normalizedDifficulty] ?? problemTierDefinitions[0];
+  if (normalizedDifficulty === null) {
+    return {
+      normalizedDifficulty: null,
+      problemTier: null,
+      problemTierGroup: null,
+      problemScore: null,
+    };
+  }
+
+  const profile = problemTierDefinitions[normalizedDifficulty];
 
   return {
     normalizedDifficulty,
@@ -120,10 +128,14 @@ export function buildProblemScoreCase(columnExpression: string) {
     )
     .join(' ');
 
-  return Prisma.raw(`CASE ${cases} ELSE 100 END`);
+  return Prisma.raw(`CASE WHEN ${columnExpression} IS NULL THEN NULL ${cases} ELSE NULL END`);
 }
 
 function normalizeDifficulty(difficulty?: number | null) {
+  if (difficulty === null || difficulty === undefined || !Number.isFinite(difficulty)) {
+    return null;
+  }
+
   const numericDifficulty = Number.isFinite(difficulty)
     ? Math.trunc(difficulty as number)
     : 0;

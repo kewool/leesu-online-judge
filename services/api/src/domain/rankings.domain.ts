@@ -60,6 +60,7 @@ export class RankingsService {
         INNER JOIN "Problem" p ON p."id" = s."problemId"
         WHERE s."verdict" = 'ACCEPTED'
           AND p."visibility" = 'PUBLIC'
+          AND p."difficulty" IS NOT NULL
       ),
       ranked AS (
         SELECT
