@@ -1,11 +1,12 @@
 <script setup lang="ts">
 definePageMeta({
-  title: '문제 수정',
+  titleText: { ko: '문제 수정', en: 'Edit Problem' },
   validate: (route) => /^\d+$/.test(String(route.params.number ?? '')),
 })
 
 const route = useRoute()
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 await fetchMe()
 
 if (!user.value) {
@@ -39,7 +40,7 @@ async function handleSubmit(payload: Record<string, unknown>) {
 
     await navigateTo(`/problems/${response.problem.number}`)
   } catch (error: any) {
-    errorMessage.value = error?.data?.message ?? '문제를 수정하지 못했습니다.'
+    errorMessage.value = error?.data?.message ?? text('문제를 수정하지 못했습니다.', 'Failed to update the problem.')
   } finally {
     isSaving.value = false
   }
@@ -53,20 +54,20 @@ async function handleSubmit(payload: Record<string, unknown>) {
     <main class="page-container">
       <div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <NuxtLink :to="`/problems/${problemNumber}`" class="text-sm text-muted-foreground hover:text-foreground">
-          문제로 돌아가기
+          {{ text('문제로 돌아가기', 'Back to problem') }}
         </NuxtLink>
         <NuxtLink
           :to="`/problems/${problemNumber}/judge-data`"
           class="ui-button ui-button-outline ui-button-size-sm w-full sm:w-auto"
         >
-          채점 데이터
+          {{ text('채점 데이터', 'Judge data') }}
         </NuxtLink>
       </div>
 
       <ProblemEditorForm
         v-if="problem"
-        heading="문제 수정"
-        submit-label="문제 저장"
+        :heading="text('문제 수정', 'Edit problem')"
+        :submit-label="text('문제 저장', 'Save problem')"
         :submitting="isSaving"
         :error-message="errorMessage"
         :initial-problem="problem"
@@ -74,7 +75,7 @@ async function handleSubmit(payload: Record<string, unknown>) {
         @submit="handleSubmit"
       />
 
-      <div v-else class="ui-empty">문제를 불러오는 중입니다.</div>
+      <div v-else class="ui-empty">{{ text('문제를 불러오는 중입니다.', 'Loading problem...') }}</div>
     </main>
   </div>
 </template>

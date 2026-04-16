@@ -10,6 +10,7 @@ const emit = defineEmits<{
 }>()
 
 const { getPaginationWindow } = useUi()
+const { text } = useLocale()
 
 const totalPages = computed(() => Math.max(1, Math.ceil(props.total / props.pageSize)))
 const pageNumbers = computed(() => getPaginationWindow(props.page, totalPages.value))
@@ -28,7 +29,7 @@ function setPage(value: number) {
 <template>
   <div v-if="totalPages > 1" class="pagination-responsive">
     <p class="text-xs text-muted-foreground sm:text-sm">
-      총 {{ total }}개 중 {{ startItem }}~{{ endItem }}개 표시
+      {{ text('총 {total}개 중 {start}~{end}개 표시', 'Showing {start}-{end} of {total}', { total, start: startItem, end: endItem }) }}
     </p>
     <div class="pagination-controls-responsive">
       <button
@@ -37,7 +38,7 @@ function setPage(value: number) {
         :disabled="page === 1"
         @click="setPage(1)"
       >
-        처음
+        {{ text('처음', 'First') }}
       </button>
       <button
         type="button"
@@ -45,7 +46,7 @@ function setPage(value: number) {
         :disabled="page === 1"
         @click="setPage(page - 1)"
       >
-        이전
+        {{ text('이전', 'Prev') }}
       </button>
       <button
         v-for="pageNumber in pageNumbers"
@@ -65,7 +66,7 @@ function setPage(value: number) {
         :disabled="page === totalPages"
         @click="setPage(page + 1)"
       >
-        다음
+        {{ text('다음', 'Next') }}
       </button>
       <button
         type="button"
@@ -73,7 +74,7 @@ function setPage(value: number) {
         :disabled="page === totalPages"
         @click="setPage(totalPages)"
       >
-        마지막
+        {{ text('마지막', 'Last') }}
       </button>
     </div>
   </div>

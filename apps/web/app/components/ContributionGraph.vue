@@ -1,4 +1,6 @@
 <script setup lang="ts">
+const { text } = useLocale()
+
 const props = defineProps<{
   submissions?: Array<{ submittedAt: string | Date }>
   contributions?: Array<{ date: string | Date; count: number }>
@@ -81,8 +83,10 @@ function getColorClass(count: number) {
 <template>
   <div class="ui-card">
     <div class="ui-card-header pb-2">
-      <div class="ui-card-title text-base">제출 활동</div>
-      <div class="ui-card-description">최근 1년간 {{ totalContributionDays }}일 제출</div>
+      <div class="ui-card-title text-base">{{ text('제출 활동', 'Submission activity') }}</div>
+      <div class="ui-card-description">
+        {{ text('최근 1년간 {days}일 제출', 'Submitted on {days} days in the last year', { days: totalContributionDays }) }}
+      </div>
     </div>
     <div class="ui-card-content">
       <div class="overflow-x-auto">
@@ -95,19 +99,19 @@ function getColorClass(count: number) {
                 'h-[10px] w-[10px]',
                 day.count === -1 ? 'bg-transparent' : getColorClass(day.count),
               ]"
-              :title="day.date ? `${day.date}: ${day.count}회 제출` : ''"
+              :title="day.date ? text('{date}: {count}회 제출', '{date}: {count} submissions', { date: day.date, count: day.count }) : ''"
             />
           </div>
         </div>
       </div>
       <div class="mt-2 flex flex-wrap items-center justify-start gap-1 text-xs text-muted-foreground sm:justify-end">
-        <span>적음</span>
+        <span>{{ text('적음', 'Less') }}</span>
         <div class="h-[10px] w-[10px] bg-muted" />
         <div class="h-[10px] w-[10px] bg-green-200 dark:bg-green-900" />
         <div class="h-[10px] w-[10px] bg-green-400 dark:bg-green-700" />
         <div class="h-[10px] w-[10px] bg-green-500 dark:bg-green-600" />
         <div class="h-[10px] w-[10px] bg-green-600 dark:bg-green-500" />
-        <span>많음</span>
+        <span>{{ text('많음', 'More') }}</span>
       </div>
     </div>
   </div>

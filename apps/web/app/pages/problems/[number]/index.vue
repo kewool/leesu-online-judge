@@ -2,12 +2,13 @@
 import { Clock, Database, MessageSquare, Save, StickyNote, Trash2 } from 'lucide-vue-next'
 
 definePageMeta({
-  title: '문제 상세',
+  titleText: { ko: '문제 상세', en: 'Problem' },
   validate: (route) => /^\d+$/.test(String(route.params.number ?? '')),
 })
 
 const route = useRoute()
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const {
   formatDate,
   getJudgeDataStatusLabel,
@@ -60,7 +61,9 @@ const canSubmit = computed(
     (problem.value?.visibility === 'PUBLIC' || problem.value?.canEdit),
 )
 const submitButtonLabel = computed(() =>
-  problem.value?.canEdit && problem.value?.visibility !== 'PUBLIC' ? '검증 제출' : '코드 제출',
+  problem.value?.canEdit && problem.value?.visibility !== 'PUBLIC'
+    ? text('검증 제출', 'Verification submission')
+    : text('코드 제출', 'Submit code'),
 )
 
 const noteContent = ref('')
@@ -127,7 +130,7 @@ async function deleteNote() {
         to="/problems"
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
-        문제 목록으로 돌아가기
+        {{ text('문제 목록으로 돌아가기', 'Back to problems') }}
       </NuxtLink>
 
       <div class="mb-8">
@@ -151,7 +154,7 @@ async function deleteNote() {
               </span>
             </div>
             <div v-if="problem.createdBy" class="mt-2 text-sm text-muted-foreground">
-              작성자
+              {{ text('작성자', 'Author') }}
               <NuxtLink :to="`/profile/${problem.createdBy.handle}`" class="hover:underline">
                 {{ problem.createdBy.displayName }}
               </NuxtLink>
@@ -164,14 +167,14 @@ async function deleteNote() {
               :to="`/problems/${problem.number}/judge-data`"
               class="ui-button ui-button-outline ui-button-size-default"
             >
-              채점 데이터
+              {{ text('채점 데이터', 'Judge data') }}
             </NuxtLink>
             <NuxtLink
               v-if="problem.canEdit"
               :to="`/problems/${problem.number}/edit`"
               class="ui-button ui-button-outline ui-button-size-default"
             >
-              문제 수정
+              {{ text('문제 수정', 'Edit problem') }}
             </NuxtLink>
             <NuxtLink
               v-if="user && canSubmit"
@@ -185,19 +188,19 @@ async function deleteNote() {
               to="/login"
               class="ui-button ui-button-default ui-button-size-default"
             >
-              로그인 후 제출
+              {{ text('로그인 후 제출', 'Log in to submit') }}
             </NuxtLink>
           </div>
         </div>
 
         <div v-if="problem.canEdit && problem.judgeDataStatus !== 'READY'" class="mb-4 ui-alert">
-          채점 데이터를 저장한 뒤 공개할 수 있습니다.
+          {{ text('채점 데이터를 저장한 뒤 공개할 수 있습니다.', 'You can publish this problem after saving judge data.') }}
         </div>
         <div
           v-else-if="problem.canEdit && problem.verificationStatus !== 'VERIFIED'"
           class="mb-4 ui-alert"
         >
-          정답 제출을 통과해야 공개할 수 있습니다.
+          {{ text('정답 제출을 통과해야 공개할 수 있습니다.', 'You can publish this problem after an accepted verification submission.') }}
         </div>
 
         <div class="mb-4 flex flex-wrap gap-2">
@@ -213,14 +216,14 @@ async function deleteNote() {
         <div class="flex flex-wrap gap-6 text-sm text-muted-foreground">
           <div class="flex items-center gap-2">
             <Clock class="h-4 w-4" />
-            <span>시간 제한: {{ problem.timeLimit }}</span>
+            <span>{{ text('시간 제한: {time}', 'Time limit: {time}', { time: problem.timeLimit }) }}</span>
           </div>
           <div class="flex items-center gap-2">
             <Database class="h-4 w-4" />
-            <span>메모리 제한: {{ problem.memoryLimit }}</span>
+            <span>{{ text('메모리 제한: {memory}', 'Memory limit: {memory}', { memory: problem.memoryLimit }) }}</span>
           </div>
           <div>
-            정답 비율:
+            {{ text('정답 비율:', 'Acceptance rate:') }}
             {{
               problem.submissionCount > 0
                 ? `${((problem.acceptedCount / problem.submissionCount) * 100).toFixed(1)}% (${problem.acceptedCount}/${problem.submissionCount})`
@@ -248,21 +251,21 @@ async function deleteNote() {
             :class="['ui-tabs-trigger', activeTab === 'description' ? 'ui-tabs-trigger-active' : '']"
             @click="activeTab = 'description'"
           >
-            문제 설명
+            {{ text('문제 설명', 'Statement') }}
           </button>
           <button
             type="button"
             :class="['ui-tabs-trigger', activeTab === 'submissions' ? 'ui-tabs-trigger-active' : '']"
             @click="activeTab = 'submissions'"
           >
-            제출 현황
+            {{ text('제출 현황', 'Submissions') }}
           </button>
           <button
             type="button"
             :class="['ui-tabs-trigger', activeTab === 'discussion' ? 'ui-tabs-trigger-active' : '']"
             @click="activeTab = 'discussion'"
           >
-            토론
+            {{ text('토론', 'Discussion') }}
           </button>
           <button
             v-if="user"
@@ -271,31 +274,31 @@ async function deleteNote() {
             @click="activeTab = 'note'"
           >
             <StickyNote class="h-4 w-4" />
-            내 메모
+            {{ text('내 메모', 'My notes') }}
           </button>
         </div>
       </div>
 
       <div v-if="activeTab === 'description'" class="space-y-8">
         <section>
-          <h2 class="mb-4 text-lg font-semibold">문제 설명</h2>
+          <h2 class="mb-4 text-lg font-semibold">{{ text('문제 설명', 'Statement') }}</h2>
           <div class="ui-markdown" v-html="statementHtml" />
         </section>
 
         <section class="grid gap-6 md:grid-cols-2">
           <div>
-            <h3 class="mb-2 font-semibold">입력</h3>
+            <h3 class="mb-2 font-semibold">{{ text('입력', 'Input') }}</h3>
             <div class="ui-markdown bg-muted p-4" v-html="inputHtml" />
           </div>
           <div>
-            <h3 class="mb-2 font-semibold">출력</h3>
+            <h3 class="mb-2 font-semibold">{{ text('출력', 'Output') }}</h3>
             <div class="ui-markdown bg-muted p-4" v-html="outputHtml" />
           </div>
         </section>
 
         <section>
-          <h2 class="mb-4 text-lg font-semibold">예시</h2>
-          <div v-if="examples.length === 0" class="ui-empty">등록된 예시가 없습니다.</div>
+          <h2 class="mb-4 text-lg font-semibold">{{ text('예시', 'Examples') }}</h2>
+          <div v-if="examples.length === 0" class="ui-empty">{{ text('등록된 예시가 없습니다.', 'No examples have been added.') }}</div>
           <div v-else class="space-y-4">
             <div
               v-for="(example, index) in examples"
@@ -303,15 +306,15 @@ async function deleteNote() {
               class="border border-border"
             >
               <div class="border-b border-border bg-muted/50 px-4 py-2">
-                <span class="font-medium">예시 {{ index + 1 }}</span>
+                <span class="font-medium">{{ text('예시 {index}', 'Example {index}', { index: index + 1 }) }}</span>
               </div>
               <div class="grid divide-y divide-border md:grid-cols-2 md:divide-x md:divide-y-0">
                 <div class="p-4">
-                  <h4 class="mb-2 text-sm font-medium text-muted-foreground">입력</h4>
-                  <pre class="overflow-x-auto bg-muted p-3 text-sm">{{ example.input || '(없음)' }}</pre>
+                  <h4 class="mb-2 text-sm font-medium text-muted-foreground">{{ text('입력', 'Input') }}</h4>
+                  <pre class="overflow-x-auto bg-muted p-3 text-sm">{{ example.input || text('(없음)', '(none)') }}</pre>
                 </div>
                 <div class="p-4">
-                  <h4 class="mb-2 text-sm font-medium text-muted-foreground">출력</h4>
+                  <h4 class="mb-2 text-sm font-medium text-muted-foreground">{{ text('출력', 'Output') }}</h4>
                   <pre class="overflow-x-auto bg-muted p-3 text-sm">{{ example.output }}</pre>
                 </div>
               </div>
@@ -326,7 +329,7 @@ async function deleteNote() {
         </section>
 
         <section v-if="problem.constraints?.length || problem.constraintMd">
-          <h2 class="mb-4 text-lg font-semibold">제약 조건</h2>
+          <h2 class="mb-4 text-lg font-semibold">{{ text('제약 조건', 'Constraints') }}</h2>
           <div v-if="problem.constraints?.length" class="space-y-2">
             <div
               v-for="constraint in problem.constraints"
@@ -341,17 +344,17 @@ async function deleteNote() {
       </div>
 
       <div v-else-if="activeTab === 'submissions'">
-        <div v-if="submissions.length === 0" class="ui-empty">아직 제출 기록이 없습니다.</div>
+        <div v-if="submissions.length === 0" class="ui-empty">{{ text('아직 제출 기록이 없습니다.', 'There are no submissions yet.') }}</div>
         <div v-else class="overflow-x-auto border border-border">
           <table class="w-full caption-bottom text-sm">
             <thead>
               <tr class="border-b">
-                <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">사용자</th>
-                <th class="hidden h-12 w-28 px-4 text-left align-middle font-medium text-muted-foreground sm:table-cell">언어</th>
-                <th class="h-12 w-36 px-4 text-left align-middle font-medium text-muted-foreground">결과</th>
-                <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">실행 시간</th>
-                <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell">메모리</th>
-                <th class="hidden h-12 w-40 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">제출 시각</th>
+                <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('사용자', 'User') }}</th>
+                <th class="hidden h-12 w-28 px-4 text-left align-middle font-medium text-muted-foreground sm:table-cell">{{ text('언어', 'Language') }}</th>
+                <th class="h-12 w-36 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('결과', 'Result') }}</th>
+                <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">{{ text('실행 시간', 'Runtime') }}</th>
+                <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell">{{ text('메모리', 'Memory') }}</th>
+                <th class="hidden h-12 w-40 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">{{ text('제출 시각', 'Submitted at') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -395,18 +398,18 @@ async function deleteNote() {
 
       <div v-else-if="activeTab === 'discussion'">
         <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h3 class="font-semibold">토론</h3>
+          <h3 class="font-semibold">{{ text('토론', 'Discussion') }}</h3>
           <NuxtLink
             v-if="user"
             :to="`/board/new?problemNumber=${problem.number}`"
             class="ui-button ui-button-outline ui-button-size-sm w-full sm:w-auto"
           >
             <MessageSquare class="h-4 w-4" />
-            글 작성
+            {{ text('글 작성', 'Write post') }}
           </NuxtLink>
         </div>
         <div v-if="discussions.length === 0" class="ui-empty">
-          아직 등록된 토론이 없습니다.
+          {{ text('아직 등록된 토론이 없습니다.', 'There are no discussion posts yet.') }}
         </div>
         <div v-else class="divide-y divide-border border border-border">
           <NuxtLink
@@ -417,7 +420,7 @@ async function deleteNote() {
           >
             <h4 class="mb-1 font-medium">{{ post.title }}</h4>
             <div class="text-sm text-muted-foreground">
-              {{ post.author.displayName }} · 댓글 {{ post.commentCount }}
+              {{ post.author.displayName }} · {{ text('댓글 {count}', '{count} comments', { count: post.commentCount }) }}
             </div>
           </NuxtLink>
         </div>
@@ -428,14 +431,14 @@ async function deleteNote() {
           <div class="ui-card-header">
             <div class="ui-card-title flex items-center gap-2">
               <StickyNote class="h-5 w-5" />
-              내 메모
+              {{ text('내 메모', 'My notes') }}
             </div>
-            <div class="ui-card-description">본인만 볼 수 있습니다.</div>
+            <div class="ui-card-description">{{ text('본인만 볼 수 있습니다.', 'Only you can see this.') }}</div>
           </div>
           <div class="ui-card-content space-y-4">
             <textarea
               v-model="noteContent"
-              placeholder="아이디어나 풀이 메모를 적어 두세요."
+              :placeholder="text('아이디어나 풀이 메모를 적어 두세요.', 'Write down ideas or solution notes.')"
               class="ui-textarea min-h-[200px] font-mono text-sm"
               @input="noteSaved = false"
             />
@@ -443,8 +446,8 @@ async function deleteNote() {
               <div class="text-sm text-muted-foreground">
                 {{
                   noteBundle.data.value?.note?.updatedAt
-                    ? `최근 저장 ${formatDate(noteBundle.data.value.note.updatedAt)}`
-                    : '아직 저장한 메모가 없습니다.'
+                    ? text('최근 저장 {date}', 'Last saved {date}', { date: formatDate(noteBundle.data.value.note.updatedAt) })
+                    : text('아직 저장한 메모가 없습니다.', 'You have not saved a note yet.')
                 }}
               </div>
               <div class="flex flex-wrap items-center gap-2">
@@ -456,7 +459,7 @@ async function deleteNote() {
                   @click="deleteNote"
                 >
                   <Trash2 class="h-4 w-4" />
-                  삭제
+                  {{ text('삭제', 'Delete') }}
                 </button>
                 <button
                   type="button"
@@ -465,7 +468,13 @@ async function deleteNote() {
                   @click="saveNote"
                 >
                   <Save class="h-4 w-4" />
-                  {{ noteBusy ? '저장 중...' : noteSaved ? '저장됨' : '저장' }}
+                  {{
+                    noteBusy
+                      ? text('저장 중...', 'Saving...')
+                      : noteSaved
+                        ? text('저장됨', 'Saved')
+                        : text('저장', 'Save')
+                  }}
                 </button>
               </div>
             </div>
@@ -475,7 +484,7 @@ async function deleteNote() {
     </main>
 
     <main v-else class="page-container">
-      <div class="ui-empty">문제를 찾을 수 없습니다.</div>
+      <div class="ui-empty">{{ text('문제를 찾을 수 없습니다.', 'Problem not found.') }}</div>
     </main>
   </div>
 </template>

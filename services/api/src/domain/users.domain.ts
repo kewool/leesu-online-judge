@@ -21,6 +21,7 @@ import { Prisma, UserRole } from '@prisma/client';
 import {
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -34,6 +35,7 @@ import {
   type AuthenticatedUser,
 } from '../common/auth';
 import { apiConfig } from '../common/config';
+import { SUPPORTED_LOCALES, normalizeLocale } from '../common/locales';
 import { MainPrismaService } from '../common/prisma.service';
 import {
   type RestrictionScope,
@@ -76,6 +78,7 @@ class UpdateSettingsDto {
   @IsOptional()
   @IsString()
   @MaxLength(16)
+  @IsIn(SUPPORTED_LOCALES)
   locale?: string;
 
   @IsOptional()
@@ -389,9 +392,15 @@ export class UsersService {
   }
 
   async updateSettings(userId: string, dto: UpdateSettingsDto) {
+    const normalizedLocale =
+      dto.locale === undefined ? undefined : normalizeLocale(dto.locale);
+
     const user = await this.prisma.user.update({
       where: { id: userId },
-      data: dto,
+      data: {
+        ...dto,
+        locale: normalizedLocale,
+      },
       select: {
         email: true,
         locale: true,

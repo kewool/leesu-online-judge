@@ -1,27 +1,28 @@
 <script setup lang="ts">
 import { BookOpen, Clock3, Heart, Plus, User } from 'lucide-vue-next'
 
-definePageMeta({ title: '문제집' })
+definePageMeta({ titleText: { ko: '문제집', en: 'Workbooks' } })
 
 const route = useRoute()
 const router = useRouter()
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const { formatDate } = useUi()
 
 await fetchMe()
 
-const sortOptions = [
-  { value: 'updated', label: '최근 수정순' },
-  { value: 'newest', label: '최근 생성순' },
-  { value: 'likes_desc', label: '좋아요 많은순' },
-  { value: 'problems_desc', label: '문제 많은순' },
-  { value: 'title_asc', label: '제목 가나다순' },
-] as const
+const sortOptions = computed(() => [
+  { value: 'updated', label: text('최근 수정순', 'Recently updated') },
+  { value: 'newest', label: text('최근 생성순', 'Newest first') },
+  { value: 'likes_desc', label: text('좋아요 많은순', 'Most liked') },
+  { value: 'problems_desc', label: text('문제 많은순', 'Most problems') },
+  { value: 'title_asc', label: text('제목 가나다순', 'Title A-Z') },
+] as const)
 
-const scopeOptions = [
-  { value: 'all', label: '공개 문제집' },
-  { value: 'mine', label: '내 문제집' },
-] as const
+const scopeOptions = computed(() => [
+  { value: 'all', label: text('공개 문제집', 'Public workbooks') },
+  { value: 'mine', label: text('내 문제집', 'My workbooks') },
+] as const)
 
 function getQueryValue(key: string) {
   const value = route.query[key]
@@ -34,11 +35,11 @@ function getInitialPage() {
 }
 
 function isValidSort(value: string) {
-  return sortOptions.some((option) => option.value === value)
+  return sortOptions.value.some((option) => option.value === value)
 }
 
 function isValidScope(value: string) {
-  return scopeOptions.some((option) => option.value === value)
+  return scopeOptions.value.some((option) => option.value === value)
 }
 
 const search = ref(getQueryValue('search'))
@@ -163,13 +164,13 @@ async function toggleLike(workbook: any) {
     <main class="page-container">
       <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 class="mb-2 text-3xl font-bold">문제집</h1>
-          <p class="text-muted-foreground">문제 묶음을 빠르게 찾고 바로 저장해 둘 수 있습니다.</p>
+          <h1 class="mb-2 text-3xl font-bold">{{ text('문제집', 'Workbooks') }}</h1>
+          <p class="text-muted-foreground">{{ text('문제 묶음을 빠르게 찾고 바로 저장해 둘 수 있습니다.', 'Find grouped problem sets and save them quickly.') }}</p>
         </div>
         <div v-if="user" class="flex flex-col gap-2 sm:flex-row">
           <NuxtLink to="/workbooks/new" class="ui-button ui-button-default ui-button-size-default">
             <Plus class="h-4 w-4" />
-            문제집 만들기
+            {{ text('문제집 만들기', 'Create workbook') }}
           </NuxtLink>
         </div>
       </div>
@@ -177,17 +178,17 @@ async function toggleLike(workbook: any) {
       <div class="mb-6 border border-border p-4">
         <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px_180px]">
           <div>
-            <label class="mb-2 block text-sm font-medium">검색</label>
+            <label class="mb-2 block text-sm font-medium">{{ text('검색', 'Search') }}</label>
             <input
               v-model="search"
               type="search"
-              placeholder="문제집 제목, 설명, 작성자 검색"
+              :placeholder="text('문제집 제목, 설명, 작성자 검색', 'Search by workbook title, description, or author')"
               class="ui-input"
             />
           </div>
 
           <div>
-            <label class="mb-2 block text-sm font-medium">정렬</label>
+            <label class="mb-2 block text-sm font-medium">{{ text('정렬', 'Sort') }}</label>
             <select v-model="sort" class="ui-select">
               <option v-for="option in sortOptions" :key="option.value" :value="option.value">
                 {{ option.label }}
@@ -196,7 +197,7 @@ async function toggleLike(workbook: any) {
           </div>
 
           <div v-if="user">
-            <label class="mb-2 block text-sm font-medium">보기 범위</label>
+            <label class="mb-2 block text-sm font-medium">{{ text('보기 범위', 'Scope') }}</label>
             <select v-model="scope" class="ui-select">
               <option v-for="option in scopeOptions" :key="option.value" :value="option.value">
                 {{ option.label }}
@@ -206,10 +207,10 @@ async function toggleLike(workbook: any) {
         </div>
 
         <div class="mt-4 flex flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div class="text-sm text-muted-foreground">총 {{ pagination.total }}개 문제집</div>
+          <div class="text-sm text-muted-foreground">{{ text('총 {count}개 문제집', '{count} workbooks', { count: pagination.total }) }}</div>
           <div class="flex flex-col gap-2 sm:flex-row">
             <button type="button" class="ui-button ui-button-outline ui-button-size-default" @click="refresh()">
-              새로고침
+              {{ text('새로고침', 'Refresh') }}
             </button>
             <button
               type="button"
@@ -217,13 +218,13 @@ async function toggleLike(workbook: any) {
               :disabled="activeFilterCount === 0"
               @click="clearFilters()"
             >
-              필터 초기화
+              {{ text('필터 초기화', 'Reset filters') }}
             </button>
           </div>
         </div>
       </div>
 
-      <div v-if="workbooks.length === 0" class="ui-empty">조건에 맞는 문제집이 없습니다.</div>
+      <div v-if="workbooks.length === 0" class="ui-empty">{{ text('조건에 맞는 문제집이 없습니다.', 'No workbooks match your filters.') }}</div>
 
       <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <div
@@ -238,14 +239,14 @@ async function toggleLike(workbook: any) {
                   {{ workbook.title }}
                 </NuxtLink>
                 <div class="ui-card-description mt-2 line-clamp-2">
-                  {{ workbook.description || '설명이 없습니다.' }}
+                  {{ workbook.description || text('설명이 없습니다.', 'No description.') }}
                 </div>
               </div>
               <span
                 v-if="scope === 'mine' && workbook.visibility !== 'PUBLIC'"
                 class="ui-badge ui-badge-secondary"
               >
-                {{ workbook.visibility === 'PRIVATE' ? '비공개' : '그룹 공개' }}
+                {{ workbook.visibility === 'PRIVATE' ? text('비공개', 'Private') : text('그룹 공개', 'Group') }}
               </span>
             </div>
           </div>
@@ -254,7 +255,7 @@ async function toggleLike(workbook: any) {
             <div class="mb-4 flex flex-wrap gap-3 text-sm text-muted-foreground">
               <div class="flex items-center gap-1">
                 <BookOpen class="h-4 w-4" />
-                {{ workbook.problemCount }}문제
+                {{ text('{count}문제', '{count} problems', { count: workbook.problemCount }) }}
               </div>
               <div class="flex items-center gap-1">
                 <User class="h-4 w-4" />
@@ -268,7 +269,7 @@ async function toggleLike(workbook: any) {
 
             <div class="flex items-center justify-between gap-3">
               <NuxtLink :to="`/workbooks/${workbook.id}`" class="text-sm text-muted-foreground hover:text-foreground">
-                문제집 보기
+                {{ text('문제집 보기', 'View workbook') }}
               </NuxtLink>
 
               <button

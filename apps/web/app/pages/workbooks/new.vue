@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ArrowLeft, Search, X } from 'lucide-vue-next'
 
-definePageMeta({ title: '문제집 만들기' })
+definePageMeta({ titleText: { ko: '문제집 만들기', en: 'Create Workbook' } })
 
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const { getTierClass, hasProblemTier } = useUi()
 
 await fetchMe()
@@ -109,42 +110,42 @@ async function handleSubmit() {
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft class="h-4 w-4" />
-        문제집 목록으로
+        {{ text('문제집 목록으로', 'Back to workbooks') }}
       </NuxtLink>
 
-      <h1 class="mb-6 text-2xl font-bold">문제집 만들기</h1>
+      <h1 class="mb-6 text-2xl font-bold">{{ text('문제집 만들기', 'Create workbook') }}</h1>
 
       <form class="space-y-6" @submit.prevent="handleSubmit">
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">문제집 정보</div>
+            <div class="ui-card-title">{{ text('문제집 정보', 'Workbook details') }}</div>
           </div>
           <div class="ui-card-content space-y-4">
             <div class="space-y-2">
-              <label for="title" class="text-sm font-medium">제목</label>
+              <label for="title" class="text-sm font-medium">{{ text('제목', 'Title') }}</label>
               <input
                 id="title"
                 v-model="form.title"
                 class="ui-input"
-                placeholder="제목을 입력하세요"
+                :placeholder="text('제목을 입력하세요', 'Enter a title')"
                 required
               />
             </div>
 
             <div class="space-y-2">
-              <label for="description" class="text-sm font-medium">설명</label>
+              <label for="description" class="text-sm font-medium">{{ text('설명', 'Description') }}</label>
               <textarea
                 id="description"
                 v-model="form.description"
                 class="ui-textarea min-h-[80px]"
-                placeholder="문제집 설명을 입력하세요"
+                :placeholder="text('문제집 설명을 입력하세요', 'Enter a workbook description')"
               />
             </div>
 
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <div class="text-sm font-medium">공개</div>
-                <p class="text-sm text-muted-foreground">공개로 두면 누구나 이 문제집을 볼 수 있습니다.</p>
+                <div class="text-sm font-medium">{{ text('공개', 'Public') }}</div>
+                <p class="text-sm text-muted-foreground">{{ text('공개로 두면 누구나 이 문제집을 볼 수 있습니다.', 'When enabled, everyone can view this workbook.') }}</p>
               </div>
               <button
                 type="button"
@@ -166,12 +167,12 @@ async function handleSubmit() {
 
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">선택한 문제</div>
-            <div class="ui-card-description">{{ form.selectedProblems.length }}문제 선택됨</div>
+            <div class="ui-card-title">{{ text('선택한 문제', 'Selected problems') }}</div>
+            <div class="ui-card-description">{{ text('{count}문제 선택됨', '{count} problems selected', { count: form.selectedProblems.length }) }}</div>
           </div>
           <div class="ui-card-content">
             <div v-if="form.selectedProblems.length === 0" class="text-sm text-muted-foreground">
-              아직 선택한 문제가 없습니다.
+              {{ text('아직 선택한 문제가 없습니다.', 'No problems selected yet.') }}
             </div>
             <div v-else class="flex flex-col gap-2">
               <div
@@ -200,27 +201,27 @@ async function handleSubmit() {
 
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">문제 추가</div>
+            <div class="ui-card-title">{{ text('문제 추가', 'Add problems') }}</div>
           </div>
           <div class="ui-card-content">
             <div class="relative mb-4">
               <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <input v-model="search" type="search" placeholder="문제 검색" class="ui-input pl-10" />
+              <input v-model="search" type="search" :placeholder="text('문제 검색', 'Search problems')" class="ui-input pl-10" />
             </div>
 
             <div class="overflow-x-auto border border-border">
               <table class="w-full caption-bottom text-sm">
                 <thead>
                   <tr class="border-b">
-                    <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">번호</th>
-                    <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">제목</th>
-                    <th class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground">티어</th>
-                    <th class="h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground">추가</th>
+                    <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('번호', 'No.') }}</th>
+                    <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('제목', 'Title') }}</th>
+                    <th class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('티어', 'Tier') }}</th>
+                    <th class="h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground">{{ text('추가', 'Add') }}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-if="searchResults.length === 0">
-                    <td colspan="4" class="py-8 text-center text-muted-foreground">표시할 문제가 없습니다.</td>
+                    <td colspan="4" class="py-8 text-center text-muted-foreground">{{ text('표시할 문제가 없습니다.', 'No problems to display.') }}</td>
                   </tr>
                   <tr v-for="problem in searchResults" :key="problem.number" class="border-b">
                     <td class="p-4 align-middle font-mono text-sm">#{{ problem.number }}</td>
@@ -240,7 +241,7 @@ async function handleSubmit() {
                         :disabled="hasProblem(problem.number)"
                         @click="addProblem(problem)"
                       >
-                        {{ hasProblem(problem.number) ? '추가됨' : '추가' }}
+                        {{ hasProblem(problem.number) ? text('추가됨', 'Added') : text('추가', 'Add') }}
                       </button>
                     </td>
                   </tr>
@@ -262,10 +263,10 @@ async function handleSubmit() {
             class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
             :disabled="isSaving || !form.title.trim() || form.selectedProblems.length === 0"
           >
-            {{ isSaving ? '생성 중...' : '문제집 만들기' }}
+            {{ isSaving ? text('생성 중...', 'Creating...') : text('문제집 만들기', 'Create workbook') }}
           </button>
           <NuxtLink to="/workbooks" class="ui-button ui-button-outline ui-button-size-default w-full sm:w-auto">
-            취소
+            {{ text('취소', 'Cancel') }}
           </NuxtLink>
         </div>
       </form>

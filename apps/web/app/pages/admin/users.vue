@@ -1,5 +1,5 @@
 <script setup lang="ts">
-definePageMeta({ title: '사용자 관리' })
+definePageMeta({ titleText: { ko: '사용자 관리', en: 'User Management' } })
 
 type RestrictionScope = 'account' | 'board' | 'submission'
 

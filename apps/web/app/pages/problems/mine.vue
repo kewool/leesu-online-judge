@@ -1,7 +1,8 @@
 <script setup lang="ts">
-definePageMeta({ title: '내 문제' })
+definePageMeta({ titleText: { ko: '내 문제', en: 'My Problems' } })
 
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const { getJudgeDataStatusLabel, getProblemVisibilityLabel, getProblemVerificationLabel, getTierClass, hasProblemTier } = useUi()
 await fetchMe()
 
@@ -39,20 +40,20 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
     <main class="page-container">
       <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 class="text-3xl font-bold">내 문제</h1>
+          <h1 class="text-3xl font-bold">{{ text('내 문제', 'My problems') }}</h1>
         </div>
         <div class="flex gap-2">
           <button type="button" class="ui-button ui-button-outline ui-button-size-default" @click="refresh()">
-            새로고침
+            {{ text('새로고침', 'Refresh') }}
           </button>
           <NuxtLink to="/problems/new" class="ui-button ui-button-default ui-button-size-default">
-            문제 만들기
+            {{ text('문제 만들기', 'Create problem') }}
           </NuxtLink>
         </div>
       </div>
 
       <div v-if="problems.length === 0" class="ui-empty">
-        아직 만든 문제가 없습니다.
+        {{ text('아직 만든 문제가 없습니다.', 'You have not created any problems yet.') }}
       </div>
 
       <div v-else class="grid gap-4">
@@ -76,19 +77,19 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
               </div>
               <p v-if="problem.summary" class="mt-2 text-sm text-muted-foreground">{{ problem.summary }}</p>
               <div class="mt-3 flex flex-wrap gap-2 text-sm text-muted-foreground">
-                <span>제출 {{ problem.submissionCount }}</span>
-                <span>정답 {{ problem.acceptedCount }}</span>
+                <span>{{ text('제출 {count}', 'Submissions {count}', { count: problem.submissionCount }) }}</span>
+                <span>{{ text('정답 {count}', 'Accepted {count}', { count: problem.acceptedCount }) }}</span>
               </div>
             </div>
             <div class="flex shrink-0 flex-wrap gap-2">
               <NuxtLink :to="`/problems/${problem.number}`" class="ui-button ui-button-outline ui-button-size-sm">
-                보기
+                {{ text('보기', 'View') }}
               </NuxtLink>
               <NuxtLink :to="`/problems/${problem.number}/edit`" class="ui-button ui-button-outline ui-button-size-sm">
-                수정
+                {{ text('수정', 'Edit') }}
               </NuxtLink>
               <NuxtLink :to="`/problems/${problem.number}/judge-data`" class="ui-button ui-button-default ui-button-size-sm">
-                채점 데이터
+                {{ text('채점 데이터', 'Judge data') }}
               </NuxtLink>
             </div>
           </div>

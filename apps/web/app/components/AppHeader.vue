@@ -6,16 +6,17 @@ const mobileMenuOpen = ref(false)
 const userMenuOpen = ref(false)
 const menuRoot = ref<HTMLElement | null>(null)
 const { user, fetchMe, logout } = useSession()
+const { text } = useLocale()
 
-const navLinks = [
-  { href: '/problems', label: '문제' },
-  { href: '/categories', label: '카테고리' },
-  { href: '/submissions', label: '제출 현황' },
-  { href: '/ranking', label: '랭킹' },
-  { href: '/workbooks', label: '문제집' },
-  { href: '/board', label: '게시판' },
+const navLinks = computed(() => [
+  { href: '/problems', label: text('문제', 'Problems') },
+  { href: '/categories', label: text('카테고리', 'Categories') },
+  { href: '/submissions', label: text('제출 현황', 'Submissions') },
+  { href: '/ranking', label: text('랭킹', 'Ranking') },
+  { href: '/workbooks', label: text('문제집', 'Workbooks') },
+  { href: '/board', label: text('게시판', 'Board') },
   { href: '/duels', label: '1vs1' },
-]
+])
 
 const currentHandle = computed(() => user.value?.handle ?? '')
 const currentLabel = computed(() => user.value?.displayName || user.value?.handle || '')
@@ -76,7 +77,7 @@ watch(
             to="/admin/users"
             class="px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
           >
-            운영
+            {{ text('운영', 'Admin') }}
           </NuxtLink>
         </nav>
 
@@ -106,14 +107,14 @@ watch(
                 class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
               >
                 <User class="h-4 w-4" />
-                프로필
+                {{ text('프로필', 'Profile') }}
               </NuxtLink>
               <NuxtLink
                 to="/settings"
                 class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
               >
                 <Settings class="h-4 w-4" />
-                설정
+                {{ text('설정', 'Settings') }}
               </NuxtLink>
               <NuxtLink
                 v-if="isStaff"
@@ -121,7 +122,7 @@ watch(
                 class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
               >
                 <Shield class="h-4 w-4" />
-                사용자 관리
+                {{ text('사용자 관리', 'User management') }}
               </NuxtLink>
               <div class="my-1 h-px bg-border" />
               <button
@@ -130,17 +131,17 @@ watch(
                 @click="handleLogout"
               >
                 <LogOut class="h-4 w-4" />
-                로그아웃
+                {{ text('로그아웃', 'Log out') }}
               </button>
             </div>
           </template>
 
           <template v-else>
             <NuxtLink to="/login" class="ui-button ui-button-ghost ui-button-size-sm">
-              로그인
+              {{ text('로그인', 'Log in') }}
             </NuxtLink>
             <NuxtLink to="/register" class="ui-button ui-button-default ui-button-size-sm">
-              회원가입
+              {{ text('회원가입', 'Sign up') }}
             </NuxtLink>
           </template>
         </div>
@@ -148,7 +149,7 @@ watch(
         <button
           type="button"
           class="p-2 md:hidden"
-          :aria-label="mobileMenuOpen ? '메뉴 닫기' : '메뉴 열기'"
+          :aria-label="mobileMenuOpen ? text('메뉴 닫기', 'Close menu') : text('메뉴 열기', 'Open menu')"
           :aria-expanded="mobileMenuOpen"
           aria-controls="mobile-navigation"
           @click="mobileMenuOpen = !mobileMenuOpen"
@@ -173,27 +174,27 @@ watch(
             to="/admin/users"
             class="px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
           >
-            운영
+            {{ text('운영', 'Admin') }}
           </NuxtLink>
         </nav>
 
         <div class="mt-4 flex flex-col gap-2 border-t border-border px-3 pt-4">
           <template v-if="user">
-            <NuxtLink :to="`/profile/${currentHandle}`" class="py-2 text-sm">프로필</NuxtLink>
-            <NuxtLink to="/settings" class="py-2 text-sm">설정</NuxtLink>
-            <NuxtLink v-if="isStaff" to="/admin/users" class="py-2 text-sm">사용자 관리</NuxtLink>
+            <NuxtLink :to="`/profile/${currentHandle}`" class="py-2 text-sm">{{ text('프로필', 'Profile') }}</NuxtLink>
+            <NuxtLink to="/settings" class="py-2 text-sm">{{ text('설정', 'Settings') }}</NuxtLink>
+            <NuxtLink v-if="isStaff" to="/admin/users" class="py-2 text-sm">{{ text('사용자 관리', 'User management') }}</NuxtLink>
             <button type="button" class="py-2 text-left text-sm text-destructive" @click="handleLogout">
-              로그아웃
+              {{ text('로그아웃', 'Log out') }}
             </button>
           </template>
 
           <template v-else>
             <div class="flex gap-2">
               <NuxtLink to="/login" class="ui-button ui-button-ghost ui-button-size-sm flex-1">
-                로그인
+                {{ text('로그인', 'Log in') }}
               </NuxtLink>
               <NuxtLink to="/register" class="ui-button ui-button-default ui-button-size-sm flex-1">
-                회원가입
+                {{ text('회원가입', 'Sign up') }}
               </NuxtLink>
             </div>
           </template>

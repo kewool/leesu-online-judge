@@ -1,13 +1,14 @@
 <script setup lang="ts">
-definePageMeta({ title: '카테고리' })
+definePageMeta({ titleText: { ko: '카테고리', en: 'Categories' } })
 
 const route = useRoute()
 const router = useRouter()
+const { text } = useLocale()
 
-const sortOptions = [
-  { value: 'popular', label: '문제 많은 순' },
-  { value: 'name', label: '이름순' },
-] as const
+const sortOptions = computed(() => [
+  { value: 'popular', label: text('문제 많은 순', 'Most problems') },
+  { value: 'name', label: text('이름순', 'Name') },
+])
 
 function getQueryValue(key: string) {
   const value = route.query[key]
@@ -15,7 +16,7 @@ function getQueryValue(key: string) {
 }
 
 const search = ref(getQueryValue('search'))
-const sort = ref(sortOptions.some((item) => item.value === getQueryValue('sort')) ? getQueryValue('sort') : 'popular')
+const sort = ref(sortOptions.value.some((item) => item.value === getQueryValue('sort')) ? getQueryValue('sort') : 'popular')
 const page = ref(Number(getQueryValue('page')) > 0 ? Number(getQueryValue('page')) : 1)
 const pageSize = 24
 
@@ -77,23 +78,23 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
 
     <main class="page-container">
       <div class="mb-8">
-        <h1 class="mb-2 text-3xl font-bold">카테고리</h1>
-        <p class="text-muted-foreground">문제 태그를 기준으로 원하는 주제를 빠르게 찾을 수 있습니다.</p>
+        <h1 class="mb-2 text-3xl font-bold">{{ text('카테고리', 'Categories') }}</h1>
+        <p class="text-muted-foreground">{{ text('문제 태그를 기준으로 원하는 주제를 빠르게 찾을 수 있습니다.', 'Find topics quickly through problem tags.') }}</p>
       </div>
 
       <div class="mb-6 border border-border p-4">
         <div class="grid gap-3 md:grid-cols-[1fr_220px_auto]">
           <div>
-            <label class="mb-2 block text-sm font-medium">검색</label>
+            <label class="mb-2 block text-sm font-medium">{{ text('검색', 'Search') }}</label>
             <input
               v-model="search"
               type="search"
-              placeholder="카테고리 이름 검색"
+              :placeholder="text('카테고리 이름 검색', 'Search category names')"
               class="ui-input"
             />
           </div>
           <div>
-            <label class="mb-2 block text-sm font-medium">정렬</label>
+            <label class="mb-2 block text-sm font-medium">{{ text('정렬', 'Sort') }}</label>
             <select v-model="sort" class="ui-select">
               <option v-for="option in sortOptions" :key="option.value" :value="option.value">
                 {{ option.label }}
@@ -102,13 +103,13 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
           </div>
           <div class="flex items-end">
             <button type="button" class="ui-button ui-button-outline ui-button-size-default w-full" @click="refresh()">
-              새로고침
+              {{ text('새로고침', 'Refresh') }}
             </button>
           </div>
         </div>
       </div>
 
-      <div class="mb-4 text-sm text-muted-foreground">총 {{ pagination.total }}개 카테고리</div>
+      <div class="mb-4 text-sm text-muted-foreground">{{ text('총 {count}개 카테고리', '{count} categories', { count: pagination.total }) }}</div>
 
       <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <NuxtLink v-for="category in categories" :key="category.slug" :to="`/categories/${category.slug}`">
@@ -116,14 +117,14 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
             <div class="ui-card-header">
               <div class="flex items-center justify-between gap-3">
                 <div class="ui-card-title text-lg">{{ category.name }}</div>
-                <span class="ui-badge ui-badge-secondary">{{ category.problemCount }}문제</span>
+                <span class="ui-badge ui-badge-secondary">{{ text('{count}문제', '{count} problems', { count: category.problemCount }) }}</span>
               </div>
               <div class="ui-card-description line-clamp-2">
-                이 카테고리에 속한 문제를 바로 탐색할 수 있습니다.
+                {{ text('이 카테고리에 속한 문제를 바로 탐색할 수 있습니다.', 'Browse problems in this category.') }}
               </div>
             </div>
             <div class="ui-card-content">
-              <div class="text-sm text-muted-foreground">카테고리 열기</div>
+              <div class="text-sm text-muted-foreground">{{ text('카테고리 열기', 'Open category') }}</div>
             </div>
           </div>
         </NuxtLink>

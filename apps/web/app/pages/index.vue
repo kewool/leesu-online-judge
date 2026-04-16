@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ArrowRight, BookOpen, Code, MessageSquare, Target, Trophy, Users, Zap } from 'lucide-vue-next'
 
-definePageMeta({ title: '홈' })
+definePageMeta({ titleText: { ko: '홈', en: 'Home' } })
 
 const runtimeConfig = useRuntimeConfig()
 const { user, fetchMe } = useSession()
+const { locale, text } = useLocale()
 const { getTierClass, hasProblemTier } = useUi()
 
 await fetchMe()
@@ -34,11 +35,14 @@ const structuredData = computed(() => ({
   '@type': 'WebSite',
   name: 'AlgoHub',
   url: runtimeConfig.public.siteUrl || 'https://algohub.example.com',
-  description: '알고리즘 문제 풀이와 채점을 제공하는 온라인 저지 플랫폼입니다.',
-  inLanguage: 'ko-KR',
+  description: text(
+    '알고리즘 문제 풀이와 채점을 제공하는 온라인 저지 플랫폼입니다.',
+    'An online judge platform for solving algorithm problems and receiving judged results.',
+  ),
+  inLanguage: locale.value === 'en' ? 'en-US' : 'ko-KR',
 }))
 
-useHead({
+useHead(() => ({
   script: [
     {
       id: 'algohub-structured-data',
@@ -46,7 +50,7 @@ useHead({
       children: JSON.stringify(structuredData.value),
     },
   ],
-})
+}))
 </script>
 
 <template>
@@ -58,26 +62,26 @@ useHead({
         <div class="mx-auto max-w-7xl px-4 py-16 md:py-24">
           <div class="max-w-3xl">
             <h1 class="mb-4 text-3xl font-bold leading-tight text-balance sm:text-4xl md:text-5xl">
-              알고리즘 문제를 풀고
+              {{ text('알고리즘 문제를 풀고', 'Solve algorithm problems') }}
               <br />
-              실력을 기록하세요
+              {{ text('실력을 기록하세요', 'and track your growth') }}
             </h1>
             <p class="mb-8 max-w-xl text-lg text-muted-foreground">
-              실제 채점 환경에서 제출하고, 토론을 공유하고, 랭킹으로 성장 흐름을 확인할 수 있습니다.
+              {{ text('실제 채점 환경에서 제출하고, 토론을 공유하고, 랭킹으로 성장 흐름을 확인할 수 있습니다.', 'Submit in a real judged environment, share ideas, and measure your progress through rankings.') }}
             </p>
             <div class="flex flex-wrap gap-4">
               <template v-if="user">
                 <NuxtLink to="/problems" class="ui-button ui-button-default ui-button-size-lg">
-                  문제 풀기
+                  {{ text('문제 풀기', 'Solve problems') }}
                   <ArrowRight class="h-4 w-4" />
                 </NuxtLink>
               </template>
               <template v-else>
                 <NuxtLink to="/register" class="ui-button ui-button-default ui-button-size-lg">
-                  시작하기
+                  {{ text('시작하기', 'Get started') }}
                 </NuxtLink>
                 <NuxtLink to="/problems" class="ui-button ui-button-outline ui-button-size-lg">
-                  문제 둘러보기
+                  {{ text('문제 둘러보기', 'Browse problems') }}
                 </NuxtLink>
               </template>
             </div>
@@ -90,19 +94,19 @@ useHead({
           <div class="grid grid-cols-2 gap-8 md:grid-cols-4">
             <div class="text-center">
               <div class="mb-1 text-3xl font-bold">{{ totals.problems.toLocaleString() }}+</div>
-              <div class="text-sm text-muted-foreground">문제</div>
+              <div class="text-sm text-muted-foreground">{{ text('문제', 'Problems') }}</div>
             </div>
             <div class="text-center">
               <div class="mb-1 text-3xl font-bold">{{ totals.rankings.toLocaleString() }}+</div>
-              <div class="text-sm text-muted-foreground">사용자</div>
+              <div class="text-sm text-muted-foreground">{{ text('사용자', 'Users') }}</div>
             </div>
             <div class="text-center">
               <div class="mb-1 text-3xl font-bold">{{ totals.workbooks.toLocaleString() }}+</div>
-              <div class="text-sm text-muted-foreground">문제집</div>
+              <div class="text-sm text-muted-foreground">{{ text('문제집', 'Workbooks') }}</div>
             </div>
             <div class="text-center">
               <div class="mb-1 text-3xl font-bold">{{ totals.posts.toLocaleString() }}+</div>
-              <div class="text-sm text-muted-foreground">게시글</div>
+              <div class="text-sm text-muted-foreground">{{ text('게시글', 'Posts') }}</div>
             </div>
           </div>
         </div>
@@ -110,27 +114,27 @@ useHead({
 
       <section class="border-b border-border">
         <div class="mx-auto max-w-7xl px-4 py-16">
-          <h2 class="mb-8 text-center text-2xl font-bold">AlgoHub 기능</h2>
+          <h2 class="mb-8 text-center text-2xl font-bold">{{ text('AlgoHub 기능', 'What AlgoHub offers') }}</h2>
           <div class="grid gap-6 md:grid-cols-3">
             <div class="ui-card">
               <div class="ui-card-header">
                 <Target class="mb-2 h-8 w-8" />
-                <div class="ui-card-title">단계별 문제</div>
-                <div class="ui-card-description">기초 구현부터 자료구조까지 단계별로 풀 수 있습니다.</div>
+                <div class="ui-card-title">{{ text('단계별 문제', 'Progressive problems') }}</div>
+                <div class="ui-card-description">{{ text('기초 구현부터 자료구조까지 단계별로 풀 수 있습니다.', 'Practice in a clear progression from basic implementation to data structures and beyond.') }}</div>
               </div>
             </div>
             <div class="ui-card">
               <div class="ui-card-header">
                 <Zap class="mb-2 h-8 w-8" />
-                <div class="ui-card-title">즉시 채점</div>
-                <div class="ui-card-description">제출 직후 실행 결과와 피드백을 확인할 수 있습니다.</div>
+                <div class="ui-card-title">{{ text('즉시 채점', 'Fast judging') }}</div>
+                <div class="ui-card-description">{{ text('제출 직후 실행 결과와 피드백을 확인할 수 있습니다.', 'See runtime feedback and judged results right after you submit.') }}</div>
               </div>
             </div>
             <div class="ui-card">
               <div class="ui-card-header">
                 <Users class="mb-2 h-8 w-8" />
-                <div class="ui-card-title">커뮤니티</div>
-                <div class="ui-card-description">문제별 토론과 게시판으로 풀이와 아이디어를 공유할 수 있습니다.</div>
+                <div class="ui-card-title">{{ text('커뮤니티', 'Community') }}</div>
+                <div class="ui-card-description">{{ text('문제별 토론과 게시판으로 풀이와 아이디어를 공유할 수 있습니다.', 'Share solutions and ideas through problem discussions and boards.') }}</div>
               </div>
             </div>
           </div>
@@ -143,10 +147,10 @@ useHead({
             <div class="mb-4 flex items-center justify-between">
               <h2 class="flex items-center gap-2 text-xl font-bold">
                 <Code class="h-5 w-5" />
-                최신 문제
+                {{ text('최신 문제', 'Latest problems') }}
               </h2>
               <NuxtLink to="/problems" class="ui-button ui-button-ghost ui-button-size-sm">
-                전체 보기
+                {{ text('전체 보기', 'View all') }}
                 <ArrowRight class="h-4 w-4" />
               </NuxtLink>
             </div>
@@ -175,10 +179,10 @@ useHead({
             <div class="mb-4 flex items-center justify-between">
               <h2 class="flex items-center gap-2 text-xl font-bold">
                 <Trophy class="h-5 w-5" />
-                랭킹
+                {{ text('랭킹', 'Ranking') }}
               </h2>
               <NuxtLink to="/ranking" class="ui-button ui-button-ghost ui-button-size-sm">
-                전체 보기
+                {{ text('전체 보기', 'View all') }}
                 <ArrowRight class="h-4 w-4" />
               </NuxtLink>
             </div>
@@ -200,7 +204,7 @@ useHead({
                 <div class="flex-1">
                   <div class="font-medium">{{ entry.displayName }}</div>
                   <div class="text-xs text-muted-foreground">
-                    {{ entry.score }}점 · {{ entry.solvedCount }}문제 해결
+                    {{ text('{score}점 · {count}문제 해결', '{score} pts · {count} solved', { score: entry.score, count: entry.solvedCount }) }}
                   </div>
                 </div>
                 <span :class="['ui-badge ui-badge-outline', getTierClass(entry.userTier)]">
@@ -216,10 +220,10 @@ useHead({
             <div class="mb-4 flex items-center justify-between">
               <h2 class="flex items-center gap-2 text-xl font-bold">
                 <BookOpen class="h-5 w-5" />
-                인기 문제집
+                {{ text('인기 문제집', 'Popular workbooks') }}
               </h2>
               <NuxtLink to="/workbooks" class="ui-button ui-button-ghost ui-button-size-sm">
-                전체 보기
+                {{ text('전체 보기', 'View all') }}
                 <ArrowRight class="h-4 w-4" />
               </NuxtLink>
             </div>
@@ -229,13 +233,13 @@ useHead({
                   <div class="ui-card-header pb-2">
                     <div class="ui-card-title text-base">{{ workbook.title }}</div>
                     <div class="ui-card-description line-clamp-1">
-                      {{ workbook.description || '설명이 없습니다.' }}
+                      {{ workbook.description || text('설명이 없습니다.', 'No description.') }}
                     </div>
                   </div>
                   <div class="ui-card-content">
                     <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-                      <span>{{ workbook.problemCount }}문제</span>
-                      <span>{{ workbook.likeCount }} 좋아요</span>
+                      <span>{{ text('{count}문제', '{count} problems', { count: workbook.problemCount }) }}</span>
+                      <span>{{ text('{count} 좋아요', '{count} likes', { count: workbook.likeCount }) }}</span>
                     </div>
                   </div>
                 </div>
@@ -247,10 +251,10 @@ useHead({
             <div class="mb-4 flex items-center justify-between">
               <h2 class="flex items-center gap-2 text-xl font-bold">
                 <MessageSquare class="h-5 w-5" />
-                최신 게시글
+                {{ text('최신 게시글', 'Latest posts') }}
               </h2>
               <NuxtLink to="/board" class="ui-button ui-button-ghost ui-button-size-sm">
-                전체 보기
+                {{ text('전체 보기', 'View all') }}
                 <ArrowRight class="h-4 w-4" />
               </NuxtLink>
             </div>
@@ -265,7 +269,7 @@ useHead({
                 <div class="flex items-center gap-2 text-sm text-muted-foreground">
                   <span>{{ post.author.displayName }}</span>
                   <span>·</span>
-                  <span>댓글 {{ post.commentCount }}</span>
+                  <span>{{ text('댓글 {count}', '{count} comments', { count: post.commentCount }) }}</span>
                 </div>
               </NuxtLink>
             </div>

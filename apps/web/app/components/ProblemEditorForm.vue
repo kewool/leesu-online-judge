@@ -1,4 +1,6 @@
 <script setup lang="ts">
+const { text } = useLocale()
+
 type ProblemExample = {
   input: string
   output: string
@@ -159,7 +161,7 @@ function handleSubmit() {
 
         <section class="grid gap-4 md:grid-cols-2">
           <div class="space-y-2">
-            <label for="problem-title" class="text-sm font-medium">문제 제목</label>
+            <label for="problem-title" class="text-sm font-medium">{{ text('문제 제목', 'Problem title') }}</label>
             <input
               id="problem-title"
               v-model="form.title"
@@ -169,108 +171,108 @@ function handleSubmit() {
               :required="allowTitleEdit"
             />
             <p v-if="!allowTitleEdit" class="text-xs text-muted-foreground">
-              문제 제목은 생성 이후 수정할 수 없습니다.
+              {{ text('문제 제목은 생성 이후 수정할 수 없습니다.', 'The problem title cannot be changed after creation.') }}
             </p>
           </div>
 
           <div class="space-y-2">
-            <label for="problem-source" class="text-sm font-medium">출처</label>
+            <label for="problem-source" class="text-sm font-medium">{{ text('출처', 'Source') }}</label>
             <input id="problem-source" v-model="form.source" class="ui-input" />
           </div>
 
           <div class="space-y-2 md:col-span-2">
-            <label for="problem-summary" class="text-sm font-medium">요약</label>
+            <label for="problem-summary" class="text-sm font-medium">{{ text('요약', 'Summary') }}</label>
             <textarea id="problem-summary" v-model="form.summary" class="ui-textarea min-h-[96px]" />
           </div>
         </section>
 
         <section class="grid gap-4 md:grid-cols-3">
           <div class="space-y-2">
-            <label for="problem-time-limit" class="text-sm font-medium">시간 제한 (ms)</label>
+            <label for="problem-time-limit" class="text-sm font-medium">{{ text('시간 제한 (ms)', 'Time limit (ms)') }}</label>
             <input id="problem-time-limit" v-model.number="form.timeLimitMs" type="number" min="100" class="ui-input" />
           </div>
 
           <div class="space-y-2">
-            <label for="problem-memory-limit" class="text-sm font-medium">메모리 제한 (KB)</label>
+            <label for="problem-memory-limit" class="text-sm font-medium">{{ text('메모리 제한 (KB)', 'Memory limit (KB)') }}</label>
             <input id="problem-memory-limit" v-model.number="form.memoryLimitKb" type="number" min="32768" class="ui-input" />
           </div>
 
           <div class="space-y-2">
-            <label for="problem-output-limit" class="text-sm font-medium">출력 제한 (KB)</label>
+            <label for="problem-output-limit" class="text-sm font-medium">{{ text('출력 제한 (KB)', 'Output limit (KB)') }}</label>
             <input id="problem-output-limit" v-model.number="form.outputLimitKb" type="number" min="64" class="ui-input" />
           </div>
         </section>
 
         <section class="space-y-4">
           <div class="space-y-2">
-            <label for="problem-statement" class="text-sm font-medium">문제 설명</label>
+            <label for="problem-statement" class="text-sm font-medium">{{ text('문제 설명', 'Statement') }}</label>
             <textarea id="problem-statement" v-model="form.statementMd" class="ui-textarea min-h-[220px]" required />
           </div>
 
           <div class="grid gap-4 md:grid-cols-2">
             <div class="space-y-2">
-              <label for="problem-input" class="text-sm font-medium">입력</label>
+              <label for="problem-input" class="text-sm font-medium">{{ text('입력', 'Input') }}</label>
               <textarea id="problem-input" v-model="form.inputSpecMd" class="ui-textarea min-h-[160px]" required />
             </div>
 
             <div class="space-y-2">
-              <label for="problem-output" class="text-sm font-medium">출력</label>
+              <label for="problem-output" class="text-sm font-medium">{{ text('출력', 'Output') }}</label>
               <textarea id="problem-output" v-model="form.outputSpecMd" class="ui-textarea min-h-[160px]" required />
             </div>
           </div>
 
           <div class="space-y-2">
-            <label for="problem-constraint-md" class="text-sm font-medium">제약 설명</label>
+            <label for="problem-constraint-md" class="text-sm font-medium">{{ text('제약 설명', 'Constraint description') }}</label>
             <textarea id="problem-constraint-md" v-model="form.constraintMd" class="ui-textarea min-h-[120px]" />
           </div>
 
           <div class="space-y-2">
-            <label for="problem-constraints" class="text-sm font-medium">제약 목록</label>
+            <label for="problem-constraints" class="text-sm font-medium">{{ text('제약 목록', 'Constraints') }}</label>
             <textarea
               id="problem-constraints"
               v-model="form.constraintsText"
               class="ui-textarea min-h-[120px]"
-              placeholder="한 줄에 하나씩 입력하세요."
+              :placeholder="text('한 줄에 하나씩 입력하세요.', 'Enter one item per line.')"
             />
           </div>
 
           <div class="space-y-2">
-            <label for="problem-hint" class="text-sm font-medium">힌트</label>
+            <label for="problem-hint" class="text-sm font-medium">{{ text('힌트', 'Hint') }}</label>
             <textarea id="problem-hint" v-model="form.hintMd" class="ui-textarea min-h-[120px]" />
           </div>
         </section>
 
         <section class="space-y-4">
           <div class="flex items-center justify-between">
-            <h2 class="text-lg font-semibold">입출력 예시</h2>
+            <h2 class="text-lg font-semibold">{{ text('입출력 예시', 'Examples') }}</h2>
             <button type="button" class="ui-button ui-button-outline ui-button-size-sm" @click="addExample">
-              예시 추가
+              {{ text('예시 추가', 'Add example') }}
             </button>
           </div>
 
           <div class="space-y-4">
             <div v-for="(example, index) in form.examples" :key="index" class="rounded-lg border border-border p-4">
               <div class="mb-4 flex items-center justify-between">
-                <h3 class="font-medium">예시 {{ index + 1 }}</h3>
+                <h3 class="font-medium">{{ text('예시 {index}', 'Example {index}', { index: index + 1 }) }}</h3>
                 <button type="button" class="text-sm text-destructive" @click="removeExample(index)">
-                  삭제
+                  {{ text('삭제', 'Remove') }}
                 </button>
               </div>
 
               <div class="grid gap-4 md:grid-cols-2">
                 <div class="space-y-2">
-                  <label class="text-sm font-medium">입력</label>
+                  <label class="text-sm font-medium">{{ text('입력', 'Input') }}</label>
                   <textarea v-model="example.input" class="ui-textarea min-h-[120px]" />
                 </div>
 
                 <div class="space-y-2">
-                  <label class="text-sm font-medium">출력</label>
+                  <label class="text-sm font-medium">{{ text('출력', 'Output') }}</label>
                   <textarea v-model="example.output" class="ui-textarea min-h-[120px]" />
                 </div>
               </div>
 
               <div class="mt-4 space-y-2">
-                <label class="text-sm font-medium">설명</label>
+                <label class="text-sm font-medium">{{ text('설명', 'Explanation') }}</label>
                 <textarea v-model="example.explanation" class="ui-textarea min-h-[96px]" />
               </div>
             </div>
@@ -279,19 +281,19 @@ function handleSubmit() {
 
         <section>
           <div class="space-y-2">
-            <label for="problem-tags" class="text-sm font-medium">태그</label>
+            <label for="problem-tags" class="text-sm font-medium">{{ text('태그', 'Tags') }}</label>
             <input
               id="problem-tags"
               v-model="form.tagsText"
               class="ui-input"
-              placeholder="구현, 문자열, 출력"
+              :placeholder="text('구현, 문자열, 출력', 'implementation, strings, output')"
             />
           </div>
         </section>
 
         <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
           <button type="submit" class="ui-button ui-button-default ui-button-size-default" :disabled="submitting">
-            {{ submitting ? '저장 중...' : submitLabel }}
+            {{ submitting ? text('저장 중...', 'Saving...') : submitLabel }}
           </button>
         </div>
       </form>

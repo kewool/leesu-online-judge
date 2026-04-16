@@ -2,12 +2,13 @@
 import { ArrowLeft, Calendar, Check, Edit, Heart, RefreshCw, Trash2, User } from 'lucide-vue-next'
 
 definePageMeta({
-  title: '문제집 상세',
+  titleText: { ko: '문제집 상세', en: 'Workbook' },
   validate: (route) => /^[1-9][0-9]*$/.test(String(route.params.id ?? '')),
 })
 
 const route = useRoute()
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const { formatDate, getTierClass, hasProblemTier } = useUi()
 
 await fetchMe()
@@ -81,7 +82,7 @@ async function toggleLike() {
 }
 
 async function deleteWorkbook() {
-  if (!import.meta.client || !window.confirm('이 문제집을 삭제하시겠습니까?')) {
+  if (!import.meta.client || !window.confirm(text('이 문제집을 삭제하시겠습니까?', 'Delete this workbook?'))) {
     return
   }
 
@@ -106,7 +107,7 @@ async function deleteWorkbook() {
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft class="h-4 w-4" />
-        문제집 목록으로
+        {{ text('문제집 목록으로', 'Back to workbooks') }}
       </NuxtLink>
 
       <div class="mb-8">
@@ -118,10 +119,10 @@ async function deleteWorkbook() {
                 v-if="workbook.visibility !== 'PUBLIC'"
                 class="ui-badge ui-badge-secondary"
               >
-                {{ workbook.visibility === 'PRIVATE' ? '비공개' : '그룹 공개' }}
+                {{ workbook.visibility === 'PRIVATE' ? text('비공개', 'Private') : text('그룹 공개', 'Group') }}
               </span>
             </div>
-            <p class="text-muted-foreground">{{ workbook.description || '설명이 없습니다.' }}</p>
+            <p class="text-muted-foreground">{{ workbook.description || text('설명이 없습니다.', 'No description.') }}</p>
           </div>
 
           <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
@@ -135,7 +136,7 @@ async function deleteWorkbook() {
                 class="h-4 w-4"
                 :class="workbook.likedByMe ? 'fill-rose-500 text-rose-500' : ''"
               />
-              {{ workbook.likedByMe ? '좋아요 취소' : '좋아요' }}
+              {{ workbook.likedByMe ? text('좋아요 취소', 'Unlike') : text('좋아요', 'Like') }}
             </button>
 
             <button
@@ -144,13 +145,13 @@ async function deleteWorkbook() {
               @click="refresh()"
             >
               <RefreshCw class="h-4 w-4" />
-              새로고침
+              {{ text('새로고침', 'Refresh') }}
             </button>
 
             <template v-if="canManage">
               <NuxtLink :to="`/workbooks/${workbook.id}/edit`" class="ui-button ui-button-outline ui-button-size-default">
                 <Edit class="h-4 w-4" />
-                수정
+                {{ text('수정', 'Edit') }}
               </NuxtLink>
               <button
                 type="button"
@@ -159,7 +160,7 @@ async function deleteWorkbook() {
                 @click="deleteWorkbook"
               >
                 <Trash2 class="h-4 w-4" />
-                {{ isDeleting ? '삭제 중...' : '삭제' }}
+                {{ isDeleting ? text('삭제 중...', 'Deleting...') : text('삭제', 'Delete') }}
               </button>
             </template>
           </div>
@@ -178,16 +179,16 @@ async function deleteWorkbook() {
           </div>
           <div class="flex items-center gap-1">
             <Heart class="h-4 w-4" />
-            {{ workbook.likeCount }} 좋아요
+            {{ text('{count} 좋아요', '{count} likes', { count: workbook.likeCount }) }}
           </div>
         </div>
       </div>
 
       <div class="mb-6 border border-border bg-muted/50 p-4">
         <div class="mb-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <span class="font-medium">진행률</span>
+          <span class="font-medium">{{ text('진행률', 'Progress') }}</span>
           <span class="text-sm text-muted-foreground">
-            {{ solvedCount }} / {{ pagination.total }} 문제 해결
+            {{ text('{solved} / {total} 문제 해결', 'Solved {solved} / {total} problems', { solved: solvedCount, total: pagination.total }) }}
           </span>
         </div>
         <div class="h-2 overflow-hidden bg-muted">
@@ -199,15 +200,15 @@ async function deleteWorkbook() {
         <table class="w-full caption-bottom text-sm">
           <thead>
             <tr class="border-b">
-              <th class="h-12 w-12 px-4 text-left align-middle font-medium text-muted-foreground">상태</th>
-              <th class="h-12 w-16 px-4 text-left align-middle font-medium text-muted-foreground">번호</th>
-              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">제목</th>
-              <th class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground">티어</th>
+              <th class="h-12 w-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('상태', 'Status') }}</th>
+              <th class="h-12 w-16 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('번호', 'No.') }}</th>
+              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('제목', 'Title') }}</th>
+              <th class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('티어', 'Tier') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="workbookProblems.length === 0">
-              <td colspan="4" class="py-8 text-center text-muted-foreground">문제집에 등록된 문제가 없습니다.</td>
+              <td colspan="4" class="py-8 text-center text-muted-foreground">{{ text('문제집에 등록된 문제가 없습니다.', 'There are no problems in this workbook.') }}</td>
             </tr>
             <tr
               v-for="item in workbookProblems"
@@ -244,7 +245,7 @@ async function deleteWorkbook() {
     </main>
 
     <main v-else class="page-container">
-      <div class="ui-empty">문제집을 찾을 수 없습니다.</div>
+      <div class="ui-empty">{{ text('문제집을 찾을 수 없습니다.', 'Workbook not found.') }}</div>
     </main>
   </div>
 </template>

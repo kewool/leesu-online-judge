@@ -1,7 +1,8 @@
 <script setup lang="ts">
-definePageMeta({ title: '프로필 수정' })
+definePageMeta({ titleText: { ko: '프로필 수정', en: 'Edit Profile' } })
 
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 await fetchMe()
 
 if (!user.value) {
@@ -69,7 +70,7 @@ function handleAvatarChange(event: Event) {
 
 async function handleAvatarUpload() {
   if (!selectedAvatarFile.value) {
-    avatarError.value = '업로드할 이미지를 먼저 선택하세요.'
+    avatarError.value = text('업로드할 이미지를 먼저 선택하세요.', 'Choose an image to upload first.')
     return
   }
 
@@ -101,7 +102,7 @@ async function handleAvatarUpload() {
     avatarPreviewUrl.value = null
     await fetchMe()
   } catch (caught: any) {
-    avatarError.value = caught?.data?.message ?? '프로필 이미지를 업로드하지 못했습니다.'
+    avatarError.value = caught?.data?.message ?? text('프로필 이미지를 업로드하지 못했습니다.', 'Failed to upload the profile image.')
   } finally {
     isUploadingAvatar.value = false
   }
@@ -132,7 +133,7 @@ async function handleAvatarDelete() {
     avatarPreviewUrl.value = null
     await fetchMe()
   } catch (caught: any) {
-    avatarError.value = caught?.data?.message ?? '프로필 이미지를 삭제하지 못했습니다.'
+    avatarError.value = caught?.data?.message ?? text('프로필 이미지를 삭제하지 못했습니다.', 'Failed to delete the profile image.')
   } finally {
     isRemovingAvatar.value = false
   }
@@ -162,7 +163,7 @@ async function handleSubmit() {
     await fetchMe()
     saved.value = true
   } catch (caught: any) {
-    error.value = caught?.data?.message ?? '프로필을 저장하지 못했습니다.'
+    error.value = caught?.data?.message ?? text('프로필을 저장하지 못했습니다.', 'Failed to save the profile.')
   } finally {
     isSaving.value = false
   }
@@ -179,17 +180,17 @@ async function handleSubmit() {
         :to="`/profile/${user.handle}`"
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
-        프로필로 돌아가기
+        {{ text('프로필로 돌아가기', 'Back to profile') }}
       </NuxtLink>
 
       <div class="ui-card">
         <div class="ui-card-header">
-          <div class="ui-card-title">프로필 수정</div>
+          <div class="ui-card-title">{{ text('프로필 수정', 'Edit profile') }}</div>
         </div>
         <div class="ui-card-content">
           <form class="space-y-6" @submit.prevent="handleSubmit">
             <div v-if="saved" class="ui-alert border-green-500/20 bg-green-500/10 text-green-600">
-              저장했습니다.
+              {{ text('저장했습니다.', 'Saved.') }}
             </div>
             <div v-if="error" class="ui-alert ui-alert-destructive">
               {{ error }}
@@ -205,7 +206,7 @@ async function handleSubmit() {
                 />
                 <div class="flex-1 space-y-3">
                   <div class="space-y-2">
-                    <label for="avatar" class="text-sm font-medium">프로필 이미지</label>
+                    <label for="avatar" class="text-sm font-medium">{{ text('프로필 이미지', 'Profile image') }}</label>
                     <input
                       id="avatar"
                       ref="avatarInput"
@@ -214,7 +215,7 @@ async function handleSubmit() {
                       class="ui-input py-1"
                       @change="handleAvatarChange"
                     />
-                    <p class="text-xs text-muted-foreground">JPG, PNG, WEBP · 5MB 이하</p>
+                    <p class="text-xs text-muted-foreground">{{ text('JPG, PNG, WEBP · 5MB 이하', 'JPG, PNG, WEBP · up to 5MB') }}</p>
                   </div>
                   <div v-if="avatarError" class="ui-alert ui-alert-destructive">
                     {{ avatarError }}
@@ -226,7 +227,7 @@ async function handleSubmit() {
                       :disabled="isUploadingAvatar || !selectedAvatarFile"
                       @click="handleAvatarUpload"
                     >
-                      {{ isUploadingAvatar ? '업로드 중...' : '이미지 변경' }}
+                      {{ isUploadingAvatar ? text('업로드 중...', 'Uploading...') : text('이미지 변경', 'Change image') }}
                     </button>
                     <button
                       type="button"
@@ -234,7 +235,7 @@ async function handleSubmit() {
                       :disabled="isRemovingAvatar || !data?.user?.avatarUrl"
                       @click="handleAvatarDelete"
                     >
-                      {{ isRemovingAvatar ? '삭제 중...' : '이미지 삭제' }}
+                      {{ isRemovingAvatar ? text('삭제 중...', 'Deleting...') : text('이미지 삭제', 'Delete image') }}
                     </button>
                   </div>
                 </div>
@@ -242,7 +243,7 @@ async function handleSubmit() {
             </section>
 
             <div class="space-y-2">
-              <label for="handle" class="text-sm font-medium">아이디</label>
+              <label for="handle" class="text-sm font-medium">{{ text('아이디', 'ID') }}</label>
               <input
                 id="handle"
                 v-model="form.handle"
@@ -253,42 +254,42 @@ async function handleSubmit() {
             </div>
 
             <div class="space-y-2">
-              <label for="displayName" class="text-sm font-medium">닉네임</label>
+              <label for="displayName" class="text-sm font-medium">{{ text('닉네임', 'Nickname') }}</label>
               <input id="displayName" v-model="form.displayName" class="ui-input" required />
             </div>
 
             <div class="space-y-2">
-              <label for="bio" class="text-sm font-medium">내 소개</label>
+              <label for="bio" class="text-sm font-medium">{{ text('내 소개', 'Bio') }}</label>
               <textarea
                 id="bio"
                 v-model="form.bio"
-                placeholder="나를 짧게 소개해 보세요."
+                :placeholder="text('나를 짧게 소개해 보세요.', 'Introduce yourself briefly.')"
                 class="ui-textarea min-h-[140px]"
               />
             </div>
 
             <div class="grid gap-4 sm:grid-cols-2">
               <div class="space-y-2">
-                <label for="school" class="text-sm font-medium">소속</label>
-                <input id="school" v-model="form.school" class="ui-input" placeholder="학교 또는 회사" />
+                <label for="school" class="text-sm font-medium">{{ text('소속', 'Affiliation') }}</label>
+                <input id="school" v-model="form.school" class="ui-input" :placeholder="text('학교 또는 회사', 'School or company')" />
               </div>
 
               <div class="space-y-2">
-                <label for="countryCode" class="text-sm font-medium">국가 코드</label>
+                <label for="countryCode" class="text-sm font-medium">{{ text('국가 코드', 'Country code') }}</label>
                 <input id="countryCode" v-model="form.countryCode" class="ui-input" placeholder="KR" maxlength="2" />
               </div>
             </div>
 
             <div class="flex flex-col gap-3 sm:flex-row sm:gap-4">
               <button type="submit" class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto" :disabled="isSaving">
-                {{ isSaving ? '저장 중...' : '저장' }}
+                {{ isSaving ? text('저장 중...', 'Saving...') : text('저장', 'Save') }}
               </button>
               <NuxtLink
                 v-if="user"
                 :to="`/profile/${user.handle}`"
                 class="ui-button ui-button-outline ui-button-size-default w-full sm:w-auto"
               >
-                취소
+                {{ text('취소', 'Cancel') }}
               </NuxtLink>
             </div>
           </form>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 definePageMeta({
-  title: '채점 데이터',
+  titleText: { ko: '채점 데이터', en: 'Judge Data' },
   validate: (route) => /^\d+$/.test(String(route.params.number ?? '')),
 })
 
@@ -26,6 +26,7 @@ type JudgeCaseUploadPayload = {
 
 const route = useRoute()
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const {
   getJudgeDataStatusLabel,
   getProblemVisibilityLabel,
@@ -129,7 +130,7 @@ function openTestcaseFileDialog() {
 
 function parseRequiredText(value: unknown, label: string) {
   if (typeof value !== 'string') {
-    throw new Error(`${label}은 문자열이어야 합니다.`)
+    throw new Error(text('{label}은 문자열이어야 합니다.', '{label} must be a string.', { label }))
   }
 
   return value
@@ -138,7 +139,7 @@ function parseRequiredText(value: unknown, label: string) {
 function parseRequiredInt(value: unknown, label: string, min: number) {
   const parsed = Number(value)
   if (!Number.isInteger(parsed) || parsed < min) {
-    throw new Error(`${label}은 ${min} 이상의 정수여야 합니다.`)
+    throw new Error(text('{label}은 {min} 이상의 정수여야 합니다.', '{label} must be an integer greater than or equal to {min}.', { label, min }))
   }
 
   return parsed
@@ -151,7 +152,7 @@ function parseOptionalInt(value: unknown, label: string, min: number) {
 
   const parsed = Number(value)
   if (!Number.isInteger(parsed) || parsed < min) {
-    throw new Error(`${label}은 ${min} 이상의 정수여야 합니다.`)
+    throw new Error(text('{label}은 {min} 이상의 정수여야 합니다.', '{label} must be an integer greater than or equal to {min}.', { label, min }))
   }
 
   return parsed
@@ -172,22 +173,22 @@ function parseUploadedCases(raw: string) {
   const normalizedRaw = raw.replace(/^\uFEFF/, '').trim()
 
   if (!normalizedRaw) {
-    throw new Error('빈 파일입니다.')
+    throw new Error(text('빈 파일입니다.', 'The file is empty.'))
   }
 
   let payload: JudgeCaseUploadPayload
   try {
     payload = JSON.parse(normalizedRaw) as JudgeCaseUploadPayload
   } catch {
-    throw new Error('JSON 형식이 올바르지 않습니다.')
+    throw new Error(text('JSON 형식이 올바르지 않습니다.', 'The JSON format is invalid.'))
   }
 
   if (!payload || typeof payload !== 'object' || !Array.isArray(payload.cases)) {
-    throw new Error('파일 형식이 올바르지 않습니다. cases 배열이 필요합니다.')
+    throw new Error(text('파일 형식이 올바르지 않습니다. cases 배열이 필요합니다.', 'The file format is invalid. A cases array is required.'))
   }
 
   if (payload.cases.length < 1 || payload.cases.length > 200) {
-    throw new Error('테스트케이스는 1개 이상 200개 이하만 업로드할 수 있습니다.')
+    throw new Error(text('테스트케이스는 1개 이상 200개 이하만 업로드할 수 있습니다.', 'You can upload between 1 and 200 test cases.'))
   }
 
   const hasAnyScore = payload.cases.some(
@@ -198,7 +199,7 @@ function parseUploadedCases(raw: string) {
   )
 
   if (hasAnyScore && !hasAllScores) {
-    throw new Error('점수는 모든 케이스에 넣거나, 전부 비워 두어야 합니다.')
+    throw new Error(text('점수는 모든 케이스에 넣거나, 전부 비워 두어야 합니다.', 'Scores must be filled in for every case or left empty for all cases.'))
   }
 
   const defaultScores = hasAllScores ? [] : buildDefaultScores(payload.cases.length)
@@ -229,7 +230,7 @@ async function handleCaseFileChange(event: Event) {
     const uploadedCases = parseUploadedCases(await file.text())
     cases.value = uploadedCases
   } catch (error: any) {
-    errorMessage.value = error?.message ?? '테스트케이스 파일을 불러오지 못했습니다.'
+    errorMessage.value = error?.message ?? text('테스트케이스 파일을 불러오지 못했습니다.', 'Failed to load the test case file.')
   }
 }
 async function saveJudgeData() {
@@ -251,7 +252,7 @@ async function saveJudgeData() {
       judgeData: response.judgeData,
     }
   } catch (error: any) {
-    errorMessage.value = error?.data?.message ?? '채점 데이터를 저장하지 못했습니다.'
+    errorMessage.value = error?.data?.message ?? text('채점 데이터를 저장하지 못했습니다.', 'Failed to save judge data.')
   } finally {
     isSaving.value = false
   }
@@ -273,7 +274,7 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
       problem: response.problem,
     }
   } catch (error: any) {
-    errorMessage.value = error?.data?.message ?? '공개 상태를 변경하지 못했습니다.'
+    errorMessage.value = error?.data?.message ?? text('공개 상태를 변경하지 못했습니다.', 'Failed to change visibility.')
   } finally {
     isPublishing.value = false
   }
@@ -287,13 +288,13 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
     <main class="page-container">
       <div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <NuxtLink :to="`/problems/${problemNumber}`" class="text-sm text-muted-foreground hover:text-foreground">
-          문제로 돌아가기
+          {{ text('문제로 돌아가기', 'Back to problem') }}
         </NuxtLink>
         <NuxtLink
           :to="`/problems/${problemNumber}/edit`"
           class="ui-button ui-button-outline ui-button-size-sm w-full sm:w-auto"
         >
-          문제 수정
+          {{ text('문제 수정', 'Edit problem') }}
         </NuxtLink>
       </div>
 
@@ -320,13 +321,13 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
           v-if="problem.judgeDataStatus === 'READY' && problem.verificationStatus !== 'VERIFIED'"
           class="ui-alert"
         >
-          검증 제출이 통과해야 공개할 수 있습니다.
+          {{ text('검증 제출이 통과해야 공개할 수 있습니다.', 'You can publish this problem only after a successful verification submission.') }}
         </div>
 
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">테스트케이스 편집</div>
-            <div class="ui-card-description">총 점수 {{ totalScore }}</div>
+            <div class="ui-card-title">{{ text('테스트케이스 편집', 'Edit test cases') }}</div>
+            <div class="ui-card-description">{{ text('총 점수 {score}', 'Total score {score}', { score: totalScore }) }}</div>
           </div>
 
           <div class="ui-card-content space-y-4">
@@ -343,14 +344,14 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
                 class="ui-button ui-button-outline ui-button-size-default"
                 @click="openTestcaseFileDialog"
               >
-                JSON 불러오기
+                {{ text('JSON 불러오기', 'Load JSON') }}
               </button>
               <a
                 :href="testcaseTemplateHref"
                 download
                 class="ui-button ui-button-outline ui-button-size-default"
               >
-                예시 파일
+                {{ text('예시 파일', 'Example file') }}
               </a>
             </div>
 
@@ -360,37 +361,37 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
               class="space-y-4 rounded-lg border border-border p-4"
             >
               <div class="flex items-center justify-between">
-                <h2 class="text-base font-semibold">케이스 {{ index + 1 }}</h2>
+                <h2 class="text-base font-semibold">{{ text('케이스 {index}', 'Case {index}', { index: index + 1 }) }}</h2>
                 <button type="button" class="text-sm text-destructive" @click="removeCase(index)">
-                  삭제
+                  {{ text('삭제', 'Remove') }}
                 </button>
               </div>
 
               <div class="grid gap-4 md:grid-cols-2">
                 <div class="space-y-2">
-                  <label class="text-sm font-medium">입력</label>
+                  <label class="text-sm font-medium">{{ text('입력', 'Input') }}</label>
                   <textarea v-model="testcase.input" class="ui-textarea min-h-[160px]" />
                 </div>
 
                 <div class="space-y-2">
-                  <label class="text-sm font-medium">출력</label>
+                  <label class="text-sm font-medium">{{ text('출력', 'Output') }}</label>
                   <textarea v-model="testcase.output" class="ui-textarea min-h-[160px]" />
                 </div>
               </div>
 
               <div class="grid gap-4 md:grid-cols-3">
                 <div class="space-y-2">
-                  <label class="text-sm font-medium">점수</label>
+                  <label class="text-sm font-medium">{{ text('점수', 'Score') }}</label>
                   <input v-model.number="testcase.score" type="number" min="1" class="ui-input" />
                 </div>
 
                 <div class="space-y-2">
-                  <label class="text-sm font-medium">시간 제한</label>
+                  <label class="text-sm font-medium">{{ text('시간 제한', 'Time limit') }}</label>
                   <input v-model.number="testcase.timeLimitMs" type="number" min="100" class="ui-input" />
                 </div>
 
                 <div class="space-y-2">
-                  <label class="text-sm font-medium">메모리 제한</label>
+                  <label class="text-sm font-medium">{{ text('메모리 제한', 'Memory limit') }}</label>
                   <input v-model.number="testcase.memoryLimitKb" type="number" min="32768" class="ui-input" />
                 </div>
               </div>
@@ -398,7 +399,7 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
 
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button type="button" class="ui-button ui-button-outline ui-button-size-default" @click="addCase">
-                케이스 추가
+                {{ text('케이스 추가', 'Add case') }}
               </button>
 
               <div class="flex flex-col gap-3 sm:flex-row">
@@ -408,7 +409,7 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
                   :disabled="isSaving"
                   @click="saveJudgeData"
                 >
-                  {{ isSaving ? '저장 중...' : '채점 데이터 저장' }}
+                  {{ isSaving ? text('저장 중...', 'Saving...') : text('채점 데이터 저장', 'Save judge data') }}
                 </button>
               </div>
             </div>
@@ -417,7 +418,7 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
 
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">검증 제출</div>
+            <div class="ui-card-title">{{ text('검증 제출', 'Verification submission') }}</div>
           </div>
 
           <div class="ui-card-content">
@@ -426,14 +427,14 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
               :to="`/problems/${problem.number}/submit`"
               class="ui-button ui-button-outline ui-button-size-default"
             >
-              제출 페이지로 이동
+              {{ text('제출 페이지로 이동', 'Go to submission page') }}
             </NuxtLink>
           </div>
         </div>
 
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">공개 상태 변경</div>
+            <div class="ui-card-title">{{ text('공개 상태 변경', 'Change visibility') }}</div>
           </div>
 
           <div class="ui-card-content flex flex-col gap-3 sm:flex-row">
@@ -443,7 +444,7 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
               :disabled="isPublishing || !canPublish"
               @click="setVisibility('PUBLIC')"
             >
-              {{ isPublishing ? '변경 중...' : '공개로 전환' }}
+              {{ isPublishing ? text('변경 중...', 'Updating...') : text('공개로 전환', 'Publish') }}
             </button>
 
             <button
@@ -452,13 +453,13 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
               :disabled="isPublishing || problem.visibility === 'DRAFT'"
               @click="setVisibility('DRAFT')"
             >
-              비공개 초안으로 전환
+              {{ text('비공개 초안으로 전환', 'Move back to draft') }}
             </button>
           </div>
         </div>
       </div>
 
-      <div v-else class="ui-empty">문제 정보를 불러오지 못했습니다.</div>
+      <div v-else class="ui-empty">{{ text('문제 정보를 불러오지 못했습니다.', 'Failed to load the problem.') }}</div>
     </main>
   </div>
 </template>

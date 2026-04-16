@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft, Calendar, Edit, Eye, Heart, MessageSquare, Trash2, User } from 'lucide-vue-next'
 
-definePageMeta({ title: '게시글' })
+definePageMeta({ titleText: { ko: '게시글', en: 'Post' } })
 
 const route = useRoute()
 const { user, fetchMe } = useSession()

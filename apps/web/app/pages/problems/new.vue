@@ -1,7 +1,8 @@
 <script setup lang="ts">
-definePageMeta({ title: '문제 만들기' })
+definePageMeta({ titleText: { ko: '문제 만들기', en: 'Create Problem' } })
 
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 await fetchMe()
 
 if (!user.value) {
@@ -23,7 +24,7 @@ async function handleSubmit(payload: Record<string, unknown>) {
 
     await navigateTo(`/problems/${response.problem.number}/judge-data`)
   } catch (error: any) {
-    errorMessage.value = error?.data?.message ?? '문제를 생성하지 못했습니다.'
+    errorMessage.value = error?.data?.message ?? text('문제를 생성하지 못했습니다.', 'Failed to create the problem.')
   } finally {
     isSaving.value = false
   }
@@ -37,13 +38,13 @@ async function handleSubmit(payload: Record<string, unknown>) {
     <main class="page-container">
       <div class="mb-6">
         <NuxtLink to="/problems" class="text-sm text-muted-foreground hover:text-foreground">
-          문제 목록으로 돌아가기
+          {{ text('문제 목록으로 돌아가기', 'Back to problems') }}
         </NuxtLink>
       </div>
 
       <ProblemEditorForm
-        heading="문제 만들기"
-        submit-label="초안 저장"
+        :heading="text('문제 만들기', 'Create problem')"
+        :submit-label="text('초안 저장', 'Save draft')"
         :submitting="isSaving"
         :error-message="errorMessage"
         @submit="handleSubmit"

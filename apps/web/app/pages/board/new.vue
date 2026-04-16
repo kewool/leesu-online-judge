@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { ArrowLeft } from 'lucide-vue-next'
 
-definePageMeta({ title: '글 작성' })
+definePageMeta({ titleText: { ko: '글 작성', en: 'Write Post' } })
 
 const route = useRoute()
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 
 await fetchMe()
 
@@ -65,19 +66,19 @@ async function handleSubmit() {
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft class="h-4 w-4" />
-        게시판으로 돌아가기
+        {{ text('게시판으로 돌아가기', 'Back to board') }}
       </NuxtLink>
 
       <div class="ui-card">
         <div class="ui-card-header">
-          <div class="ui-card-title">글 작성</div>
-          <div class="ui-card-description">토론글과 질문을 작성할 수 있습니다.</div>
+          <div class="ui-card-title">{{ text('글 작성', 'Write post') }}</div>
+          <div class="ui-card-description">{{ text('토론글과 질문을 작성할 수 있습니다.', 'Write discussion posts and questions.') }}</div>
         </div>
 
         <div class="ui-card-content">
           <form class="space-y-6" @submit.prevent="handleSubmit">
             <div class="space-y-2">
-              <label for="boardSlug" class="text-sm font-medium">게시판</label>
+              <label for="boardSlug" class="text-sm font-medium">{{ text('게시판', 'Board') }}</label>
               <select id="boardSlug" v-model="form.boardSlug" class="ui-select">
                 <option v-for="board in boards" :key="board.slug" :value="board.slug">
                   {{ board.title }}
@@ -86,35 +87,35 @@ async function handleSubmit() {
             </div>
 
             <div class="space-y-2">
-              <label for="problemNumber" class="text-sm font-medium">연결 문제 번호</label>
+              <label for="problemNumber" class="text-sm font-medium">{{ text('연결 문제 번호', 'Linked problem number') }}</label>
               <input
                 id="problemNumber"
                 v-model.number="form.problemNumber"
                 type="number"
                 min="1"
                 class="ui-input"
-                placeholder="선택 사항"
+                :placeholder="text('선택 사항', 'Optional')"
               />
             </div>
 
             <div class="space-y-2">
-              <label for="title" class="text-sm font-medium">제목</label>
+              <label for="title" class="text-sm font-medium">{{ text('제목', 'Title') }}</label>
               <input
                 id="title"
                 v-model="form.title"
                 class="ui-input"
-                placeholder="제목을 입력하세요"
+                :placeholder="text('제목을 입력하세요', 'Enter a title')"
                 required
               />
             </div>
 
             <div class="space-y-2">
-              <label for="contentMd" class="text-sm font-medium">내용</label>
+              <label for="contentMd" class="text-sm font-medium">{{ text('내용', 'Content') }}</label>
               <textarea
                 id="contentMd"
                 v-model="form.contentMd"
                 class="ui-textarea min-h-[200px]"
-                placeholder="내용을 작성하세요"
+                :placeholder="text('내용을 작성하세요', 'Write your content')"
                 required
               />
             </div>
@@ -125,10 +126,10 @@ async function handleSubmit() {
                 class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
                 :disabled="isSaving || !form.title.trim() || !form.contentMd.trim()"
               >
-                {{ isSaving ? '게시 중...' : '게시하기' }}
+                {{ isSaving ? text('게시 중...', 'Posting...') : text('게시하기', 'Publish') }}
               </button>
               <NuxtLink to="/board" class="ui-button ui-button-outline ui-button-size-default w-full sm:w-auto">
-                취소
+                {{ text('취소', 'Cancel') }}
               </NuxtLink>
             </div>
           </form>

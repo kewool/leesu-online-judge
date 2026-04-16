@@ -1,6 +1,21 @@
 <script setup lang="ts">
-useHead({
-  titleTemplate: (titleChunk) => (titleChunk ? `${titleChunk} | AlgoHub` : 'AlgoHub'),
+const route = useRoute()
+const { locale, pick } = useLocale()
+
+useHead(() => {
+  const titleText = route.meta.titleText as { ko?: string; en?: string } | undefined
+  const titleChunk =
+    titleText && titleText.ko && titleText.en
+      ? pick({ ko: titleText.ko, en: titleText.en })
+      : ''
+
+  return {
+    titleTemplate: (chunk) => (chunk ? `${chunk} | AlgoHub` : 'AlgoHub'),
+    title: titleChunk || undefined,
+    htmlAttrs: {
+      lang: locale.value,
+    },
+  }
 })
 </script>
 

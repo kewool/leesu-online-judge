@@ -12,11 +12,13 @@ type SessionUser = {
   solvedCount: number
   acceptedCount: number
   submissionCount: number
+  locale: string
 }
 
 export function useSession() {
   const user = useState<SessionUser | null>('session-user', () => null)
   const loading = useState<boolean>('session-loading', () => false)
+  const { setLocale } = useLocale()
 
   async function fetchMe() {
     if (loading.value) return
@@ -24,6 +26,7 @@ export function useSession() {
     try {
       const response = await useApi<{ user: SessionUser }>('/auth/me')
       user.value = response.user
+      setLocale(response.user.locale)
     } catch {
       user.value = null
     } finally {
@@ -37,6 +40,7 @@ export function useSession() {
       body: payload,
     })
     user.value = response.user
+    setLocale(response.user.locale)
     return response
   }
 
@@ -45,12 +49,14 @@ export function useSession() {
     email: string
     password: string
     displayName?: string
+    locale?: string
   }) {
     const response = await useApi<{ user: SessionUser }>('/auth/register', {
       method: 'POST',
       body: payload,
     })
     user.value = response.user
+    setLocale(response.user.locale)
     return response
   }
 

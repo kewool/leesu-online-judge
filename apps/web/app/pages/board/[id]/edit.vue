@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowLeft } from 'lucide-vue-next'
 
-definePageMeta({ title: '글 수정' })
+definePageMeta({ titleText: { ko: '글 수정', en: 'Edit Post' } })
 
 const route = useRoute()
 const { user, fetchMe } = useSession()

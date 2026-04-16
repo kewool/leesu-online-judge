@@ -14,10 +14,19 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import { Prisma, UserRole } from '@prisma/client';
 import { compare, hash } from 'bcryptjs';
-import { IsEmail, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsIn,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 import type { Response } from 'express';
 import { CurrentUser, Public, type AuthenticatedUser } from '../common/auth';
 import { apiConfig } from '../common/config';
+import { SUPPORTED_LOCALES, normalizeLocale } from '../common/locales';
 import { MainPrismaService } from '../common/prisma.service';
 import {
   getRestrictionErrorMessage,
@@ -41,6 +50,11 @@ class RegisterDto {
   @MinLength(1)
   @MaxLength(50)
   displayName!: string;
+
+  @IsOptional()
+  @IsString()
+  @IsIn(SUPPORTED_LOCALES)
+  locale?: string;
 }
 
 class LoginDto {
@@ -66,6 +80,7 @@ type AuthResponse = {
     solvedCount: number;
     acceptedCount: number;
     submissionCount: number;
+    locale: string;
   };
 };
 
@@ -84,6 +99,7 @@ export class AuthService {
     const handle = dto.handle.trim();
     const email = dto.email.trim().toLowerCase();
     const displayName = dto.displayName.trim();
+    const locale = normalizeLocale(dto.locale);
 
     if (!displayName) {
       throw new BadRequestException('Display name is required.');
@@ -106,6 +122,7 @@ export class AuthService {
           handle,
           email,
           displayName,
+          locale,
           passwordHash: await hash(dto.password, 12),
         },
       });
@@ -408,6 +425,7 @@ function serializeUser(user: {
   solvedCount: number;
   acceptedCount: number;
   submissionCount: number;
+  locale: string;
 }) {
   return {
     id: user.id,
@@ -423,6 +441,7 @@ function serializeUser(user: {
     solvedCount: user.solvedCount,
     acceptedCount: user.acceptedCount,
     submissionCount: user.submissionCount,
+    locale: user.locale,
   };
 }
 

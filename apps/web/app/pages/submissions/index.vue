@@ -1,7 +1,8 @@
 <script setup lang="ts">
-definePageMeta({ title: '제출 현황' })
+definePageMeta({ titleText: { ko: '제출 현황', en: 'Submissions' } })
 
 const { getLanguageLabel, getVerdictClass, getVerdictLabel, formatDateTime } = useUi()
+const { text } = useLocale()
 
 const search = ref('')
 const statusFilter = ref('all')
@@ -51,15 +52,15 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
     <main class="page-container">
       <div class="page-header-responsive">
         <div>
-          <h1 class="mb-2 text-3xl font-bold">제출 현황</h1>
-          <p class="text-muted-foreground">전체 제출 기록을 확인할 수 있습니다.</p>
+          <h1 class="mb-2 text-3xl font-bold">{{ text('제출 현황', 'Submissions') }}</h1>
+          <p class="text-muted-foreground">{{ text('전체 제출 기록을 확인할 수 있습니다.', 'Browse all submission records.') }}</p>
         </div>
         <button
           type="button"
           class="ui-button ui-button-outline ui-button-size-sm w-full sm:w-auto"
           @click="refresh"
         >
-          새로고침
+          {{ text('새로고침', 'Refresh') }}
         </button>
       </div>
 
@@ -68,19 +69,19 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
           <input
             v-model="search"
             type="search"
-            placeholder="문제 또는 사용자 검색"
+            :placeholder="text('문제 또는 사용자 검색', 'Search by problem or user')"
             class="ui-input"
           />
         </div>
         <select v-model="statusFilter" class="ui-select w-full sm:w-44">
-          <option value="all">전체 상태</option>
-          <option value="ACCEPTED">정답</option>
-          <option value="WRONG_ANSWER">오답</option>
-          <option value="TIME_LIMIT_EXCEEDED">시간 초과</option>
-          <option value="RUNTIME_ERROR">런타임 에러</option>
+          <option value="all">{{ text('전체 상태', 'All statuses') }}</option>
+          <option value="ACCEPTED">{{ text('정답', 'Accepted') }}</option>
+          <option value="WRONG_ANSWER">{{ text('오답', 'Wrong answer') }}</option>
+          <option value="TIME_LIMIT_EXCEEDED">{{ text('시간 초과', 'Time limit exceeded') }}</option>
+          <option value="RUNTIME_ERROR">{{ text('런타임 에러', 'Runtime error') }}</option>
         </select>
         <select v-model="languageFilter" class="ui-select w-full sm:w-36">
-          <option value="all">전체 언어</option>
+          <option value="all">{{ text('전체 언어', 'All languages') }}</option>
           <option value="python3">Python 3</option>
           <option value="cpp17">C++17</option>
           <option value="java17">Java 17</option>
@@ -91,18 +92,18 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
         <table class="w-full caption-bottom text-sm">
           <thead>
             <tr class="border-b">
-              <th class="hidden h-12 w-44 px-4 text-left align-middle font-medium text-muted-foreground md:table-cell">제출 시각</th>
-              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">문제</th>
-              <th class="h-12 w-32 px-4 text-left align-middle font-medium text-muted-foreground">사용자</th>
-              <th class="h-12 w-28 px-4 text-left align-middle font-medium text-muted-foreground">언어</th>
-              <th class="h-12 w-36 px-4 text-left align-middle font-medium text-muted-foreground">결과</th>
-              <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">실행 시간</th>
-              <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell">메모리</th>
+              <th class="hidden h-12 w-44 px-4 text-left align-middle font-medium text-muted-foreground md:table-cell">{{ text('제출 시각', 'Submitted at') }}</th>
+              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('문제', 'Problem') }}</th>
+              <th class="h-12 w-32 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('사용자', 'User') }}</th>
+              <th class="h-12 w-28 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('언어', 'Language') }}</th>
+              <th class="h-12 w-36 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('결과', 'Result') }}</th>
+              <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">{{ text('실행 시간', 'Runtime') }}</th>
+              <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell">{{ text('메모리', 'Memory') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="submissions.length === 0">
-              <td colspan="7" class="py-8 text-center text-muted-foreground">제출 기록이 없습니다.</td>
+              <td colspan="7" class="py-8 text-center text-muted-foreground">{{ text('제출 기록이 없습니다.', 'No submissions found.') }}</td>
             </tr>
             <tr
               v-for="submission in submissions"

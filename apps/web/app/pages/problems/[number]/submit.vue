@@ -2,12 +2,13 @@
 import { Play } from 'lucide-vue-next'
 
 definePageMeta({
-  title: '코드 제출',
+  titleText: { ko: '코드 제출', en: 'Submit Code' },
   validate: (route) => /^\d+$/.test(String(route.params.number ?? '')),
 })
 
 const route = useRoute()
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const {
   getTierClass,
   hasProblemTier,
@@ -126,7 +127,7 @@ async function submitCode() {
         :to="`/problems/${problem.number}`"
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
-        문제로 돌아가기
+        {{ text('문제로 돌아가기', 'Back to problem') }}
       </NuxtLink>
 
       <div class="grid gap-6 lg:grid-cols-3">
@@ -146,11 +147,11 @@ async function submitCode() {
                 </span>
               </div>
               <div class="ui-card-description">
-                시간: {{ problem.timeLimit }} | 메모리: {{ problem.memoryLimit }}
+                {{ text('시간: {time} | 메모리: {memory}', 'Time: {time} | Memory: {memory}', { time: problem.timeLimit, memory: problem.memoryLimit }) }}
               </div>
             </div>
             <div class="ui-card-content">
-              <h4 class="mb-2 font-medium">문제 설명</h4>
+              <h4 class="mb-2 font-medium">{{ text('문제 설명', 'Statement') }}</h4>
               <div
                 class="ui-markdown line-clamp-6"
                 v-html="useMarkdown(problem.summary || problem.description || problem.statementMd)"
@@ -174,20 +175,20 @@ async function submitCode() {
               @click="submitCode"
             >
               <Play class="h-4 w-4" />
-              {{ isSubmitting ? '채점 중...' : '제출' }}
+              {{ isSubmitting ? text('채점 중...', 'Judging...') : text('제출', 'Submit') }}
             </button>
           </div>
 
           <textarea
             v-model="sourceCode"
             class="ui-textarea min-h-[320px] resize-none font-mono text-sm md:min-h-[400px]"
-            placeholder="코드를 작성하세요..."
+            :placeholder="text('코드를 작성하세요...', 'Write your code...')"
           />
 
           <div v-if="result" class="ui-card">
             <div class="ui-card-header pb-2">
               <div class="ui-card-title flex items-center gap-2 text-lg">
-                결과:
+                {{ text('결과:', 'Result:') }}
                 <span
                   :class="[
                     'ui-badge ui-badge-outline',
@@ -201,22 +202,22 @@ async function submitCode() {
             <div class="ui-card-content">
               <div class="flex flex-wrap gap-4 text-sm">
                 <div>
-                  <span class="text-muted-foreground">언어:</span>
+                  <span class="text-muted-foreground">{{ text('언어:', 'Language:') }}</span>
                   <span class="font-mono">{{ getLanguageLabel(result.languageKey) }}</span>
                 </div>
                 <div>
-                  <span class="text-muted-foreground">실행 시간:</span>
+                  <span class="text-muted-foreground">{{ text('실행 시간:', 'Runtime:') }}</span>
                   <span class="font-mono">{{ result.runtimeMs ? `${result.runtimeMs}ms` : '-' }}</span>
                 </div>
                 <div>
-                  <span class="text-muted-foreground">메모리:</span>
+                  <span class="text-muted-foreground">{{ text('메모리:', 'Memory:') }}</span>
                   <span class="font-mono">
                     {{ result.memoryKb ? `${Math.round(result.memoryKb / 1024)}MB` : '-' }}
                   </span>
                 </div>
               </div>
               <NuxtLink to="/submissions" class="ui-button ui-button-outline ui-button-size-sm mt-4">
-                제출 목록 보기
+                {{ text('제출 목록 보기', 'View submissions') }}
               </NuxtLink>
             </div>
           </div>
@@ -225,7 +226,7 @@ async function submitCode() {
     </main>
 
     <main v-else class="page-container">
-      <div class="ui-empty">문제를 찾을 수 없습니다.</div>
+      <div class="ui-empty">{{ text('문제를 찾을 수 없습니다.', 'Problem not found.') }}</div>
     </main>
   </div>
 </template>

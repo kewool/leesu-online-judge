@@ -1,21 +1,3 @@
-const verdictLabels: Record<string, string> = {
-  ACCEPTED: '정답',
-  WRONG_ANSWER: '오답',
-  TIME_LIMIT_EXCEEDED: '시간 초과',
-  MEMORY_LIMIT_EXCEEDED: '메모리 초과',
-  RUNTIME_ERROR: '런타임 에러',
-  COMPILATION_ERROR: '컴파일 에러',
-  OUTPUT_LIMIT_EXCEEDED: '출력 초과',
-  PRESENTATION_ERROR: '출력 형식 오류',
-  SYSTEM_ERROR: '시스템 에러',
-  PARTIAL: '부분 점수',
-  PENDING: '채점 대기',
-  RUNNING: '채점 중',
-  QUEUED: '대기 중',
-  COMPLETED: '완료',
-  FAILED: '실패',
-}
-
 const tierClasses: Record<string, string> = {
   Bronze: 'bg-amber-700/10 text-amber-700 border-amber-700/20',
   Silver: 'bg-slate-400/10 text-slate-500 border-slate-400/20',
@@ -60,31 +42,10 @@ const problemTierScale = [
   { index: 28, label: 'Eternity', family: 'Eternity', score: 2550 },
 ] as const
 
-const visibilityLabels: Record<string, string> = {
-  DRAFT: '비공개 초안',
-  PUBLIC: '공개',
-}
-
-const judgeDataStatusLabels: Record<string, string> = {
-  EMPTY: '채점 데이터 미준비',
-  READY: '채점 데이터 준비됨',
-}
-
-const verificationStatusLabels: Record<string, string> = {
-  PENDING: '검증 필요',
-  VERIFIED: '검증 완료',
-}
-
 const difficultyClasses: Record<'Easy' | 'Medium' | 'Hard', string> = {
   Easy: 'bg-green-500/10 text-green-600 border-green-500/20',
   Medium: 'bg-yellow-500/10 text-yellow-600 border-yellow-500/20',
   Hard: 'bg-red-500/10 text-red-600 border-red-500/20',
-}
-
-const difficultyLabels: Record<'Easy' | 'Medium' | 'Hard', string> = {
-  Easy: '쉬움',
-  Medium: '보통',
-  Hard: '어려움',
 }
 
 const languageLabels: Record<string, string> = {
@@ -119,15 +80,30 @@ function getProblemTierMeta(value?: number | string | null) {
 }
 
 function getProblemVisibilityLabel(value?: string | null) {
-  return visibilityLabels[String(value ?? '').trim()] || value || '비공개 초안'
+  const { text } = useLocale()
+  const labels: Record<string, string> = {
+    DRAFT: text('비공개 초안', 'Private draft'),
+    PUBLIC: text('공개', 'Public'),
+  }
+  return labels[String(value ?? '').trim()] || value || text('비공개 초안', 'Private draft')
 }
 
 function getJudgeDataStatusLabel(value?: string | null) {
-  return judgeDataStatusLabels[String(value ?? '').trim()] || value || '채점 데이터 미준비'
+  const { text } = useLocale()
+  const labels: Record<string, string> = {
+    EMPTY: text('채점 데이터 미준비', 'Judge data not ready'),
+    READY: text('채점 데이터 준비됨', 'Judge data ready'),
+  }
+  return labels[String(value ?? '').trim()] || value || text('채점 데이터 미준비', 'Judge data not ready')
 }
 
 function getProblemVerificationLabel(value?: string | null) {
-  return verificationStatusLabels[String(value ?? '').trim()] || value || '검증 필요'
+  const { text } = useLocale()
+  const labels: Record<string, string> = {
+    PENDING: text('검증 필요', 'Verification required'),
+    VERIFIED: text('검증 완료', 'Verified'),
+  }
+  return labels[String(value ?? '').trim()] || value || text('검증 필요', 'Verification required')
 }
 
 function getVerdictClass(status?: string | null, verdict?: string | null) {
@@ -155,7 +131,25 @@ function getVerdictClass(status?: string | null, verdict?: string | null) {
 }
 
 function getVerdictLabel(status?: string | null, verdict?: string | null) {
-  return verdictLabels[verdict || status || 'PENDING'] || verdict || status || '결과 없음'
+  const { text } = useLocale()
+  const labels: Record<string, string> = {
+    ACCEPTED: text('정답', 'Accepted'),
+    WRONG_ANSWER: text('오답', 'Wrong answer'),
+    TIME_LIMIT_EXCEEDED: text('시간 초과', 'Time limit exceeded'),
+    MEMORY_LIMIT_EXCEEDED: text('메모리 초과', 'Memory limit exceeded'),
+    RUNTIME_ERROR: text('런타임 에러', 'Runtime error'),
+    COMPILATION_ERROR: text('컴파일 에러', 'Compilation error'),
+    OUTPUT_LIMIT_EXCEEDED: text('출력 초과', 'Output limit exceeded'),
+    PRESENTATION_ERROR: text('출력 형식 오류', 'Presentation error'),
+    SYSTEM_ERROR: text('시스템 에러', 'System error'),
+    PARTIAL: text('부분 점수', 'Partial score'),
+    PENDING: text('채점 대기', 'Pending'),
+    RUNNING: text('채점 중', 'Running'),
+    QUEUED: text('대기 중', 'Queued'),
+    COMPLETED: text('완료', 'Completed'),
+    FAILED: text('실패', 'Failed'),
+  }
+  return labels[verdict || status || 'PENDING'] || verdict || status || text('결과 없음', 'No result')
 }
 
 function getLanguageLabel(languageKey?: string | null) {
@@ -181,7 +175,9 @@ function getPaginationWindow(page: number, totalPages: number) {
 }
 
 function formatDateTime(value: string | Date) {
-  return new Date(value).toLocaleString('ko-KR', {
+  const { locale } = useLocale()
+  const localeCode = locale.value === 'en' ? 'en-US' : 'ko-KR'
+  return new Date(value).toLocaleString(localeCode, {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -193,22 +189,32 @@ function formatDateTime(value: string | Date) {
 }
 
 function formatDate(value: string | Date) {
-  return new Date(value).toLocaleDateString('ko-KR')
+  const { locale } = useLocale()
+  return new Date(value).toLocaleDateString(locale.value === 'en' ? 'en-US' : 'ko-KR')
 }
 
 function formatRelativeDate(value: string | Date) {
+  const { locale } = useLocale()
+  const localeCode = locale.value === 'en' ? 'en-US' : 'ko-KR'
   const date = new Date(value)
   const now = new Date()
   const diff = now.getTime() - date.getTime()
 
   if (diff < 86_400_000) {
-    return date.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })
+    return date.toLocaleTimeString(localeCode, { hour: '2-digit', minute: '2-digit' })
   }
 
-  return date.toLocaleDateString('ko-KR')
+  return date.toLocaleDateString(localeCode)
 }
 
 export function useUi() {
+  const { text } = useLocale()
+  const difficultyLabels: Record<'Easy' | 'Medium' | 'Hard', string> = {
+    Easy: text('쉬움', 'Easy'),
+    Medium: text('보통', 'Medium'),
+    Hard: text('어려움', 'Hard'),
+  }
+
   return {
     difficultyClasses,
     difficultyLabels,

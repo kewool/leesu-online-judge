@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Eye, MessageSquare, Plus } from 'lucide-vue-next'
 
-definePageMeta({ title: '게시판' })
+definePageMeta({ titleText: { ko: '게시판', en: 'Board' } })
 
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const { formatRelativeDate } = useUi()
 
 await fetchMe()
@@ -40,12 +41,12 @@ const { data, refresh } = await useAsyncData(
   { watch: [queryString] },
 )
 
-const boardLabels: Record<'general' | 'problem' | 'qna' | 'tips', string> = {
-  general: '자유',
-  problem: '문제 토론',
-  qna: '질문/도움',
-  tips: '공지/팁',
-}
+const boardLabels = computed<Record<'general' | 'problem' | 'qna' | 'tips', string>>(() => ({
+  general: text('자유', 'General'),
+  problem: text('문제 토론', 'Problem'),
+  qna: text('질문/도움', 'Q&A'),
+  tips: text('공지/팁', 'Tips'),
+}))
 
 function getBoardType(post: any) {
   const slug = String(post.board?.slug || '').toLowerCase()
@@ -65,13 +66,13 @@ const posts = computed(() =>
 )
 const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
 
-const tabs = [
-  { key: 'all', label: '전체' },
-  { key: 'general', label: '자유' },
-  { key: 'problem', label: '문제' },
-  { key: 'qna', label: '질문' },
-  { key: 'tips', label: '공지/팁' },
-] as const
+const tabs = computed(() => [
+  { key: 'all', label: text('전체', 'All') },
+  { key: 'general', label: text('자유', 'General') },
+  { key: 'problem', label: text('문제', 'Problem') },
+  { key: 'qna', label: text('질문', 'Q&A') },
+  { key: 'tips', label: text('공지/팁', 'Tips') },
+] as const)
 </script>
 
 <template>
@@ -81,8 +82,8 @@ const tabs = [
     <main class="page-container">
       <div class="page-header-responsive">
         <div>
-          <h1 class="mb-2 text-3xl font-bold">게시판</h1>
-          <p class="text-muted-foreground">문제 토론과 질문, 공지를 확인할 수 있습니다.</p>
+          <h1 class="mb-2 text-3xl font-bold">{{ text('게시판', 'Board') }}</h1>
+          <p class="text-muted-foreground">{{ text('문제 토론과 질문, 공지를 확인할 수 있습니다.', 'Read problem discussions, questions, and notices.') }}</p>
         </div>
         <NuxtLink
           v-if="user"
@@ -90,7 +91,7 @@ const tabs = [
           class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
         >
           <Plus class="h-4 w-4" />
-          글 작성
+          {{ text('글 작성', 'Write post') }}
         </NuxtLink>
       </div>
 
@@ -111,28 +112,28 @@ const tabs = [
           <input
             v-model="search"
             type="search"
-            placeholder="게시글 검색"
+            :placeholder="text('게시글 검색', 'Search posts')"
             class="ui-input"
           />
           <button type="button" class="ui-button ui-button-outline ui-button-size-default" @click="refresh()">
-            새로고침
+            {{ text('새로고침', 'Refresh') }}
           </button>
         </div>
       </div>
 
       <div v-if="posts.length === 0" class="border border-border py-12 text-center text-muted-foreground">
-        게시글이 없습니다.
+        {{ text('게시글이 없습니다.', 'There are no posts.') }}
       </div>
 
       <div v-else class="overflow-x-auto border border-border">
         <table class="w-full caption-bottom text-sm">
           <thead>
             <tr class="border-b">
-              <th class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground">분류</th>
-              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">제목</th>
-              <th class="hidden h-12 w-28 px-4 text-left align-middle font-medium text-muted-foreground md:table-cell">작성자</th>
-              <th class="hidden h-12 w-28 px-4 text-center align-middle font-medium text-muted-foreground md:table-cell">통계</th>
-              <th class="h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground">날짜</th>
+              <th class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('분류', 'Type') }}</th>
+              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('제목', 'Title') }}</th>
+              <th class="hidden h-12 w-28 px-4 text-left align-middle font-medium text-muted-foreground md:table-cell">{{ text('작성자', 'Author') }}</th>
+              <th class="hidden h-12 w-28 px-4 text-center align-middle font-medium text-muted-foreground md:table-cell">{{ text('통계', 'Stats') }}</th>
+              <th class="h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground">{{ text('날짜', 'Date') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -147,8 +148,8 @@ const tabs = [
                   {{ post.title }}
                 </NuxtLink>
                 <div class="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                  <span>게시판 {{ post.board.title }}</span>
-                  <span v-if="post.problem">문제 #{{ post.problem.number }} {{ post.problem.title }}</span>
+                  <span>{{ text('게시판 {title}', 'Board {title}', { title: post.board.title }) }}</span>
+                  <span v-if="post.problem">{{ text('문제 #{number} {title}', 'Problem #{number} {title}', { number: post.problem.number, title: post.problem.title }) }}</span>
                 </div>
               </td>
               <td class="hidden p-4 align-middle md:table-cell">

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { LoaderCircle, RefreshCw, Swords, Trophy } from 'lucide-vue-next'
 
-definePageMeta({ title: '1vs1' })
+definePageMeta({ titleText: { ko: '1vs1', en: '1vs1' } })
 
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const { getTierClass, formatDateTime } = useUi()
 
 await fetchMe()
@@ -77,10 +78,10 @@ async function cancelDrawRequest() {
 }
 
 function getRecentResultLabel(match: any) {
-  if (match.isDraw) return '무승부'
-  if (match.didWin) return '승리'
-  if (match.didLose) return '패배'
-  return '종료'
+  if (match.isDraw) return text('무승부', 'Draw')
+  if (match.didWin) return text('승리', 'Win')
+  if (match.didLose) return text('패배', 'Loss')
+  return text('종료', 'Finished')
 }
 
 function getRecentResultClass(match: any) {
@@ -100,7 +101,7 @@ function getRecentResultClass(match: any) {
         <div>
           <h1 class="text-3xl font-bold">1vs1</h1>
           <p class="text-sm text-muted-foreground">
-            먼저 정답을 받은 사람이 이깁니다. 양쪽 모두 무승부를 신청하면 무승부로 종료됩니다.
+            {{ text('먼저 정답을 받은 사람이 이깁니다. 양쪽 모두 무승부를 신청하면 무승부로 종료됩니다.', 'The first person to solve the problem wins. If both players request a draw, the match ends as a draw.') }}
           </p>
         </div>
 
@@ -111,7 +112,7 @@ function getRecentResultClass(match: any) {
           @click="refresh"
         >
           <RefreshCw class="h-4 w-4" />
-          새로고침
+          {{ text('새로고침', 'Refresh') }}
         </button>
       </div>
 
@@ -120,41 +121,41 @@ function getRecentResultClass(match: any) {
           <div class="ui-card-header">
             <div class="ui-card-title flex items-center gap-2">
               <Swords class="h-5 w-5" />
-              내 1vs1 전적
+              {{ text('내 1vs1 전적', 'My 1vs1 record') }}
             </div>
           </div>
           <div class="ui-card-content grid gap-4 sm:grid-cols-4">
             <div>
-              <p class="text-xs text-muted-foreground">티어</p>
+              <p class="text-xs text-muted-foreground">{{ text('티어', 'Tier') }}</p>
               <span :class="['ui-badge ui-badge-outline mt-1', getTierClass(profile.duelTier)]">
                 {{ profile.duelTier }}
               </span>
             </div>
             <div>
-              <p class="text-xs text-muted-foreground">레이팅</p>
+              <p class="text-xs text-muted-foreground">{{ text('레이팅', 'Rating') }}</p>
               <p class="font-mono text-lg font-bold">{{ profile.duelRating }}</p>
             </div>
             <div>
-              <p class="text-xs text-muted-foreground">승/패</p>
+              <p class="text-xs text-muted-foreground">{{ text('승/패', 'Wins/Losses') }}</p>
               <p class="font-mono text-lg font-bold">{{ profile.duelWins }} / {{ profile.duelLosses }}</p>
             </div>
             <div>
-              <p class="text-xs text-muted-foreground">무승부</p>
+              <p class="text-xs text-muted-foreground">{{ text('무승부', 'Draws') }}</p>
               <p class="font-mono text-lg font-bold">{{ profile.duelDraws }}</p>
             </div>
           </div>
         </div>
 
         <div class="ui-card md:col-span-2">
-          <div class="ui-card-header">
-            <div class="ui-card-title">매칭 상태</div>
-          </div>
+        <div class="ui-card-header">
+          <div class="ui-card-title">{{ text('매칭 상태', 'Match status') }}</div>
+        </div>
           <div class="ui-card-content">
             <template v-if="activeMatch">
               <div class="space-y-3">
                 <div class="flex items-center justify-between gap-3">
                   <div>
-                    <p class="text-xs text-muted-foreground">상대</p>
+                    <p class="text-xs text-muted-foreground">{{ text('상대', 'Opponent') }}</p>
                     <NuxtLink :to="`/profile/${activeMatch.opponent.handle}`" class="font-medium hover:underline">
                       {{ activeMatch.opponent.displayName }}
                     </NuxtLink>
@@ -164,30 +165,30 @@ function getRecentResultClass(match: any) {
                   </span>
                 </div>
                 <div class="text-sm text-muted-foreground">
-                  시작: {{ formatDateTime(activeMatch.startedAt) }}
+                  {{ text('시작', 'Started') }}: {{ formatDateTime(activeMatch.startedAt) }}
                 </div>
                 <div class="text-sm text-muted-foreground">
-                  무승부 상태:
+                  {{ text('무승부 상태', 'Draw status') }}:
                   <span class="text-foreground">
-                    {{ activeMatch.drawRequestedByMe ? '내 신청 완료' : '내 신청 없음' }}
+                    {{ activeMatch.drawRequestedByMe ? text('내 신청 완료', 'Requested by me') : text('내 신청 없음', 'Not requested by me') }}
                   </span>
                   /
                   <span class="text-foreground">
-                    {{ activeMatch.drawRequestedByOpponent ? '상대 신청 완료' : '상대 신청 없음' }}
+                    {{ activeMatch.drawRequestedByOpponent ? text('상대 신청 완료', 'Requested by opponent') : text('상대 신청 없음', 'No opponent request') }}
                   </span>
                 </div>
               </div>
             </template>
             <template v-else-if="queueEntry">
               <div class="space-y-2">
-                <p class="font-medium">매칭 대기 중</p>
-                <p class="text-sm text-muted-foreground">대기 시작: {{ formatDateTime(queueEntry.joinedAt) }}</p>
+                <p class="font-medium">{{ text('매칭 대기 중', 'Waiting for a match') }}</p>
+                <p class="text-sm text-muted-foreground">{{ text('대기 시작', 'Queued at') }}: {{ formatDateTime(queueEntry.joinedAt) }}</p>
               </div>
             </template>
             <template v-else>
               <div class="space-y-2">
-                <p class="font-medium">현재 진행 중인 매치가 없습니다.</p>
-                <p class="text-sm text-muted-foreground">이미 푼 문제는 매칭 대상에서 제외됩니다.</p>
+                <p class="font-medium">{{ text('현재 진행 중인 매치가 없습니다.', 'There is no active match right now.') }}</p>
+                <p class="text-sm text-muted-foreground">{{ text('이미 푼 문제는 매칭 대상에서 제외됩니다.', 'Problems you have already solved are excluded from matchmaking.') }}</p>
               </div>
             </template>
           </div>
@@ -197,7 +198,7 @@ function getRecentResultClass(match: any) {
       <section v-if="activeMatch" class="ui-card">
         <div class="ui-card-header">
           <div class="ui-card-title flex items-center justify-between gap-3">
-            <span>진행 중 매치</span>
+            <span>{{ text('진행 중 매치', 'Active match') }}</span>
             <span :class="['ui-badge ui-badge-outline', getTierClass(activeMatch.problem.problemTier)]">
               {{ activeMatch.problem.problemTier }}
             </span>
@@ -212,14 +213,14 @@ function getRecentResultClass(match: any) {
               <div>
                 <p class="text-lg font-semibold">{{ activeMatch.problem.title }}</p>
                 <p class="text-sm text-muted-foreground">
-                  상대: {{ activeMatch.opponent.displayName }} ({{ activeMatch.opponent.duelRating }})
+                  {{ text('상대', 'Opponent') }}: {{ activeMatch.opponent.displayName }} ({{ activeMatch.opponent.duelRating }})
                 </p>
               </div>
               <NuxtLink
                 :to="`/problems/${activeMatch.problem.number}/submit`"
                 class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
               >
-                제출하러 가기
+                {{ text('제출하러 가기', 'Go submit') }}
               </NuxtLink>
             </div>
           </div>
@@ -232,7 +233,7 @@ function getRecentResultClass(match: any) {
               :disabled="isMutating"
               @click="requestDraw"
             >
-              무승부 신청
+              {{ text('무승부 신청', 'Request draw') }}
             </button>
             <button
               v-else
@@ -241,10 +242,10 @@ function getRecentResultClass(match: any) {
               :disabled="isMutating"
               @click="cancelDrawRequest"
             >
-              무승부 신청 취소
+              {{ text('무승부 신청 취소', 'Cancel draw request') }}
             </button>
             <div class="flex items-center text-sm text-muted-foreground">
-              {{ activeMatch.drawRequestedByOpponent ? '상대도 무승부를 신청했습니다.' : '상대가 아직 무승부를 신청하지 않았습니다.' }}
+              {{ activeMatch.drawRequestedByOpponent ? text('상대도 무승부를 신청했습니다.', 'Your opponent has also requested a draw.') : text('상대가 아직 무승부를 신청하지 않았습니다.', 'Your opponent has not requested a draw yet.') }}
             </div>
           </div>
         </div>
@@ -252,11 +253,11 @@ function getRecentResultClass(match: any) {
 
       <section v-else-if="queueEntry" class="ui-card">
         <div class="ui-card-header">
-          <div class="ui-card-title">매칭 대기 중</div>
+          <div class="ui-card-title">{{ text('매칭 대기 중', 'Waiting for a match') }}</div>
         </div>
         <div class="ui-card-content flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="text-sm text-muted-foreground">
-            매칭을 찾는 동안 페이지를 닫아도 다시 들어오면 상태가 이어집니다.
+            {{ text('매칭을 찾는 동안 페이지를 닫아도 다시 들어오면 상태가 이어집니다.', 'You can leave the page and return later while matchmaking continues.') }}
           </div>
           <button
             type="button"
@@ -264,18 +265,18 @@ function getRecentResultClass(match: any) {
             :disabled="isMutating"
             @click="cancelQueue"
           >
-            대기 취소
+            {{ text('대기 취소', 'Cancel queue') }}
           </button>
         </div>
       </section>
 
       <section v-else class="ui-card">
         <div class="ui-card-header">
-          <div class="ui-card-title">매칭 시작</div>
+          <div class="ui-card-title">{{ text('매칭 시작', 'Start matchmaking') }}</div>
         </div>
         <div class="ui-card-content flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="text-sm text-muted-foreground">
-            내 점수대에 맞는 아직 풀지 않은 공개 문제 하나로 매칭됩니다.
+            {{ text('내 점수대에 맞는 아직 풀지 않은 공개 문제 하나로 매칭됩니다.', 'You will be matched on one unsolved public problem near your score range.') }}
           </div>
           <button
             type="button"
@@ -285,7 +286,7 @@ function getRecentResultClass(match: any) {
           >
             <LoaderCircle v-if="isMutating" class="h-4 w-4 animate-spin" />
             <Swords v-else class="h-4 w-4" />
-            매칭 시작
+            {{ text('매칭 시작', 'Start matchmaking') }}
           </button>
         </div>
       </section>
@@ -294,12 +295,12 @@ function getRecentResultClass(match: any) {
         <div class="ui-card-header">
           <div class="ui-card-title flex items-center gap-2">
             <Trophy class="h-5 w-5" />
-            최근 1vs1 결과
+            {{ text('최근 1vs1 결과', 'Recent 1vs1 results') }}
           </div>
         </div>
         <div class="ui-card-content">
           <div v-if="recentMatches.length === 0" class="text-sm text-muted-foreground">
-            아직 완료된 1vs1 기록이 없습니다.
+            {{ text('아직 완료된 1vs1 기록이 없습니다.', 'There are no completed 1vs1 matches yet.') }}
           </div>
           <div v-else class="space-y-3">
             <div
@@ -317,7 +318,7 @@ function getRecentResultClass(match: any) {
                   </NuxtLink>
                 </div>
                 <div class="text-sm text-muted-foreground">
-                  상대: {{ match.opponent.displayName }} · 종료: {{ formatDateTime(match.finishedAt || match.startedAt) }}
+                  {{ text('상대', 'Opponent') }}: {{ match.opponent.displayName }} · {{ text('종료', 'Finished') }}: {{ formatDateTime(match.finishedAt || match.startedAt) }}
                 </div>
               </div>
               <div class="text-sm md:text-right">

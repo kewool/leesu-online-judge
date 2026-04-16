@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ChevronLeft, ChevronRight, GripHorizontal, Vote } from 'lucide-vue-next'
 
+const { text } = useLocale()
+
 const props = defineProps<{
   problemNumber: number
   currentTier: string | null
@@ -30,7 +32,7 @@ const selectedTierDetail = computed(() => {
     ? selectedTier.value.label.slice(prefix.length)
     : ''
 })
-const currentTierLabel = computed(() => props.currentTier || '집계 없음')
+const currentTierLabel = computed(() => props.currentTier || text('집계 없음', 'Not rated yet'))
 const hasChanged = computed(() => {
   if (props.initialVote === null || props.initialVote === undefined) {
     return true
@@ -60,10 +62,10 @@ async function submitVote() {
       },
     })
 
-    message.value = '난이도 투표가 반영되었습니다.'
+    message.value = text('난이도 투표가 반영되었습니다.', 'Your difficulty vote has been saved.')
     emit('updated', response.problem)
   } catch (error: any) {
-    message.value = error?.data?.message ?? '난이도 투표를 저장하지 못했습니다.'
+    message.value = error?.data?.message ?? text('난이도 투표를 저장하지 못했습니다.', 'Failed to save your difficulty vote.')
   } finally {
     isSaving.value = false
   }
@@ -75,11 +77,13 @@ async function submitVote() {
     <div class="ui-card-header">
       <div class="ui-card-title flex items-center gap-2">
         <Vote class="h-5 w-5" />
-        난이도 투표
+        {{ text('난이도 투표', 'Difficulty vote') }}
       </div>
       <div class="ui-card-description">
         {{ currentTierLabel }}
-        <template v-if="voteCount > 0"> · 투표 {{ voteCount }}개</template>
+        <template v-if="voteCount > 0">
+          · {{ text('투표 {count}개', '{count} votes', { count: voteCount }) }}
+        </template>
       </div>
     </div>
 
@@ -145,23 +149,23 @@ async function submitVote() {
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-          <span>현재 집계: {{ currentTierLabel }}</span>
+          <span>{{ text('현재 집계: {tier}', 'Current rating: {tier}', { tier: currentTierLabel }) }}</span>
           <span v-if="initialVote !== null && initialVote !== undefined">
-            내 투표: {{ getProblemTierMeta(initialVote).label }}
+            {{ text('내 투표: {tier}', 'My vote: {tier}', { tier: getProblemTierMeta(initialVote).label }) }}
           </span>
         </div>
       </div>
 
-      <div v-if="message" class="text-sm" :class="message.includes('반영') ? 'text-green-600' : 'text-destructive'">
+      <div v-if="message" class="text-sm" :class="message.includes('saved') || message.includes('반영') ? 'text-green-600' : 'text-destructive'">
         {{ message }}
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-3">
         <p v-if="!canVote" class="text-sm text-muted-foreground">
-          정답을 받은 뒤 투표할 수 있습니다.
+          {{ text('정답을 받은 뒤 투표할 수 있습니다.', 'You can vote after getting an accepted solution.') }}
         </p>
         <p v-else class="text-sm text-muted-foreground">
-          체감 난이도를 선택하세요.
+          {{ text('체감 난이도를 선택하세요.', 'Choose the difficulty you felt.') }}
         </p>
         <button
           type="button"
@@ -169,7 +173,7 @@ async function submitVote() {
           :disabled="!canVote || isSaving || !hasChanged"
           @click="submitVote"
         >
-          {{ isSaving ? '저장 중...' : '투표 반영' }}
+          {{ isSaving ? text('저장 중...', 'Saving...') : text('투표 반영', 'Save vote') }}
         </button>
       </div>
     </div>

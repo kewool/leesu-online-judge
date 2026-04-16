@@ -1,29 +1,30 @@
 <script setup lang="ts">
-definePageMeta({ title: '문제' })
+definePageMeta({ titleText: { ko: '문제', en: 'Problems' } })
 
 const route = useRoute()
 const router = useRouter()
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
 
 await fetchMe()
 
-const sortOptions = [
-  { value: 'number_asc', label: '번호 오름차순' },
-  { value: 'number_desc', label: '번호 내림차순' },
-  { value: 'difficulty_asc', label: '쉬운 순' },
-  { value: 'difficulty_desc', label: '어려운 순' },
-  { value: 'submissions_desc', label: '제출 많은 순' },
-  { value: 'accepted_desc', label: '정답 많은 순' },
-  { value: 'newest', label: '최신 문제 순' },
-  { value: 'title_asc', label: '제목 가나다순' },
-] as const
+const sortOptions = computed(() => [
+  { value: 'number_asc', label: text('번호 오름차순', 'Number ascending') },
+  { value: 'number_desc', label: text('번호 내림차순', 'Number descending') },
+  { value: 'difficulty_asc', label: text('쉬운 순', 'Easier first') },
+  { value: 'difficulty_desc', label: text('어려운 순', 'Harder first') },
+  { value: 'submissions_desc', label: text('제출 많은 순', 'Most submissions') },
+  { value: 'accepted_desc', label: text('정답 많은 순', 'Most accepted') },
+  { value: 'newest', label: text('최신 문제 순', 'Newest first') },
+  { value: 'title_asc', label: text('제목 가나다순', 'Title A-Z') },
+])
 
-const statusOptions = [
-  { value: 'all', label: '전체' },
-  { value: 'solved', label: '해결한 문제' },
-  { value: 'unsolved', label: '아직 못 푼 문제' },
-] as const
+const statusOptions = computed(() => [
+  { value: 'all', label: text('전체', 'All') },
+  { value: 'solved', label: text('해결한 문제', 'Solved') },
+  { value: 'unsolved', label: text('아직 못 푼 문제', 'Unsolved') },
+])
 
 function getQueryValue(key: string) {
   const value = route.query[key]
@@ -44,11 +45,11 @@ function getInitialTier(key: 'minDifficulty' | 'maxDifficulty') {
 }
 
 function isValidSort(value: string) {
-  return sortOptions.some((option) => option.value === value)
+  return sortOptions.value.some((option) => option.value === value)
 }
 
 function isValidStatus(value: string) {
-  return statusOptions.some((option) => option.value === value)
+  return statusOptions.value.some((option) => option.value === value)
 }
 
 const search = ref(getQueryValue('search'))
@@ -174,8 +175,8 @@ function toggleTag(slug: string) {
 
 function getTierLabel(index: string) {
   const parsed = Number(index)
-  if (!Number.isInteger(parsed)) return '전체'
-  return problemTierScale[parsed]?.label ?? '전체'
+  if (!Number.isInteger(parsed)) return text('전체', 'All')
+  return problemTierScale[parsed]?.label ?? text('전체', 'All')
 }
 </script>
 
@@ -186,15 +187,15 @@ function getTierLabel(index: string) {
     <main class="page-container">
       <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h1 class="mb-2 text-3xl font-bold">문제</h1>
-          <p class="text-muted-foreground">태그, 난이도, 해결 여부로 문제를 빠르게 찾을 수 있습니다.</p>
+          <h1 class="mb-2 text-3xl font-bold">{{ text('문제', 'Problems') }}</h1>
+          <p class="text-muted-foreground">{{ text('태그, 난이도, 해결 여부로 문제를 빠르게 찾을 수 있습니다.', 'Find problems quickly by tag, tier, and solve status.') }}</p>
         </div>
         <div v-if="user" class="flex flex-col gap-2 sm:flex-row">
           <NuxtLink to="/problems/mine" class="ui-button ui-button-outline ui-button-size-default">
-            내 문제
+            {{ text('내 문제', 'My problems') }}
           </NuxtLink>
           <NuxtLink to="/problems/new" class="ui-button ui-button-default ui-button-size-default">
-            문제 만들기
+            {{ text('문제 만들기', 'Create problem') }}
           </NuxtLink>
         </div>
       </div>
@@ -202,18 +203,18 @@ function getTierLabel(index: string) {
       <div class="mb-6 border border-border p-4">
         <div class="mb-4 flex flex-col gap-3 lg:flex-row">
           <div class="flex-1">
-            <label class="mb-2 block text-sm font-medium">검색</label>
+            <label class="mb-2 block text-sm font-medium">{{ text('검색', 'Search') }}</label>
             <input
               v-model="search"
               type="search"
-              placeholder="문제 제목 또는 번호 검색"
+              :placeholder="text('문제 제목 또는 번호 검색', 'Search by problem title or number')"
               class="ui-input"
             />
           </div>
 
           <div class="grid gap-3 sm:grid-cols-2 lg:w-[520px] lg:grid-cols-2">
             <div>
-              <label class="mb-2 block text-sm font-medium">정렬</label>
+              <label class="mb-2 block text-sm font-medium">{{ text('정렬', 'Sort') }}</label>
               <select v-model="sort" class="ui-select">
                 <option v-for="option in sortOptions" :key="option.value" :value="option.value">
                   {{ option.label }}
@@ -222,7 +223,7 @@ function getTierLabel(index: string) {
             </div>
 
             <div v-if="user">
-              <label class="mb-2 block text-sm font-medium">해결 상태</label>
+              <label class="mb-2 block text-sm font-medium">{{ text('해결 상태', 'Solve status') }}</label>
               <select v-model="status" class="ui-select">
                 <option v-for="option in statusOptions" :key="option.value" :value="option.value">
                   {{ option.label }}
@@ -231,9 +232,9 @@ function getTierLabel(index: string) {
             </div>
 
             <div>
-              <label class="mb-2 block text-sm font-medium">최소 티어</label>
+              <label class="mb-2 block text-sm font-medium">{{ text('최소 티어', 'Minimum tier') }}</label>
               <select v-model="minDifficulty" class="ui-select">
-                <option value="">전체</option>
+                <option value="">{{ text('전체', 'All') }}</option>
                 <option v-for="tier in problemTierScale" :key="`min-${tier.index}`" :value="String(tier.index)">
                   {{ tier.label }}
                 </option>
@@ -241,9 +242,9 @@ function getTierLabel(index: string) {
             </div>
 
             <div>
-              <label class="mb-2 block text-sm font-medium">최대 티어</label>
+              <label class="mb-2 block text-sm font-medium">{{ text('최대 티어', 'Maximum tier') }}</label>
               <select v-model="maxDifficulty" class="ui-select">
-                <option value="">전체</option>
+                <option value="">{{ text('전체', 'All') }}</option>
                 <option v-for="tier in problemTierScale" :key="`max-${tier.index}`" :value="String(tier.index)">
                   {{ tier.label }}
                 </option>
@@ -254,9 +255,9 @@ function getTierLabel(index: string) {
 
         <div class="mb-4">
           <div class="mb-2 flex items-center justify-between gap-3">
-            <label class="text-sm font-medium">인기 태그</label>
+            <label class="text-sm font-medium">{{ text('인기 태그', 'Popular tags') }}</label>
             <NuxtLink to="/categories" class="text-sm text-muted-foreground hover:text-foreground">
-              전체 카테고리 보기
+              {{ text('전체 카테고리 보기', 'View all categories') }}
             </NuxtLink>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -279,18 +280,18 @@ function getTierLabel(index: string) {
 
         <div class="flex flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <span>검색 결과 {{ pagination.total }}문제</span>
-            <span v-if="activeFilterCount > 0">필터 {{ activeFilterCount }}개 적용 중</span>
+            <span>{{ text('검색 결과 {count}문제', '{count} results', { count: pagination.total }) }}</span>
+            <span v-if="activeFilterCount > 0">{{ text('필터 {count}개 적용 중', '{count} filters applied', { count: activeFilterCount }) }}</span>
             <span v-if="normalizedDifficulty.min !== null || normalizedDifficulty.max !== null">
-              티어 {{ normalizedDifficulty.min !== null ? getTierLabel(String(normalizedDifficulty.min)) : '전체' }}
+              {{ text('티어', 'Tier') }} {{ normalizedDifficulty.min !== null ? getTierLabel(String(normalizedDifficulty.min)) : text('전체', 'All') }}
               ~
-              {{ normalizedDifficulty.max !== null ? getTierLabel(String(normalizedDifficulty.max)) : '전체' }}
+              {{ normalizedDifficulty.max !== null ? getTierLabel(String(normalizedDifficulty.max)) : text('전체', 'All') }}
             </span>
           </div>
 
           <div class="flex flex-col gap-2 sm:flex-row">
             <button type="button" class="ui-button ui-button-outline ui-button-size-default" @click="refresh()">
-              새로고침
+              {{ text('새로고침', 'Refresh') }}
             </button>
             <button
               type="button"
@@ -298,7 +299,7 @@ function getTierLabel(index: string) {
               :disabled="activeFilterCount === 0"
               @click="clearFilters()"
             >
-              필터 초기화
+              {{ text('필터 초기화', 'Reset filters') }}
             </button>
           </div>
         </div>
@@ -308,18 +309,18 @@ function getTierLabel(index: string) {
         <table class="w-full caption-bottom text-sm">
           <thead>
             <tr class="border-b">
-              <th v-if="user" class="h-12 w-16 px-4 text-left align-middle font-medium text-muted-foreground">상태</th>
-              <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">번호</th>
-              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">제목</th>
-              <th class="h-12 w-24 px-4 text-center align-middle font-medium text-muted-foreground">제출</th>
-              <th class="h-12 w-28 px-4 text-center align-middle font-medium text-muted-foreground">정답 수</th>
-              <th class="h-12 w-24 px-4 text-center align-middle font-medium text-muted-foreground">정답률</th>
+              <th v-if="user" class="h-12 w-16 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('상태', 'Status') }}</th>
+              <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('번호', 'No.') }}</th>
+              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('제목', 'Title') }}</th>
+              <th class="h-12 w-24 px-4 text-center align-middle font-medium text-muted-foreground">{{ text('제출', 'Submissions') }}</th>
+              <th class="h-12 w-28 px-4 text-center align-middle font-medium text-muted-foreground">{{ text('정답 수', 'Accepted') }}</th>
+              <th class="h-12 w-24 px-4 text-center align-middle font-medium text-muted-foreground">{{ text('정답률', 'Rate') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="problems.length === 0">
               <td :colspan="user ? 6 : 5" class="py-8 text-center text-muted-foreground">
-                조건에 맞는 문제가 없습니다.
+                {{ text('조건에 맞는 문제가 없습니다.', 'No problems match these filters.') }}
               </td>
             </tr>
             <tr v-for="problem in problems" :key="problem.id" class="border-b transition-colors hover:bg-muted/50">
@@ -328,7 +329,7 @@ function getTierLabel(index: string) {
                   v-if="problem.isSolvedByMe"
                   class="ui-badge ui-badge-outline border-green-500/20 bg-green-500/10 text-green-600"
                 >
-                  해결
+                  {{ text('해결', 'Solved') }}
                 </span>
               </td>
               <td class="p-4 align-middle font-mono text-sm">{{ problem.number }}</td>

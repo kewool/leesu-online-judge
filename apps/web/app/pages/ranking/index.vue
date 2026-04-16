@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Swords, Trophy } from 'lucide-vue-next'
 
-definePageMeta({ title: '랭킹' })
+definePageMeta({ titleText: { ko: '랭킹', en: 'Ranking' } })
 
 const { user, fetchMe } = useSession()
+const { text } = useLocale()
 const { getTierClass } = useUi()
 
 await fetchMe()
@@ -73,7 +74,7 @@ function refreshCurrent() {
 
     <main class="page-container">
       <div class="mb-8">
-        <h1 class="text-3xl font-bold">랭킹</h1>
+        <h1 class="text-3xl font-bold">{{ text('랭킹', 'Ranking') }}</h1>
       </div>
 
       <div class="mb-6">
@@ -84,7 +85,7 @@ function refreshCurrent() {
             @click="rankingMode = 'problem'"
           >
             <Trophy class="h-4 w-4" />
-            문제 풀이 랭킹
+            {{ text('문제 풀이 랭킹', 'Problem ranking') }}
           </button>
           <button
             type="button"
@@ -92,7 +93,7 @@ function refreshCurrent() {
             @click="rankingMode = 'duel'"
           >
             <Swords class="h-4 w-4" />
-            1vs1 랭킹
+            {{ text('1vs1 랭킹', '1vs1 ranking') }}
           </button>
         </div>
       </div>
@@ -103,7 +104,7 @@ function refreshCurrent() {
             <div class="text-2xl font-bold">#{{ currentUserRank.rank }}</div>
             <div>
               <p class="font-medium">{{ currentUserRank.displayName }}</p>
-              <p class="text-sm text-muted-foreground">현재 내 순위</p>
+              <p class="text-sm text-muted-foreground">{{ text('현재 내 순위', 'My current rank') }}</p>
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-4">
@@ -121,7 +122,7 @@ function refreshCurrent() {
                 {{ rankingMode === 'problem' ? currentUserRank.score : currentUserRank.duelRating }}
               </p>
               <p class="text-xs text-muted-foreground">
-                {{ rankingMode === 'problem' ? '점수' : '레이팅' }}
+                {{ rankingMode === 'problem' ? text('점수', 'Score') : text('레이팅', 'Rating') }}
               </p>
             </div>
           </div>
@@ -132,11 +133,11 @@ function refreshCurrent() {
         <input
           v-model="search"
           type="search"
-          placeholder="사용자 검색"
+          :placeholder="text('사용자 검색', 'Search users')"
           class="ui-input"
         />
         <button type="button" class="ui-button ui-button-outline ui-button-size-default" @click="refreshCurrent()">
-          새로고침
+          {{ text('새로고침', 'Refresh') }}
         </button>
       </div>
 
@@ -144,27 +145,27 @@ function refreshCurrent() {
         <table class="w-full caption-bottom text-sm">
           <thead>
             <tr class="border-b">
-              <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">순위</th>
-              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">사용자</th>
-              <th class="h-12 w-32 px-4 text-left align-middle font-medium text-muted-foreground">티어</th>
+              <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('순위', 'Rank') }}</th>
+              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('사용자', 'User') }}</th>
+              <th class="h-12 w-32 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('티어', 'Tier') }}</th>
               <th class="h-12 w-28 px-4 text-right align-middle font-medium text-muted-foreground">
-                {{ rankingMode === 'problem' ? '점수' : '레이팅' }}
+                {{ rankingMode === 'problem' ? text('점수', 'Score') : text('레이팅', 'Rating') }}
               </th>
               <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">
-                {{ rankingMode === 'problem' ? '해결' : '승리' }}
+                {{ rankingMode === 'problem' ? text('해결', 'Solved') : text('승리', 'Wins') }}
               </th>
               <th
                 v-if="rankingMode === 'duel'"
                 class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell"
               >
-                패배
+                {{ text('패배', 'Losses') }}
               </th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="rankings.length === 0">
               <td :colspan="rankingMode === 'duel' ? 6 : 5" class="py-8 text-center text-muted-foreground">
-                표시할 랭킹이 없습니다.
+                {{ text('표시할 랭킹이 없습니다.', 'No ranking entries to display.') }}
               </td>
             </tr>
             <tr
