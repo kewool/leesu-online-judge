@@ -12,9 +12,11 @@ import {
   Param,
   Post,
   Query,
+  Req,
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
+import type { Request } from 'express';
 import { StorageService } from '../common/storage.service';
 import {
   ProblemJudgeDataStatus,
@@ -29,6 +31,7 @@ import { CurrentUser, Public, Roles, type AuthenticatedUser } from '../common/au
 import { apiConfig } from '../common/config';
 import { SUPPORTED_LANGUAGES } from '../common/languages';
 import { MainPrismaService } from '../common/prisma.service';
+import { AppRedisService } from '../common/redis.service';
 import {
   getRestrictionErrorMessage,
   getRestrictionSnapshot,
@@ -50,6 +53,11 @@ class CreateSubmissionDto {
   @IsString()
   @MaxLength(32)
   languageKey!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  captchaToken?: string;
 }
 
 @Injectable()
@@ -57,9 +65,14 @@ export class SubmissionsService {
   constructor(
     private readonly prisma: MainPrismaService,
     private readonly storage: StorageService,
+    private readonly redis: AppRedisService,
   ) {}
 
-  async create(user: AuthenticatedUser | undefined, dto: CreateSubmissionDto) {
+  async create(
+    user: AuthenticatedUser | undefined,
+    dto: CreateSubmissionDto,
+    requestMeta?: { ip?: string | null },
+  ) {
     if (!user) {
       throw new UnauthorizedException('Authentication is required.');
     }
@@ -150,6 +163,8 @@ export class SubmissionsService {
         }
       }
     }
+
+    await this.ensureCaptchaIfNeeded(user, dto, problem, requestMeta?.ip ?? null);
 
     const inFlightDuplicate = await this.prisma.submission.findFirst({
       where: {
@@ -427,6 +442,169 @@ export class SubmissionsService {
     return { task };
   }
 
+  private async ensureCaptchaIfNeeded(
+    user: AuthenticatedUser,
+    dto: CreateSubmissionDto,
+    problem: {
+      id: string;
+      number: number;
+      title: string;
+    },
+    ipAddress: string | null,
+  ) {
+    if (
+      !apiConfig.turnstile.enabled ||
+      user.role === UserRole.ADMIN ||
+      user.role === UserRole.MODERATOR
+    ) {
+      return;
+    }
+
+    const risk = await this.getSubmissionRisk(user.sub);
+    if (!risk.suspicious) {
+      return;
+    }
+
+    const passKey = buildSubmissionCaptchaPassKey(user.sub);
+    const existingPass = await this.redis.get(passKey);
+    if (existingPass) {
+      return;
+    }
+
+    if (!dto.captchaToken?.trim()) {
+      throw new HttpException(
+        {
+          code: 'captcha_required',
+          message: 'Additional verification is required before submitting.',
+          captchaRequired: true,
+          captchaProvider: 'cloudflare-turnstile',
+          captchaSiteKey: apiConfig.turnstile.siteKey,
+        },
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    const verified = await this.verifyTurnstileToken(
+      dto.captchaToken.trim(),
+      ipAddress,
+    );
+
+    if (!verified) {
+      throw new HttpException(
+        {
+          code: 'captcha_invalid',
+          message: 'Verification failed. Please try again.',
+          captchaRequired: true,
+          captchaProvider: 'cloudflare-turnstile',
+          captchaSiteKey: apiConfig.turnstile.siteKey,
+        },
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    await this.redis.setWithTtl(
+      passKey,
+      JSON.stringify({
+        verifiedAt: new Date().toISOString(),
+        problemNumber: problem.number,
+      }),
+      apiConfig.turnstile.passTtlSeconds,
+    );
+  }
+
+  private async getSubmissionRisk(userId: string) {
+    const now = Date.now();
+    const shortWindowStart = new Date(now - 60 * 1000);
+    const mediumWindowStart = new Date(now - 10 * 60 * 1000);
+    const spreadWindowStart = new Date(now - 5 * 60 * 1000);
+
+    const [shortBurstCount, mediumBurstCount, spread] = await Promise.all([
+      this.prisma.submission.count({
+        where: {
+          userId,
+          submittedAt: {
+            gte: shortWindowStart,
+          },
+        },
+      }),
+      this.prisma.submission.count({
+        where: {
+          userId,
+          submittedAt: {
+            gte: mediumWindowStart,
+          },
+        },
+      }),
+      this.prisma.submission.findMany({
+        where: {
+          userId,
+          submittedAt: {
+            gte: spreadWindowStart,
+          },
+        },
+        select: {
+          problemId: true,
+          languageKey: true,
+        },
+      }),
+    ]);
+
+    const uniqueProblemCount = new Set(spread.map((item) => item.problemId)).size;
+    const uniqueLanguageCount = new Set(spread.map((item) => item.languageKey)).size;
+    const suspicious =
+      shortBurstCount >= 4 ||
+      mediumBurstCount >= 12 ||
+      uniqueProblemCount >= 5 ||
+      (uniqueProblemCount >= 3 && uniqueLanguageCount >= 3 && spread.length >= 6);
+
+    return {
+      suspicious,
+      shortBurstCount,
+      mediumBurstCount,
+      uniqueProblemCount,
+      uniqueLanguageCount,
+    };
+  }
+
+  private async verifyTurnstileToken(
+    token: string,
+    ipAddress: string | null,
+  ): Promise<boolean> {
+    const body = new URLSearchParams({
+      secret: apiConfig.turnstile.secretKey ?? '',
+      response: token,
+    });
+
+    if (ipAddress) {
+      body.set('remoteip', ipAddress);
+    }
+
+    try {
+      const response = await fetch(
+        'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body,
+        },
+      );
+
+      if (!response.ok) {
+        return false;
+      }
+
+      const data = (await response.json()) as {
+        success?: boolean;
+      };
+
+      return data.success === true;
+    } catch {
+      return false;
+    }
+  }
+
   private async dispatchToOrchestrator(submissionId: string): Promise<void> {
     const response = await fetch(
       `${apiConfig.urls.orchestrator}/internal/submissions/${submissionId}/dispatch`,
@@ -506,8 +684,11 @@ export class SubmissionsController {
   async create(
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Body() dto: CreateSubmissionDto,
+    @Req() request: Request,
   ) {
-    return this.submissionsService.create(user, dto);
+    return this.submissionsService.create(user, dto, {
+      ip: getRequestIp(request),
+    });
   }
 
   @Public()
@@ -643,4 +824,30 @@ function buildJudgeFingerprint(problem: {
 
 function buildSubmissionSourceKey(submissionId: string) {
   return `submissions/${submissionId}/source.txt`;
+}
+
+function buildSubmissionCaptchaPassKey(userId: string) {
+  return `oj:submission:captcha:pass:${userId}`;
+}
+
+function getRequestIp(request: Request) {
+  const cfConnectingIp = request.headers['cf-connecting-ip'];
+  if (typeof cfConnectingIp === 'string' && cfConnectingIp.trim()) {
+    return cfConnectingIp.trim();
+  }
+
+  if (Array.isArray(cfConnectingIp) && cfConnectingIp[0]?.trim()) {
+    return cfConnectingIp[0].trim();
+  }
+
+  const forwardedFor = request.headers['x-forwarded-for'];
+  if (typeof forwardedFor === 'string' && forwardedFor.trim()) {
+    return forwardedFor.split(',')[0]?.trim() || null;
+  }
+
+  if (Array.isArray(forwardedFor) && forwardedFor[0]?.trim()) {
+    return forwardedFor[0].split(',')[0]?.trim() || null;
+  }
+
+  return request.ip ?? null;
 }

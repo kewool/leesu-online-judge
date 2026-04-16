@@ -30,6 +30,22 @@ export class AppRedisService implements OnModuleDestroy {
     });
   }
 
+  async get(key: string): Promise<string | null> {
+    return this.publisher.get(key);
+  }
+
+  async setWithTtl(
+    key: string,
+    value: string,
+    ttlSeconds: number,
+  ): Promise<void> {
+    await this.publisher.set(key, value, 'EX', ttlSeconds);
+  }
+
+  async delete(key: string): Promise<void> {
+    await this.publisher.del(key);
+  }
+
   async onModuleDestroy(): Promise<void> {
     await Promise.all([this.publisher.quit(), this.subscriber.quit()]);
   }

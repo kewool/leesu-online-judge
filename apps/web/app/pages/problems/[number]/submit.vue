@@ -1,6 +1,7 @@
 ﻿<script setup lang="ts">
 import { Play } from 'lucide-vue-next'
 import CodeEditor from '~/components/CodeEditor.client.vue'
+import TurnstileWidget from '~/components/TurnstileWidget.client.vue'
 import { DEFAULT_LANGUAGE_KEY, getLanguageTemplate } from '~/composables/useLanguageCatalog'
 
 definePageMeta({
@@ -41,6 +42,11 @@ const sourceCode = ref(getLanguageTemplate(DEFAULT_LANGUAGE_KEY))
 const isSubmitting = ref(false)
 const result = ref<any>(null)
 const initializedDefaultLanguage = ref(false)
+const errorMessage = ref('')
+const captchaRequired = ref(false)
+const captchaSiteKey = ref('')
+const captchaToken = ref('')
+const turnstileWidget = ref<InstanceType<typeof TurnstileWidget> | null>(null)
 
 const editorLineCount = computed(() =>
   Math.max(1, sourceCode.value.split(/\r\n|\r|\n/).length),
@@ -90,6 +96,7 @@ async function submitCode() {
   if (!problem.value) return
 
   isSubmitting.value = true
+  errorMessage.value = ''
   result.value = null
 
   try {
@@ -99,10 +106,30 @@ async function submitCode() {
         problemNumber: problem.value.number,
         sourceCode: sourceCode.value,
         languageKey: languageKey.value,
+        captchaToken: captchaToken.value || undefined,
       },
     })
 
+    captchaRequired.value = false
+    captchaSiteKey.value = ''
+    captchaToken.value = ''
     result.value = await pollSubmission(response.submission.id)
+  } catch (error: any) {
+    const code = error?.data?.code
+    if (code === 'captcha_required' || code === 'captcha_invalid') {
+      captchaRequired.value = true
+      captchaSiteKey.value = error?.data?.captchaSiteKey ?? ''
+      captchaToken.value = ''
+      errorMessage.value =
+        error?.data?.message ??
+        text('추가 확인이 필요합니다.', 'Additional verification is required.')
+      await nextTick()
+      turnstileWidget.value?.reset()
+      return
+    }
+
+    errorMessage.value =
+      error?.data?.message ?? text('제출하지 못했습니다.', 'Failed to submit.')
   } finally {
     isSubmitting.value = false
   }
@@ -162,12 +189,19 @@ async function submitCode() {
             <button
               type="button"
               class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
-              :disabled="isSubmitting"
+              :disabled="isSubmitting || (captchaRequired && !!captchaSiteKey && !captchaToken)"
               @click="submitCode"
             >
               <Play class="h-4 w-4" />
               {{ isSubmitting ? text('채점 중...', 'Judging...') : text('제출', 'Submit') }}
             </button>
+          </div>
+
+          <div
+            v-if="errorMessage"
+            class="rounded-lg border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive"
+          >
+            {{ errorMessage }}
           </div>
 
           <div class="overflow-hidden border border-border bg-card shadow-sm">
@@ -198,6 +232,28 @@ async function submitCode() {
                 />
               </template>
             </ClientOnly>
+          </div>
+
+          <div v-if="captchaRequired" class="ui-card">
+            <div class="ui-card-header pb-2">
+              <div class="ui-card-title text-base">
+                {{ text('추가 확인', 'Additional verification') }}
+              </div>
+              <div class="ui-card-description">
+                {{ text('제출을 계속하려면 아래 확인을 완료하세요.', 'Complete the check below to continue your submission.') }}
+              </div>
+            </div>
+            <div class="ui-card-content">
+              <TurnstileWidget
+                v-if="captchaSiteKey"
+                ref="turnstileWidget"
+                v-model:token="captchaToken"
+                :site-key="captchaSiteKey"
+              />
+              <div v-else class="text-sm text-muted-foreground">
+                {{ text('확인 도구가 아직 설정되지 않았습니다.', 'Verification is not configured yet.') }}
+              </div>
+            </div>
           </div>
 
           <div v-if="result" class="ui-card">

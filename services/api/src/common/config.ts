@@ -39,6 +39,9 @@ const envSchema = z.object({
   S3_BUCKET_PROBLEMS: z.string().min(1),
   S3_BUCKET_SUBMISSIONS: z.string().min(1),
   S3_FORCE_PATH_STYLE: booleanFromEnv.default(true),
+  TURNSTILE_SITE_KEY: z.string().min(1).optional(),
+  TURNSTILE_SECRET_KEY: z.string().min(1).optional(),
+  TURNSTILE_PASS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
 });
 
 const parsed = envSchema.parse(process.env);
@@ -73,6 +76,12 @@ export const apiConfig = {
     problemsBucket: parsed.S3_BUCKET_PROBLEMS,
     submissionsBucket: parsed.S3_BUCKET_SUBMISSIONS,
     forcePathStyle: parsed.S3_FORCE_PATH_STYLE,
+  },
+  turnstile: {
+    siteKey: parsed.TURNSTILE_SITE_KEY ?? null,
+    secretKey: parsed.TURNSTILE_SECRET_KEY ?? null,
+    passTtlSeconds: parsed.TURNSTILE_PASS_TTL_SECONDS,
+    enabled: !!parsed.TURNSTILE_SITE_KEY && !!parsed.TURNSTILE_SECRET_KEY,
   },
 };
 
