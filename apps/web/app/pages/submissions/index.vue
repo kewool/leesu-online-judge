@@ -134,14 +134,16 @@ const languages = computed(() => languagesData.value?.items ?? [])
                 </span>
               </td>
               <td class="p-4 align-middle">
-                <span
-                  :class="[
-                    'ui-badge ui-badge-outline',
-                    getVerdictClass(submission.status, submission.verdict),
-                  ]"
-                >
-                  {{ getVerdictLabel(submission.status, submission.verdict) }}
-                </span>
+                <NuxtLink :to="`/submissions/${submission.id}`" class="inline-flex">
+                  <span
+                    :class="[
+                      'ui-badge ui-badge-outline',
+                      getVerdictClass(submission.status, submission.verdict),
+                    ]"
+                  >
+                    {{ getVerdictLabel(submission.status, submission.verdict) }}
+                  </span>
+                </NuxtLink>
               </td>
               <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground md:table-cell">
                 {{ submission.runtimeMs ? `${submission.runtimeMs}ms` : '-' }}

@@ -295,7 +295,6 @@ function formatElapsedFrom(value?: string | Date | null) {
             <template v-else>
               <div class="space-y-2">
                 <p class="font-medium">{{ text('현재 진행 중인 매치가 없습니다.', 'There is no active match right now.') }}</p>
-                <p class="text-sm text-muted-foreground">{{ text('가능하면 아직 풀지 않은 문제를 우선 배정합니다.', 'Unsolved problems are preferred whenever possible.') }}</p>
               </div>
             </template>
           </div>
@@ -386,9 +385,6 @@ function formatElapsedFrom(value?: string | Date | null) {
           <div class="ui-card-title">{{ text('매칭 시작', 'Start matchmaking') }}</div>
         </div>
         <div class="ui-card-content flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div class="text-sm text-muted-foreground">
-            {{ text('두 사람 평균 점수대 문제를 우선 고르고, 없으면 더 쉬운 문제나 이미 푼 문제까지 순서대로 사용합니다.', 'The system first targets a problem near your average rating, then falls back to easier or previously solved problems if needed.') }}
-          </div>
           <button
             type="button"
             class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"

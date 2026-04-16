@@ -375,9 +375,11 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             </div>
             <div class="flex flex-wrap items-center gap-2 sm:gap-4">
               <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(submission.languageKey) }}</span>
-              <span :class="['ui-badge ui-badge-outline', getVerdictClass(submission.status, submission.verdict)]">
-                {{ getVerdictLabel(submission.status, submission.verdict) }}
-              </span>
+              <NuxtLink :to="`/submissions/${submission.id}`" class="inline-flex">
+                <span :class="['ui-badge ui-badge-outline', getVerdictClass(submission.status, submission.verdict)]">
+                  {{ getVerdictLabel(submission.status, submission.verdict) }}
+                </span>
+              </NuxtLink>
               <span class="font-mono text-sm text-muted-foreground">
                 {{ formatSourceLength(submission.sourceLength) }}
               </span>

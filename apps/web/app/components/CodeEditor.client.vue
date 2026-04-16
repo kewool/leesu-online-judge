@@ -23,6 +23,7 @@ const props = defineProps<{
   modelValue: string
   languageKey: string
   placeholder?: string
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -34,6 +35,7 @@ const editorRoot = ref<HTMLElement | null>(null)
 let view: EditorView | null = null
 const languageCompartment = new Compartment()
 const placeholderCompartment = new Compartment()
+const readonlyCompartment = new Compartment()
 
 const editorTheme = EditorView.theme({
   '&': {
@@ -125,6 +127,10 @@ onMounted(() => {
         placeholderCompartment.of(
           props.placeholder ? placeholderExtension(props.placeholder) : [],
         ),
+        readonlyCompartment.of([
+          EditorState.readOnly.of(!!props.readonly),
+          EditorView.editable.of(!props.readonly),
+        ]),
         editorTheme,
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
@@ -172,6 +178,19 @@ watch(
       effects: placeholderCompartment.reconfigure(
         placeholder ? placeholderExtension(placeholder) : [],
       ),
+    })
+  },
+)
+
+watch(
+  () => props.readonly,
+  (readonly) => {
+    if (!view) return
+    view.dispatch({
+      effects: readonlyCompartment.reconfigure([
+        EditorState.readOnly.of(!!readonly),
+        EditorView.editable.of(!readonly),
+      ]),
     })
   },
 )

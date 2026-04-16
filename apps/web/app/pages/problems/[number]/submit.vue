@@ -231,9 +231,14 @@ async function submitCode() {
                   </span>
                 </div>
               </div>
-              <NuxtLink to="/submissions" class="ui-button ui-button-outline ui-button-size-sm mt-4">
-                {{ text('제출 목록 보기', 'View submissions') }}
-              </NuxtLink>
+              <div class="mt-4 flex flex-wrap gap-2">
+                <NuxtLink :to="`/submissions/${result.id}`" class="ui-button ui-button-default ui-button-size-sm">
+                  {{ text('제출 상세 보기', 'View submission') }}
+                </NuxtLink>
+                <NuxtLink to="/submissions" class="ui-button ui-button-outline ui-button-size-sm">
+                  {{ text('제출 목록 보기', 'View submissions') }}
+                </NuxtLink>
+              </div>
             </div>
           </div>
         </div>
