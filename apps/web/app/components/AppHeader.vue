@@ -83,6 +83,7 @@ watch(
 
         <div class="hidden items-center gap-2 md:flex">
           <template v-if="user">
+            <div class="relative">
             <button
               type="button"
               class="ui-button ui-button-ghost ui-button-size-sm gap-2"
@@ -100,7 +101,7 @@ watch(
 
             <div
               v-if="userMenuOpen"
-              class="absolute right-4 top-[52px] z-50 w-52 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+              class="absolute right-0 top-full z-50 mt-2 w-52 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
             >
               <NuxtLink
                 :to="`/profile/${currentHandle}`"
@@ -134,6 +135,7 @@ watch(
                 {{ text('로그아웃', 'Log out') }}
               </button>
             </div>
+          </div>
           </template>
 
           <template v-else>
