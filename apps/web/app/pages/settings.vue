@@ -168,7 +168,7 @@ async function handleDeleteAccount() {
             <div class="ui-card-description">알림 수신 여부를 설정합니다.</div>
           </div>
           <div class="ui-card-content space-y-4">
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div class="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <div class="text-sm font-medium">이메일 알림</div>
                 <p class="text-sm text-muted-foreground">운영 공지와 주요 업데이트를 받습니다.</p>
@@ -186,9 +186,9 @@ async function handleDeleteAccount() {
               </button>
             </div>
 
-            <div class="ui-separator my-0" />
+            <div class="ui-separator my-2" />
 
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div class="flex flex-col gap-3 pt-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <div class="text-sm font-medium">채점 결과 알림</div>
                 <p class="text-sm text-muted-foreground">제출 결과를 실시간 알림으로 받습니다.</p>

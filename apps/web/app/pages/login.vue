@@ -72,7 +72,7 @@ async function handleSubmit() {
             </div>
           </div>
 
-          <div class="ui-card-footer flex-col gap-4">
+          <div class="ui-card-footer flex-col gap-4 pt-4">
             <button type="submit" class="ui-button ui-button-default ui-button-size-default w-full" :disabled="isLoading">
               {{ isLoading ? '로그인 중...' : '로그인' }}
             </button>

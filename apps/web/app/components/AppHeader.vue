@@ -9,7 +9,7 @@ const { user, fetchMe, logout } = useSession()
 
 const navLinks = [
   { href: '/problems', label: '문제' },
-  { href: '/categories', label: '분류' },
+  { href: '/categories', label: '카테고리' },
   { href: '/submissions', label: '제출 현황' },
   { href: '/ranking', label: '랭킹' },
   { href: '/workbooks', label: '문제집' },

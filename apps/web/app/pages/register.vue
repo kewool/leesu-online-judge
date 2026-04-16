@@ -136,10 +136,21 @@ async function handleSubmit() {
             </div>
           </div>
 
-          <div class="ui-card-footer flex-col gap-4">
+          <div class="ui-card-footer flex-col gap-4 pt-4">
             <button type="submit" class="ui-button ui-button-default ui-button-size-default w-full" :disabled="isLoading">
               {{ isLoading ? '계정 생성 중...' : '계정 만들기' }}
             </button>
+            <p class="text-center text-xs leading-5 text-muted-foreground">
+              가입하면
+              <NuxtLink to="/terms" class="text-foreground underline underline-offset-4 hover:text-primary">
+                이용약관
+              </NuxtLink>
+              및
+              <NuxtLink to="/privacy" class="text-foreground underline underline-offset-4 hover:text-primary">
+                개인정보처리방침
+              </NuxtLink>
+              에 동의한 것으로 봅니다.
+            </p>
             <p class="text-center text-sm text-muted-foreground">
               이미 계정이 있으신가요?
               <NuxtLink to="/login" class="text-foreground underline underline-offset-4 hover:text-primary">
