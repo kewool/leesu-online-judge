@@ -35,6 +35,10 @@ import {
   type AuthenticatedUser,
 } from '../common/auth';
 import { apiConfig } from '../common/config';
+import {
+  DEFAULT_LANGUAGE_KEY,
+  SUPPORTED_LANGUAGE_KEYS,
+} from '../common/languages';
 import { SUPPORTED_LOCALES, normalizeLocale } from '../common/locales';
 import { MainPrismaService } from '../common/prisma.service';
 import {
@@ -84,6 +88,7 @@ class UpdateSettingsDto {
   @IsOptional()
   @IsString()
   @MaxLength(32)
+  @IsIn(SUPPORTED_LANGUAGE_KEYS as unknown as string[])
   preferredLanguage?: string;
 }
 
@@ -394,12 +399,17 @@ export class UsersService {
   async updateSettings(userId: string, dto: UpdateSettingsDto) {
     const normalizedLocale =
       dto.locale === undefined ? undefined : normalizeLocale(dto.locale);
+    const preferredLanguage =
+      dto.preferredLanguage === undefined
+        ? undefined
+        : dto.preferredLanguage || DEFAULT_LANGUAGE_KEY;
 
     const user = await this.prisma.user.update({
       where: { id: userId },
       data: {
         ...dto,
         locale: normalizedLocale,
+        preferredLanguage,
       },
       select: {
         email: true,

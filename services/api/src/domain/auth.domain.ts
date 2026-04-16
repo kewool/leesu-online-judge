@@ -81,6 +81,7 @@ type AuthResponse = {
     acceptedCount: number;
     submissionCount: number;
     locale: string;
+    preferredLanguage: string;
   };
 };
 
@@ -426,6 +427,7 @@ function serializeUser(user: {
   acceptedCount: number;
   submissionCount: number;
   locale: string;
+  preferredLanguage: string;
 }) {
   return {
     id: user.id,
@@ -442,6 +444,7 @@ function serializeUser(user: {
     acceptedCount: user.acceptedCount,
     submissionCount: user.submissionCount,
     locale: user.locale,
+    preferredLanguage: user.preferredLanguage,
   };
 }
 

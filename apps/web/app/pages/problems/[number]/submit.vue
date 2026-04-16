@@ -1,5 +1,6 @@
 ﻿<script setup lang="ts">
 import { Play } from 'lucide-vue-next'
+import { DEFAULT_LANGUAGE_KEY, getLanguageTemplate } from '~/composables/useLanguageCatalog'
 
 definePageMeta({
   titleText: { ko: '코드 제출', en: 'Submit Code' },
@@ -34,42 +35,27 @@ const [{ data: problemData }, { data: languagesData }] = await Promise.all([
 const problem = computed(() => problemData.value?.problem)
 const languages = computed(() => languagesData.value?.items ?? [])
 
-const templates: Record<string, string> = {
-  python3: `def solution():
-    print("Hello, world!")
-
-
-if __name__ == "__main__":
-    solution()
-`,
-  cpp17: `#include <iostream>
-using namespace std;
-
-int main() {
-    cout << "Hello, world!\\n";
-    return 0;
-}
-`,
-  java17: `public class Main {
-    public static void main(String[] args) {
-        System.out.println("Hello, world!");
-    }
-}
-`,
-}
-
-const languageKey = ref('python3')
-const sourceCode = ref(templates.python3)
+const languageKey = ref(DEFAULT_LANGUAGE_KEY)
+const sourceCode = ref(getLanguageTemplate(DEFAULT_LANGUAGE_KEY))
 const isSubmitting = ref(false)
 const result = ref<any>(null)
+const initializedDefaultLanguage = ref(false)
 
 watch(
   languages,
   (items) => {
     if (!items.length) return
+    const preferredKey = user.value?.preferredLanguage || DEFAULT_LANGUAGE_KEY
+    const initialKey = items.find((item: any) => item.key === preferredKey)?.key || items[0].key
+    if (!initializedDefaultLanguage.value) {
+      languageKey.value = initialKey
+      sourceCode.value = getLanguageTemplate(initialKey)
+      initializedDefaultLanguage.value = true
+      return
+    }
     if (!items.find((item: any) => item.key === languageKey.value)) {
-      languageKey.value = items[0].key
-      sourceCode.value = templates[items[0].key] || ''
+      languageKey.value = initialKey
+      sourceCode.value = getLanguageTemplate(initialKey)
     }
   },
   { immediate: true },
@@ -77,7 +63,7 @@ watch(
 
 watch(languageKey, (value) => {
   if (!result.value) {
-    sourceCode.value = templates[value] || sourceCode.value
+    sourceCode.value = getLanguageTemplate(value) || sourceCode.value
   }
 })
 

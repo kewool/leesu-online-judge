@@ -11,17 +11,22 @@ if (!user.value) {
   await navigateTo('/login')
 }
 
-const { data, refresh } = await useAsyncData('settings-page', () =>
-  useApi<{
-    settings: {
-      email: string
-      locale: string
-      preferredLanguage: string
-      emailNotificationsEnabled: boolean
-      submissionAlertsEnabled: boolean
-    }
-  }>('/users/me/settings'),
-)
+const [{ data, refresh }, { data: languagesData }] = await Promise.all([
+  useAsyncData('settings-page', () =>
+    useApi<{
+      settings: {
+        email: string
+        locale: string
+        preferredLanguage: string
+        emailNotificationsEnabled: boolean
+        submissionAlertsEnabled: boolean
+      }
+    }>('/users/me/settings'),
+  ),
+  useAsyncData('settings-languages', () => useApi<{ items: Array<{ key: string; label: string }> }>('/languages')),
+])
+
+const languages = computed(() => languagesData.value?.items ?? [])
 
 const form = reactive({
   locale: 'ko',
@@ -40,6 +45,9 @@ watchEffect(() => {
   if (!settings) return
   form.locale = settings.locale || 'ko'
   form.preferredLanguage = settings.preferredLanguage || 'python3'
+  if (languages.value.length && !languages.value.some((item) => item.key === form.preferredLanguage)) {
+    form.preferredLanguage = languages.value[0]!.key
+  }
   form.emailNotificationsEnabled = settings.emailNotificationsEnabled
   form.submissionAlertsEnabled = settings.submissionAlertsEnabled
   setLocale(form.locale)
@@ -153,9 +161,9 @@ async function handleDeleteAccount() {
             <div class="space-y-2">
               <label for="preferredLanguage" class="text-sm font-medium">{{ text('기본 언어', 'Default language') }}</label>
               <select id="preferredLanguage" v-model="form.preferredLanguage" class="ui-select">
-                <option value="python3">Python 3</option>
-                <option value="cpp17">C++17</option>
-                <option value="java17">Java 17</option>
+                <option v-for="language in languages" :key="language.key" :value="language.key">
+                  {{ language.label }}
+                </option>
               </select>
             </div>
           </div>

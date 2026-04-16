@@ -1,3 +1,5 @@
+import { LANGUAGE_LABELS } from './useLanguageCatalog'
+
 const tierClasses: Record<string, string> = {
   Bronze: 'bg-amber-700/10 text-amber-700 border-amber-700/20',
   Silver: 'bg-slate-400/10 text-slate-500 border-slate-400/20',
@@ -46,12 +48,6 @@ const difficultyClasses: Record<'Easy' | 'Medium' | 'Hard', string> = {
   Easy: 'bg-green-500/10 text-green-600 border-green-500/20',
   Medium: 'bg-yellow-500/10 text-yellow-600 border-yellow-500/20',
   Hard: 'bg-red-500/10 text-red-600 border-red-500/20',
-}
-
-const languageLabels: Record<string, string> = {
-  cpp17: 'C++17',
-  python3: 'Python 3',
-  java17: 'Java 17',
 }
 
 function getDifficultyTone(difficulty?: number | null) {
@@ -153,7 +149,7 @@ function getVerdictLabel(status?: string | null, verdict?: string | null) {
 }
 
 function getLanguageLabel(languageKey?: string | null) {
-  return languageLabels[languageKey || ''] || languageKey || '-'
+  return LANGUAGE_LABELS[languageKey || ''] || languageKey || '-'
 }
 
 function formatSourceLength(value?: number | null) {

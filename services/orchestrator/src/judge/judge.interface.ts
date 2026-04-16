@@ -10,7 +10,7 @@ export type ProblemManifestCase = {
 };
 
 export type ProblemManifestChecker = {
-  languageKey: 'cpp17' | 'python3' | 'java17';
+  languageKey: string;
   sourceCode?: string;
   sourceKey?: string;
 };

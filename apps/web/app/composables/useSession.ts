@@ -13,6 +13,7 @@ type SessionUser = {
   acceptedCount: number
   submissionCount: number
   locale: string
+  preferredLanguage: string
 }
 
 export function useSession() {

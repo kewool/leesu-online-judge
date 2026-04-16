@@ -35,14 +35,18 @@ const queryString = computed(() => {
   return params.toString()
 })
 
-const { data, refresh } = await useAsyncData(
-  () => `submissions-page-${queryString.value}`,
-  () => useApi<any>(`/submissions?${queryString.value}`),
-  { watch: [queryString] },
-)
+const [{ data, refresh }, { data: languagesData }] = await Promise.all([
+  useAsyncData(
+    () => `submissions-page-${queryString.value}`,
+    () => useApi<any>(`/submissions?${queryString.value}`),
+    { watch: [queryString] },
+  ),
+  useAsyncData('submissions-languages', () => useApi<{ items: Array<{ key: string; label: string }> }>('/languages')),
+])
 
 const submissions = computed(() => data.value?.items ?? [])
 const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
+const languages = computed(() => languagesData.value?.items ?? [])
 </script>
 
 <template>
@@ -80,11 +84,11 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
           <option value="TIME_LIMIT_EXCEEDED">{{ text('시간 초과', 'Time limit exceeded') }}</option>
           <option value="RUNTIME_ERROR">{{ text('런타임 에러', 'Runtime error') }}</option>
         </select>
-        <select v-model="languageFilter" class="ui-select w-full sm:w-36">
+        <select v-model="languageFilter" class="ui-select w-full sm:w-48">
           <option value="all">{{ text('전체 언어', 'All languages') }}</option>
-          <option value="python3">Python 3</option>
-          <option value="cpp17">C++17</option>
-          <option value="java17">Java 17</option>
+          <option v-for="language in languages" :key="language.key" :value="language.key">
+            {{ language.label }}
+          </option>
         </select>
       </div>
 

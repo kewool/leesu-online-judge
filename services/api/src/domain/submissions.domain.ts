@@ -27,17 +27,12 @@ import {
 import { IsInt, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
 import { CurrentUser, Public, Roles, type AuthenticatedUser } from '../common/auth';
 import { apiConfig } from '../common/config';
+import { SUPPORTED_LANGUAGES } from '../common/languages';
 import { MainPrismaService } from '../common/prisma.service';
 import {
   getRestrictionErrorMessage,
   getRestrictionSnapshot,
 } from '../common/restrictions';
-
-export const SUPPORTED_LANGUAGES = [
-  { key: 'cpp17', label: 'C++17', monaco: 'cpp' },
-  { key: 'python3', label: 'Python 3', monaco: 'python' },
-  { key: 'java17', label: 'Java 17', monaco: 'java' },
-];
 
 class CreateSubmissionDto {
   @IsInt()
