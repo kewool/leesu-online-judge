@@ -1,5 +1,6 @@
 ﻿<script setup lang="ts">
 import { Play } from 'lucide-vue-next'
+import CodeEditor from '~/components/CodeEditor.client.vue'
 import { DEFAULT_LANGUAGE_KEY, getLanguageTemplate } from '~/composables/useLanguageCatalog'
 
 definePageMeta({
@@ -40,6 +41,10 @@ const sourceCode = ref(getLanguageTemplate(DEFAULT_LANGUAGE_KEY))
 const isSubmitting = ref(false)
 const result = ref<any>(null)
 const initializedDefaultLanguage = ref(false)
+
+const editorLineCount = computed(() =>
+  Math.max(1, sourceCode.value.split(/\r\n|\r|\n/).length),
+)
 
 watch(
   languages,
@@ -165,11 +170,35 @@ async function submitCode() {
             </button>
           </div>
 
-          <textarea
-            v-model="sourceCode"
-            class="ui-textarea min-h-[320px] resize-none font-mono text-sm md:min-h-[400px]"
-            :placeholder="text('코드를 작성하세요...', 'Write your code...')"
-          />
+          <div class="overflow-hidden border border-border bg-card shadow-sm">
+            <div class="flex items-center justify-between border-b border-border bg-muted px-4 py-2 text-xs text-muted-foreground">
+              <span class="font-medium">{{ getLanguageLabel(languageKey) }}</span>
+              <span class="font-mono">
+                {{ text('줄 수 {count}', '{count} lines', { count: editorLineCount }) }}
+              </span>
+            </div>
+
+            <ClientOnly>
+              <CodeEditor
+                v-model="sourceCode"
+                :language-key="languageKey"
+                :placeholder="text('코드를 작성하세요...', 'Write your code...')"
+              />
+              <template #fallback>
+                <textarea
+                  v-model="sourceCode"
+                  class="min-h-[320px] w-full resize-none border-0 bg-transparent px-4 py-3 font-mono text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground md:min-h-[400px]"
+                  :placeholder="text('코드를 작성하세요...', 'Write your code...')"
+                  spellcheck="false"
+                  autocapitalize="off"
+                  autocomplete="off"
+                  autocorrect="off"
+                  wrap="off"
+                  style="tab-size: 2"
+                />
+              </template>
+            </ClientOnly>
+          </div>
 
           <div v-if="result" class="ui-card">
             <div class="ui-card-header pb-2">
