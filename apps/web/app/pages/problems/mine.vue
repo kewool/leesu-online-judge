@@ -9,11 +9,27 @@ if (!user.value) {
   await navigateTo('/login')
 }
 
-const { data: myProblemsData, refresh } = await useAsyncData('my-problems-page', () =>
-  useApi<any>('/problems?mine=true&pageSize=100'),
+const page = ref(1)
+const pageSize = 12
+
+const queryString = computed(() => {
+  const params = new URLSearchParams({
+    mine: 'true',
+    page: String(page.value),
+    pageSize: String(pageSize),
+  })
+
+  return params.toString()
+})
+
+const { data, refresh } = await useAsyncData(
+  () => `my-problems-page-${queryString.value}`,
+  () => useApi<any>(`/problems?${queryString.value}`),
+  { watch: [queryString] },
 )
 
-const problems = computed(() => myProblemsData.value?.items ?? [])
+const problems = computed(() => data.value?.items ?? [])
+const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
 </script>
 
 <template>
@@ -75,6 +91,12 @@ const problems = computed(() => myProblemsData.value?.items ?? [])
           </div>
         </div>
       </div>
+
+      <PaginationControls
+        v-model:page="page"
+        :page-size="pagination.pageSize"
+        :total="pagination.total"
+      />
     </main>
   </div>
 </template>

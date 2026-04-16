@@ -12,7 +12,8 @@ import {
   Query,
   UnauthorizedException,
 } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
+import { StorageService } from '../common/storage.service';
 import {
   ProblemJudgeDataStatus,
   ProblemVisibility,
@@ -56,7 +57,10 @@ class CreateSubmissionDto {
 
 @Injectable()
 export class SubmissionsService {
-  constructor(private readonly prisma: MainPrismaService) {}
+  constructor(
+    private readonly prisma: MainPrismaService,
+    private readonly storage: StorageService,
+  ) {}
 
   async create(user: AuthenticatedUser | undefined, dto: CreateSubmissionDto) {
     if (!user) {
@@ -115,6 +119,8 @@ export class SubmissionsService {
 
     const sourceHash = hashSubmissionSource(dto.sourceCode);
     const judgeFingerprint = buildJudgeFingerprint(problem);
+    const submissionId = randomUUID();
+    const sourceStorageKey = buildSubmissionSourceKey(submissionId);
 
     const inFlightDuplicate = await this.prisma.submission.findFirst({
       where: {
@@ -148,63 +154,76 @@ export class SubmissionsService {
 
     if (inFlightDuplicate) {
       return {
-        submission: serializeSubmission(inFlightDuplicate, true),
+        submission: serializeSubmission(inFlightDuplicate, dto.sourceCode),
         deduplicated: true,
       };
     }
 
-    const submission = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.submission.create({
-        data: {
-          userId: user.sub,
-          problemId: problem.id,
-          contestId: contest?.id,
-          sourceCode: dto.sourceCode,
-          sourceHash,
-          judgeFingerprint,
-          languageKey: dto.languageKey,
-          status: SubmissionStatus.QUEUED,
-          verdict: SubmissionVerdict.PENDING,
-        },
-        include: {
-          problem: {
-            select: {
-              number: true,
-              title: true,
+    try {
+      await this.storage.putSubmissionText(sourceStorageKey, dto.sourceCode);
+    } catch {
+      throw new BadGatewayException('Failed to store submission source.');
+    }
+
+    let submission;
+    try {
+      submission = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.submission.create({
+          data: {
+            id: submissionId,
+            userId: user.sub,
+            problemId: problem.id,
+            contestId: contest?.id,
+            sourceStorageKey,
+            sourceHash,
+            judgeFingerprint,
+            languageKey: dto.languageKey,
+            status: SubmissionStatus.QUEUED,
+            verdict: SubmissionVerdict.PENDING,
+          },
+          include: {
+            problem: {
+              select: {
+                number: true,
+                title: true,
+              },
+            },
+            user: {
+              select: {
+                handle: true,
+                displayName: true,
+              },
             },
           },
-          user: {
-            select: {
-              handle: true,
-              displayName: true,
+        });
+
+        await Promise.all([
+          tx.user.update({
+            where: { id: user.sub },
+            data: {
+              submissionCount: { increment: 1 },
+              lastActiveAt: new Date(),
             },
-          },
-        },
+          }),
+          tx.problem.update({
+            where: { id: problem.id },
+            data: {
+              submissionCount: { increment: 1 },
+            },
+          }),
+        ]);
+
+        return created;
       });
-
-      await Promise.all([
-        tx.user.update({
-          where: { id: user.sub },
-          data: {
-            submissionCount: { increment: 1 },
-            lastActiveAt: new Date(),
-          },
-        }),
-        tx.problem.update({
-          where: { id: problem.id },
-          data: {
-            submissionCount: { increment: 1 },
-          },
-        }),
-      ]);
-
-      return created;
-    });
+    } catch (error) {
+      await this.storage.deleteSubmissionObject(sourceStorageKey);
+      throw error;
+    }
 
     await this.dispatchToOrchestrator(submission.id);
 
     return {
-      submission: serializeSubmission(submission, true),
+      submission: serializeSubmission(submission, dto.sourceCode),
     };
   }
 
@@ -221,6 +240,7 @@ export class SubmissionsService {
     }
 
     const problemNumber = parseOptionalProblemNumber(query.problemNumber);
+    const search = query.search?.trim();
 
     const where: Prisma.SubmissionWhereInput = {
       languageKey: query.languageKey,
@@ -228,6 +248,38 @@ export class SubmissionsService {
       problem: problemNumber ? { number: problemNumber } : undefined,
       user: query.handle ? { handle: query.handle } : undefined,
       userId: onlyMine ? currentUser?.sub : undefined,
+      AND: search
+        ? [
+            {
+              OR: [
+                {
+                  problem: {
+                    title: {
+                      contains: search,
+                      mode: 'insensitive',
+                    },
+                  },
+                },
+                {
+                  user: {
+                    handle: {
+                      contains: search,
+                      mode: 'insensitive',
+                    },
+                  },
+                },
+                {
+                  user: {
+                    displayName: {
+                      contains: search,
+                      mode: 'insensitive',
+                    },
+                  },
+                },
+              ],
+            },
+          ]
+        : undefined,
     };
 
     const [items, total] = await this.prisma.$transaction([
@@ -255,9 +307,7 @@ export class SubmissionsService {
     ]);
 
     return {
-      items: items.map((item) =>
-        serializeSubmission(item, currentUser?.sub === item.userId),
-      ),
+      items: items.map((item) => serializeSubmission(item)),
       pagination: {
         page,
         pageSize,
@@ -299,8 +349,12 @@ export class SubmissionsService {
         currentUser.role === UserRole.ADMIN ||
         currentUser.role === UserRole.MODERATOR);
 
+    const sourceCode = canViewSource
+      ? await this.getSubmissionSource(submission.sourceStorageKey!)
+      : undefined;
+
     return {
-      submission: serializeSubmission(submission, canViewSource),
+      submission: serializeSubmission(submission, sourceCode),
     };
   }
 
@@ -402,6 +456,10 @@ export class SubmissionsService {
       ),
     );
   }
+
+  private async getSubmissionSource(sourceStorageKey: string) {
+    return this.storage.getSubmissionText(sourceStorageKey);
+  }
 }
 
 @Controller()
@@ -455,7 +513,6 @@ function serializeSubmission(
     id: string;
     userId: string;
     languageKey: string;
-    sourceCode: string;
     cacheHit?: boolean;
     status: SubmissionStatus;
     verdict: SubmissionVerdict;
@@ -482,12 +539,12 @@ function serializeSubmission(
       checkerMessage: string | null;
     }>;
   },
-  includeSource: boolean,
+  sourceCode?: string,
 ) {
   return {
     id: submission.id,
     languageKey: submission.languageKey,
-    sourceCode: includeSource ? submission.sourceCode : undefined,
+    sourceCode,
     cacheHit: submission.cacheHit ?? false,
     status: submission.status,
     verdict: submission.verdict,
@@ -546,4 +603,8 @@ function buildJudgeFingerprint(problem: {
       'utf8',
     )
     .digest('hex');
+}
+
+function buildSubmissionSourceKey(submissionId: string) {
+  return `submissions/${submissionId}/source.txt`;
 }

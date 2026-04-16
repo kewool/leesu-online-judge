@@ -1,40 +1,159 @@
 <script setup lang="ts">
-import { BookOpen, Heart, Plus, User } from 'lucide-vue-next'
+import { BookOpen, Clock3, Heart, Plus, User } from 'lucide-vue-next'
 
 definePageMeta({ title: '문제집' })
 
+const route = useRoute()
+const router = useRouter()
 const { user, fetchMe } = useSession()
+const { formatDate } = useUi()
+
 await fetchMe()
 
-const { data } = await useAsyncData('workbooks-page', () => useApi<any>('/workbooks'))
+const sortOptions = [
+  { value: 'updated', label: '최근 수정순' },
+  { value: 'newest', label: '최근 생성순' },
+  { value: 'likes_desc', label: '좋아요 많은순' },
+  { value: 'problems_desc', label: '문제 많은순' },
+  { value: 'title_asc', label: '제목 가나다순' },
+] as const
 
-const search = ref('')
-const page = ref(1)
-const itemsPerPage = 12
+const scopeOptions = [
+  { value: 'all', label: '공개 문제집' },
+  { value: 'mine', label: '내 문제집' },
+] as const
 
-const workbooks = computed(() => data.value?.items ?? [])
-const filteredWorkbooks = computed(() => {
-  const keyword = search.value.trim().toLowerCase()
-  if (!keyword) return workbooks.value
+function getQueryValue(key: string) {
+  const value = route.query[key]
+  return typeof value === 'string' ? value : ''
+}
 
-  return workbooks.value.filter((workbook: any) => {
-    return (
-      workbook.title.toLowerCase().includes(keyword) ||
-      (workbook.description || '').toLowerCase().includes(keyword) ||
-      workbook.owner.displayName.toLowerCase().includes(keyword)
-    )
-  })
-})
+function getInitialPage() {
+  const value = Number(getQueryValue('page'))
+  return Number.isInteger(value) && value > 0 ? value : 1
+}
 
-const total = computed(() => filteredWorkbooks.value.length)
-const paginatedWorkbooks = computed(() => {
-  const start = (page.value - 1) * itemsPerPage
-  return filteredWorkbooks.value.slice(start, start + itemsPerPage)
-})
+function isValidSort(value: string) {
+  return sortOptions.some((option) => option.value === value)
+}
 
-watch(search, () => {
+function isValidScope(value: string) {
+  return scopeOptions.some((option) => option.value === value)
+}
+
+const search = ref(getQueryValue('search'))
+const sort = ref(isValidSort(getQueryValue('sort')) ? getQueryValue('sort') : 'updated')
+const scope = ref(
+  user.value && isValidScope(getQueryValue('scope')) ? getQueryValue('scope') : 'all',
+)
+const page = ref(getInitialPage())
+const pageSize = 12
+const likeSaving = reactive<Record<string, boolean>>({})
+
+watch([search, sort, scope], () => {
   page.value = 1
 })
+
+watch(
+  () => user.value?.id ?? '',
+  () => {
+    if (!user.value) {
+      scope.value = 'all'
+    }
+  },
+)
+
+const routeQuery = computed<Record<string, string>>(() => {
+  const query: Record<string, string> = {}
+
+  if (search.value.trim()) query.search = search.value.trim()
+  if (sort.value !== 'updated') query.sort = sort.value
+  if (user.value && scope.value === 'mine') query.scope = scope.value
+  if (page.value > 1) query.page = String(page.value)
+
+  return query
+})
+
+const queryString = computed(() => {
+  const params = new URLSearchParams({
+    page: String(page.value),
+    pageSize: String(pageSize),
+  })
+
+  if (search.value.trim()) params.set('search', search.value.trim())
+  if (sort.value !== 'updated') params.set('sort', sort.value)
+  if (user.value && scope.value === 'mine') params.set('mine', 'true')
+
+  return params.toString()
+})
+
+if (import.meta.client) {
+  watch(
+    queryString,
+    () => {
+      const current = new URLSearchParams()
+
+      for (const [key, rawValue] of Object.entries(route.query)) {
+        if (typeof rawValue === 'string') {
+          current.set(key, rawValue)
+        }
+      }
+
+      const next = new URLSearchParams(routeQuery.value)
+      if (current.toString() !== next.toString()) {
+        router.replace({ query: routeQuery.value })
+      }
+    },
+    { immediate: true },
+  )
+}
+
+const { data, refresh } = await useAsyncData(
+  () => `workbooks-page-${queryString.value}`,
+  () => useApi<any>(`/workbooks?${queryString.value}`),
+  { watch: [queryString, () => user.value?.id ?? 'guest'] },
+)
+
+const workbooks = computed(() => data.value?.items ?? [])
+const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
+const activeFilterCount = computed(() => {
+  let count = 0
+  if (search.value.trim()) count += 1
+  if (sort.value !== 'updated') count += 1
+  if (user.value && scope.value === 'mine') count += 1
+  return count
+})
+
+function clearFilters() {
+  search.value = ''
+  sort.value = 'updated'
+  scope.value = 'all'
+  page.value = 1
+}
+
+async function toggleLike(workbook: any) {
+  if (!user.value) {
+    await navigateTo('/login')
+    return
+  }
+
+  if (likeSaving[workbook.id]) {
+    return
+  }
+
+  likeSaving[workbook.id] = true
+
+  try {
+    const result = await useApi<any>(`/workbooks/${workbook.id}/like`, {
+      method: workbook.likedByMe ? 'DELETE' : 'POST',
+    })
+
+    workbook.likedByMe = result.likedByMe
+    workbook.likeCount = result.likeCount
+  } finally {
+    likeSaving[workbook.id] = false
+  }
+}
 </script>
 
 <template>
@@ -42,59 +161,138 @@ watch(search, () => {
     <AppHeader />
 
     <main class="page-container">
-      <div class="page-header-responsive">
+      <div class="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <h1 class="mb-2 text-3xl font-bold">문제집</h1>
-          <p class="text-muted-foreground">커뮤니티가 만든 문제 모음을 확인하세요.</p>
+          <p class="text-muted-foreground">문제 묶음을 빠르게 찾고 바로 저장해 둘 수 있습니다.</p>
         </div>
-        <NuxtLink
-          v-if="user"
-          to="/workbooks/new"
-          class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
-        >
-          <Plus class="h-4 w-4" />
-          문제집 만들기
-        </NuxtLink>
+        <div v-if="user" class="flex flex-col gap-2 sm:flex-row">
+          <NuxtLink to="/workbooks/new" class="ui-button ui-button-default ui-button-size-default">
+            <Plus class="h-4 w-4" />
+            문제집 만들기
+          </NuxtLink>
+        </div>
       </div>
 
-      <div class="relative mb-6 max-w-md">
-        <input v-model="search" type="search" placeholder="문제집 검색..." class="ui-input" />
+      <div class="mb-6 border border-border p-4">
+        <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_220px_180px]">
+          <div>
+            <label class="mb-2 block text-sm font-medium">검색</label>
+            <input
+              v-model="search"
+              type="search"
+              placeholder="문제집 제목, 설명, 작성자 검색"
+              class="ui-input"
+            />
+          </div>
+
+          <div>
+            <label class="mb-2 block text-sm font-medium">정렬</label>
+            <select v-model="sort" class="ui-select">
+              <option v-for="option in sortOptions" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
+          </div>
+
+          <div v-if="user">
+            <label class="mb-2 block text-sm font-medium">보기 범위</label>
+            <select v-model="scope" class="ui-select">
+              <option v-for="option in scopeOptions" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <div class="mt-4 flex flex-col gap-3 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div class="text-sm text-muted-foreground">총 {{ pagination.total }}개 문제집</div>
+          <div class="flex flex-col gap-2 sm:flex-row">
+            <button type="button" class="ui-button ui-button-outline ui-button-size-default" @click="refresh()">
+              새로고침
+            </button>
+            <button
+              type="button"
+              class="ui-button ui-button-outline ui-button-size-default"
+              :disabled="activeFilterCount === 0"
+              @click="clearFilters()"
+            >
+              필터 초기화
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div v-if="paginatedWorkbooks.length === 0" class="ui-empty">문제집이 없습니다.</div>
+      <div v-if="workbooks.length === 0" class="ui-empty">조건에 맞는 문제집이 없습니다.</div>
 
       <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <NuxtLink v-for="workbook in paginatedWorkbooks" :key="workbook.slug" :to="`/workbooks/${workbook.slug}`">
-          <div class="ui-card h-full transition-colors hover:border-foreground/20">
-            <div class="ui-card-header">
-              <div class="ui-card-title line-clamp-1 text-lg">{{ workbook.title }}</div>
-              <div class="ui-card-description line-clamp-2">
-                {{ workbook.description || '설명이 아직 등록되지 않았습니다.' }}
-              </div>
-            </div>
-            <div class="ui-card-content">
-              <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-                <div class="flex flex-wrap items-center gap-3">
-                  <div class="flex items-center gap-1">
-                    <BookOpen class="h-4 w-4" />
-                    {{ workbook.problemCount }}개 문제
-                  </div>
-                  <div class="flex items-center gap-1">
-                    <Heart class="h-4 w-4" />
-                    {{ workbook.likeCount }}
-                  </div>
-                </div>
-                <div class="flex items-center gap-1">
-                  <User class="h-3 w-3" />
-                  {{ workbook.owner.displayName }}
+        <div
+          v-for="workbook in workbooks"
+          :key="workbook.id"
+          class="ui-card h-full transition-colors hover:border-foreground/20"
+        >
+          <div class="ui-card-header">
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0 flex-1">
+                <NuxtLink :to="`/workbooks/${workbook.id}`" class="ui-card-title line-clamp-1 text-lg hover:underline">
+                  {{ workbook.title }}
+                </NuxtLink>
+                <div class="ui-card-description mt-2 line-clamp-2">
+                  {{ workbook.description || '설명이 없습니다.' }}
                 </div>
               </div>
+              <span
+                v-if="scope === 'mine' && workbook.visibility !== 'PUBLIC'"
+                class="ui-badge ui-badge-secondary"
+              >
+                {{ workbook.visibility === 'PRIVATE' ? '비공개' : '그룹 공개' }}
+              </span>
             </div>
           </div>
-        </NuxtLink>
+
+          <div class="ui-card-content">
+            <div class="mb-4 flex flex-wrap gap-3 text-sm text-muted-foreground">
+              <div class="flex items-center gap-1">
+                <BookOpen class="h-4 w-4" />
+                {{ workbook.problemCount }}문제
+              </div>
+              <div class="flex items-center gap-1">
+                <User class="h-4 w-4" />
+                {{ workbook.owner.displayName }}
+              </div>
+              <div class="flex items-center gap-1">
+                <Clock3 class="h-4 w-4" />
+                {{ formatDate(workbook.updatedAt) }}
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3">
+              <NuxtLink :to="`/workbooks/${workbook.id}`" class="text-sm text-muted-foreground hover:text-foreground">
+                문제집 보기
+              </NuxtLink>
+
+              <button
+                type="button"
+                class="inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+                :disabled="!!likeSaving[workbook.id]"
+                @click="toggleLike(workbook)"
+              >
+                <Heart
+                  class="h-4 w-4"
+                  :class="workbook.likedByMe ? 'fill-rose-500 text-rose-500' : ''"
+                />
+                <span>{{ workbook.likeCount }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
-      <PaginationControls v-model:page="page" :page-size="itemsPerPage" :total="total" />
+      <PaginationControls
+        v-model:page="page"
+        :page-size="pagination.pageSize"
+        :total="pagination.total"
+      />
     </main>
   </div>
 </template>

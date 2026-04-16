@@ -12,23 +12,19 @@ if (!user.value) {
   await navigateTo('/login')
 }
 
-const [{ data: boardsData }, { data: problemsData }] = await Promise.all([
-  useAsyncData('board-new-boards', () => useApi<any>('/boards')),
-  useAsyncData('board-new-problems', () => useApi<any>('/problems?pageSize=100')),
-])
+const { data: boardsData } = await useAsyncData('board-new-boards', () => useApi<any>('/boards'))
 
 const boards = computed(() => boardsData.value?.items ?? [])
-const problems = computed(() => problemsData.value?.items ?? [])
 const initialProblemNumber =
   typeof route.query.problemNumber === 'string' && /^\d+$/.test(route.query.problemNumber)
     ? Number(route.query.problemNumber)
-    : ''
+    : null
 
 const form = reactive({
   boardSlug: '',
   title: '',
   contentMd: '',
-  problemNumber: initialProblemNumber as number | '',
+  problemNumber: initialProblemNumber as number | null,
 })
 
 const isSaving = ref(false)
@@ -49,7 +45,7 @@ async function handleSubmit() {
       body: {
         title: form.title,
         contentMd: form.contentMd,
-        problemNumber: typeof form.problemNumber === 'number' ? form.problemNumber : undefined,
+        problemNumber: form.problemNumber || undefined,
       },
     })
     await navigateTo(`/board/${response.post.id}`)
@@ -75,7 +71,7 @@ async function handleSubmit() {
       <div class="ui-card">
         <div class="ui-card-header">
           <div class="ui-card-title">글 작성</div>
-          <div class="ui-card-description">토론글과 질문을 작성합니다.</div>
+          <div class="ui-card-description">토론글과 질문을 작성할 수 있습니다.</div>
         </div>
 
         <div class="ui-card-content">
@@ -90,13 +86,15 @@ async function handleSubmit() {
             </div>
 
             <div class="space-y-2">
-              <label for="problemNumber" class="text-sm font-medium">연결 문제</label>
-              <select id="problemNumber" v-model="form.problemNumber" class="ui-select">
-                <option value="">선택 안 함</option>
-                <option v-for="problem in problems" :key="problem.number" :value="problem.number">
-                  #{{ problem.number }} {{ problem.title }}
-                </option>
-              </select>
+              <label for="problemNumber" class="text-sm font-medium">연결 문제 번호</label>
+              <input
+                id="problemNumber"
+                v-model.number="form.problemNumber"
+                type="number"
+                min="1"
+                class="ui-input"
+                placeholder="선택 사항"
+              />
             </div>
 
             <div class="space-y-2">

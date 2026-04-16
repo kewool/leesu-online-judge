@@ -1,5 +1,5 @@
-import { Controller, Get, Injectable, Param } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Controller, Get, Injectable, Param, Query } from '@nestjs/common';
+import { Prisma, UserRole } from '@prisma/client';
 import { Public } from '../common/auth';
 import { apiConfig } from '../common/config';
 import { MainPrismaService } from '../common/prisma.service';
@@ -43,7 +43,11 @@ export class RankingsService {
     private readonly duelsService: DuelsService,
   ) {}
 
-  async globalUsers() {
+  async globalUsers(query: Record<string, string | undefined>) {
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(100, Math.max(1, Number(query.pageSize ?? '20')));
+    const search = query.search?.trim().toLowerCase();
+    const currentHandle = query.currentHandle?.trim();
     const problemScoreCase = buildProblemScoreCase('p."difficulty"');
     const items = await this.prisma.$queryRaw<GlobalRankingRow[]>(Prisma.sql`
       WITH solved AS (
@@ -97,6 +101,7 @@ export class RankingsService {
         COALESCE(scores."scoredProblemCount", 0)::int AS "scoredProblemCount"
       FROM "User" u
       LEFT JOIN scores ON scores."userId" = u."id"
+      WHERE u."role" NOT IN ('ADMIN', 'MODERATOR')
       ORDER BY
         COALESCE(scores."score", 0) DESC,
         u."solvedCount" DESC,
@@ -105,13 +110,33 @@ export class RankingsService {
         u."handle" ASC
     `);
 
-    return {
-      items: items.map((item, index) => ({
+    const rankedItems = items.map((item, index) => ({
         ...item,
         avatarUrl: buildAvatarUrl(item.handle, item.avatarKey),
         userTier: getUserTier(item.score),
         rank: index + 1,
-      })),
+      }));
+
+    const filteredItems = search
+      ? rankedItems.filter((item) => {
+          const displayName = item.displayName.toLowerCase();
+          const handle = item.handle.toLowerCase();
+          return displayName.includes(search) || handle.includes(search);
+        })
+      : rankedItems;
+
+    const start = (page - 1) * pageSize;
+
+    return {
+      items: filteredItems.slice(start, start + pageSize),
+      pagination: {
+        page,
+        pageSize,
+        total: filteredItems.length,
+      },
+      current: currentHandle
+        ? rankedItems.find((item) => item.handle === currentHandle) ?? null
+        : null,
     };
   }
 
@@ -126,7 +151,12 @@ export class RankingsService {
     }
 
     const items = await this.prisma.contestParticipant.findMany({
-      where: { contestId: contest.id },
+      where: {
+        contestId: contest.id,
+        user: {
+          role: UserRole.USER,
+        },
+      },
       include: {
         user: {
           select: {
@@ -146,10 +176,17 @@ export class RankingsService {
     };
   }
 
-  async duelUsers() {
+  async duelUsers(query: Record<string, string | undefined>) {
     await this.duelsService.synchronizeOutstandingDuels();
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(100, Math.max(1, Number(query.pageSize ?? '20')));
+    const search = query.search?.trim().toLowerCase();
+    const currentHandle = query.currentHandle?.trim();
 
     const items = await this.prisma.user.findMany({
+      where: {
+        role: UserRole.USER,
+      },
       select: {
         handle: true,
         displayName: true,
@@ -168,13 +205,33 @@ export class RankingsService {
       ],
     });
 
-    return {
-      items: items.map((item, index) => ({
+    const rankedItems = items.map((item, index) => ({
         ...item,
         avatarUrl: buildAvatarUrl(item.handle, item.avatarKey),
         duelTier: getDuelTier(item.duelRating),
         rank: index + 1,
-      })),
+      }));
+
+    const filteredItems = search
+      ? rankedItems.filter((item) => {
+          const displayName = item.displayName.toLowerCase();
+          const handle = item.handle.toLowerCase();
+          return displayName.includes(search) || handle.includes(search);
+        })
+      : rankedItems;
+
+    const start = (page - 1) * pageSize;
+
+    return {
+      items: filteredItems.slice(start, start + pageSize),
+      pagination: {
+        page,
+        pageSize,
+        total: filteredItems.length,
+      },
+      current: currentHandle
+        ? rankedItems.find((item) => item.handle === currentHandle) ?? null
+        : null,
     };
   }
 }
@@ -185,8 +242,8 @@ export class RankingsController {
 
   @Public()
   @Get('users')
-  async globalUsers() {
-    return this.rankingsService.globalUsers();
+  async globalUsers(@Query() query: Record<string, string | undefined>) {
+    return this.rankingsService.globalUsers(query);
   }
 
   @Public()
@@ -197,8 +254,8 @@ export class RankingsController {
 
   @Public()
   @Get('duels')
-  async duelUsers() {
-    return this.rankingsService.duelUsers();
+  async duelUsers(@Query() query: Record<string, string | undefined>) {
+    return this.rankingsService.duelUsers(query);
   }
 }
 

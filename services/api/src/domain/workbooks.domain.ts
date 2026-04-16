@@ -12,17 +12,18 @@ import {
   Query,
   UnauthorizedException,
 } from '@nestjs/common';
-import { UserRole, WorkbookVisibility } from '@prisma/client';
+import {
+  Prisma,
+  SubmissionVerdict,
+  UserRole,
+  WorkbookVisibility,
+} from '@prisma/client';
 import { IsArray, IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
 import { CurrentUser, Public, type AuthenticatedUser } from '../common/auth';
 import { MainPrismaService } from '../common/prisma.service';
 import { getProblemScoring } from './scoring';
 
 class CreateWorkbookDto {
-  @IsString()
-  @MaxLength(160)
-  slug!: string;
-
   @IsString()
   @MaxLength(200)
   title!: string;
@@ -75,48 +76,128 @@ class UpdateWorkbookDto {
 export class WorkbooksService {
   constructor(private readonly prisma: MainPrismaService) {}
 
-  async list(query: Record<string, string | undefined>) {
-    const items = await this.prisma.workbook.findMany({
-      where: {
-        visibility: WorkbookVisibility.PUBLIC,
-        title: query.search
-          ? {
-              contains: query.search,
-              mode: 'insensitive',
-            }
-          : undefined,
-      },
-      include: {
-        owner: {
-          select: {
-            id: true,
-            handle: true,
-            displayName: true,
+  async list(
+    query: Record<string, string | undefined>,
+    user?: AuthenticatedUser,
+  ) {
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
+    const search = query.search?.trim();
+    const ownerHandle = query.ownerHandle?.trim();
+    const sort = query.sort?.trim();
+    const onlyMine = query.mine === 'true' || query.mine === '1';
+
+    if (onlyMine && !user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const where: Prisma.WorkbookWhereInput = {
+      ownerId: onlyMine ? user?.sub : undefined,
+      visibility: onlyMine
+        ? undefined
+        : user &&
+            (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)
+          ? undefined
+          : WorkbookVisibility.PUBLIC,
+      owner: ownerHandle
+        ? {
+            handle: ownerHandle,
+          }
+        : undefined,
+      OR: search
+        ? [
+            {
+              title: {
+                contains: search,
+                mode: 'insensitive' as const,
+              },
+            },
+            {
+              description: {
+                contains: search,
+                mode: 'insensitive' as const,
+              },
+            },
+            {
+              owner: {
+                handle: {
+                  contains: search,
+                  mode: 'insensitive' as const,
+                },
+              },
+            },
+            {
+              owner: {
+                displayName: {
+                  contains: search,
+                  mode: 'insensitive' as const,
+                },
+              },
+            },
+          ]
+        : undefined,
+    };
+
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.workbook.findMany({
+        where,
+        include: {
+          owner: {
+            select: {
+              id: true,
+              handle: true,
+              displayName: true,
+            },
           },
-        },
-        group: {
-          select: {
-            slug: true,
-            name: true,
+          group: {
+            select: {
+              slug: true,
+              name: true,
+            },
           },
-        },
-        _count: {
-          select: {
-            problems: true,
+          _count: {
+            select: {
+              problems: true,
+            },
           },
+          likes: user
+            ? {
+                where: {
+                  userId: user.sub,
+                },
+                select: {
+                  userId: true,
+                },
+                take: 1,
+              }
+            : undefined,
         },
-      },
-      orderBy: { updatedAt: 'desc' },
-    });
+        orderBy: parseWorkbookSort(sort),
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.workbook.count({ where }),
+    ]);
 
     return {
       items: items.map((workbook) => serializeWorkbook(workbook)),
+      pagination: {
+        page,
+        pageSize,
+        total,
+      },
     };
   }
 
-  async detail(slug: string) {
+  async detail(
+    publicId: number,
+    query: Record<string, string | undefined>,
+    user?: AuthenticatedUser,
+  ) {
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
     const workbook = await this.prisma.workbook.findUnique({
-      where: { slug },
+      where: { publicId },
       include: {
         owner: {
           select: {
@@ -133,6 +214,8 @@ export class WorkbooksService {
         },
         problems: {
           orderBy: { order: 'asc' },
+          skip: (page - 1) * pageSize,
+          take: pageSize,
           include: {
             problem: {
               select: {
@@ -141,6 +224,20 @@ export class WorkbooksService {
                 difficulty: true,
                 acceptedCount: true,
                 submissionCount: true,
+                ...(user
+                  ? {
+                      submissions: {
+                        where: {
+                          userId: user.sub,
+                          verdict: SubmissionVerdict.ACCEPTED,
+                        },
+                        select: {
+                          id: true,
+                        },
+                        take: 1,
+                      },
+                    }
+                  : {}),
               },
             },
           },
@@ -150,6 +247,17 @@ export class WorkbooksService {
             problems: true,
           },
         },
+        likes: user
+          ? {
+              where: {
+                userId: user.sub,
+              },
+              select: {
+                userId: true,
+              },
+              take: 1,
+            }
+          : undefined,
       },
     });
 
@@ -157,7 +265,43 @@ export class WorkbooksService {
       throw new NotFoundException('Workbook does not exist.');
     }
 
-    return { workbook: serializeWorkbook(workbook) };
+    const canView =
+      workbook.visibility === WorkbookVisibility.PUBLIC ||
+      (user
+        ? workbook.owner.id === user.sub ||
+          user.role === UserRole.ADMIN ||
+          user.role === UserRole.MODERATOR
+        : false);
+
+    if (!canView) {
+      throw new NotFoundException('Workbook does not exist.');
+    }
+
+    const solvedCountByMe = user
+      ? await this.prisma.workbookProblem.count({
+          where: {
+            workbookId: workbook.id,
+            problem: {
+              submissions: {
+                some: {
+                  userId: user.sub,
+                  verdict: SubmissionVerdict.ACCEPTED,
+                },
+              },
+            },
+          },
+        })
+      : 0;
+
+    return {
+      workbook: serializeWorkbook(workbook),
+      pagination: {
+        page,
+        pageSize,
+        total: workbook._count.problems,
+      },
+      solvedCountByMe,
+    };
   }
 
   async create(actor: AuthenticatedUser | undefined, dto: CreateWorkbookDto) {
@@ -175,7 +319,6 @@ export class WorkbooksService {
 
     const workbook = await this.prisma.workbook.create({
       data: {
-        slug: dto.slug,
         title: dto.title,
         description: dto.description,
         visibility: dto.visibility,
@@ -195,7 +338,7 @@ export class WorkbooksService {
   }
 
   async update(
-    slug: string,
+    publicId: number,
     actor: AuthenticatedUser | undefined,
     dto: UpdateWorkbookDto,
   ) {
@@ -204,9 +347,10 @@ export class WorkbooksService {
     }
 
     const workbook = await this.prisma.workbook.findUnique({
-      where: { slug },
+      where: { publicId },
       select: {
         id: true,
+        publicId: true,
         ownerId: true,
       },
     });
@@ -266,15 +410,16 @@ export class WorkbooksService {
     return { workbook: serializeWorkbook(updated) };
   }
 
-  async delete(slug: string, actor: AuthenticatedUser | undefined) {
+  async delete(publicId: number, actor: AuthenticatedUser | undefined) {
     if (!actor) {
       throw new UnauthorizedException('Authentication is required.');
     }
 
     const workbook = await this.prisma.workbook.findUnique({
-      where: { slug },
+      where: { publicId },
       select: {
         id: true,
+        publicId: true,
         ownerId: true,
       },
     });
@@ -297,6 +442,140 @@ export class WorkbooksService {
     });
 
     return { deleted: true };
+  }
+
+  async like(publicId: number, actor: AuthenticatedUser | undefined) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const workbook = await this.prisma.workbook.findUnique({
+      where: { publicId },
+      select: {
+        id: true,
+        publicId: true,
+        ownerId: true,
+        visibility: true,
+        likeCount: true,
+      },
+    });
+
+    if (!workbook) {
+      throw new NotFoundException('Workbook does not exist.');
+    }
+
+    const canView =
+      workbook.visibility === WorkbookVisibility.PUBLIC ||
+      workbook.ownerId === actor.sub ||
+      actor.role === UserRole.ADMIN ||
+      actor.role === UserRole.MODERATOR;
+
+    if (!canView) {
+      throw new NotFoundException('Workbook does not exist.');
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.workbookLike.findUnique({
+        where: {
+          workbookId_userId: {
+            workbookId: workbook.id,
+            userId: actor.sub,
+          },
+        },
+      });
+
+      if (!existing) {
+        await tx.workbookLike.create({
+          data: {
+            workbookId: workbook.id,
+            userId: actor.sub,
+          },
+        });
+      }
+
+      const updated = existing
+        ? workbook
+        : await tx.workbook.update({
+            where: { id: workbook.id },
+            data: {
+              likeCount: {
+                increment: 1,
+              },
+            },
+            select: {
+              likeCount: true,
+            },
+          });
+
+      return {
+        likedByMe: true,
+        likeCount: updated.likeCount,
+      };
+    });
+
+    return result;
+  }
+
+  async unlike(publicId: number, actor: AuthenticatedUser | undefined) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const workbook = await this.prisma.workbook.findUnique({
+      where: { publicId },
+      select: {
+        id: true,
+        publicId: true,
+        likeCount: true,
+      },
+    });
+
+    if (!workbook) {
+      throw new NotFoundException('Workbook does not exist.');
+    }
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.workbookLike.findUnique({
+        where: {
+          workbookId_userId: {
+            workbookId: workbook.id,
+            userId: actor.sub,
+          },
+        },
+      });
+
+      if (existing) {
+        await tx.workbookLike.delete({
+          where: {
+            workbookId_userId: {
+              workbookId: workbook.id,
+              userId: actor.sub,
+            },
+          },
+        });
+      }
+
+      const updated = existing
+        ? await tx.workbook.update({
+            where: { id: workbook.id },
+            data: {
+              likeCount: {
+                decrement: workbook.likeCount > 0 ? 1 : 0,
+              },
+            },
+            select: {
+              likeCount: true,
+            },
+          })
+        : workbook;
+
+      return {
+        likedByMe: false,
+        likeCount: updated.likeCount,
+      };
+    });
+
+    return result;
   }
 
   private async loadProblemMap(problemNumbers: number[]) {
@@ -338,14 +617,21 @@ export class WorkbooksController {
 
   @Public()
   @Get()
-  async list(@Query() query: Record<string, string | undefined>) {
-    return this.workbooksService.list(query);
+  async list(
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.workbooksService.list(query, user);
   }
 
   @Public()
-  @Get(':slug')
-  async detail(@Param('slug') slug: string) {
-    return this.workbooksService.detail(slug);
+  @Get(':id')
+  async detail(
+    @Param('id') id: string,
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.workbooksService.detail(parseWorkbookPublicId(id), query, user);
   }
 
   @Post()
@@ -356,21 +642,37 @@ export class WorkbooksController {
     return this.workbooksService.create(user, dto);
   }
 
-  @Patch(':slug')
+  @Post(':id/like')
+  async like(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.workbooksService.like(parseWorkbookPublicId(id), user);
+  }
+
+  @Delete(':id/like')
+  async unlike(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.workbooksService.unlike(parseWorkbookPublicId(id), user);
+  }
+
+  @Patch(':id')
   async update(
-    @Param('slug') slug: string,
+    @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Body() dto: UpdateWorkbookDto,
   ) {
-    return this.workbooksService.update(slug, user, dto);
+    return this.workbooksService.update(parseWorkbookPublicId(id), user, dto);
   }
 
-  @Delete(':slug')
+  @Delete(':id')
   async delete(
-    @Param('slug') slug: string,
+    @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
-    return this.workbooksService.delete(slug, user);
+    return this.workbooksService.delete(parseWorkbookPublicId(id), user);
   }
 }
 
@@ -411,7 +713,7 @@ const workbookDetailInclude = {
 
 function serializeWorkbook(workbook: {
   id: string;
-  slug: string;
+  publicId: number;
   title: string;
   description: string | null;
   visibility: WorkbookVisibility;
@@ -424,7 +726,6 @@ function serializeWorkbook(workbook: {
     displayName: string;
   };
   group?: {
-    slug: string;
     name: string;
   } | null;
   problems?: Array<{
@@ -435,15 +736,18 @@ function serializeWorkbook(workbook: {
       difficulty: number;
       acceptedCount: number;
       submissionCount: number;
+      submissions?: Array<{ id: string }>;
     };
+  }>;
+  likes?: Array<{
+    userId: string;
   }>;
   _count?: {
     problems: number;
   };
 }) {
   return {
-    id: workbook.id,
-    slug: workbook.slug,
+    id: workbook.publicId,
     title: workbook.title,
     description: workbook.description,
     visibility: workbook.visibility,
@@ -453,15 +757,45 @@ function serializeWorkbook(workbook: {
     updatedAt: workbook.updatedAt,
     owner: workbook.owner,
     group: workbook.group ?? null,
+    likedByMe: !!workbook.likes?.length,
     problems:
       workbook.problems?.map((item) => ({
         order: item.order,
         problem: {
           ...item.problem,
           ...getProblemScoring(item.problem.difficulty),
+          isSolvedByMe: !!item.problem.submissions?.length,
         },
       })) ?? [],
   };
+}
+
+function parseWorkbookPublicId(value: string) {
+  const publicId = Number(value);
+
+  if (!Number.isInteger(publicId) || publicId <= 0) {
+    throw new NotFoundException('Workbook does not exist.');
+  }
+
+  return publicId;
+}
+
+function parseWorkbookSort(
+  sort: string | undefined,
+): Prisma.WorkbookOrderByWithRelationInput | Prisma.WorkbookOrderByWithRelationInput[] {
+  switch (sort) {
+    case 'newest':
+      return [{ createdAt: 'desc' }, { updatedAt: 'desc' }];
+    case 'likes_desc':
+      return [{ likeCount: 'desc' }, { updatedAt: 'desc' }];
+    case 'problems_desc':
+      return [{ problems: { _count: 'desc' } }, { updatedAt: 'desc' }];
+    case 'title_asc':
+      return [{ title: 'asc' }];
+    case 'updated':
+    default:
+      return [{ updatedAt: 'desc' }];
+  }
 }
 
 function requireProblemId(problemMap: Map<number, string>, problemNumber: number) {

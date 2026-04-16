@@ -8,12 +8,44 @@ const { formatRelativeDate } = useUi()
 
 await fetchMe()
 
-const { data } = await useAsyncData('board-page-posts', () => useApi<any>('/posts?pageSize=100'))
-
 const activeTab = ref<'all' | 'general' | 'problem' | 'qna' | 'tips'>('all')
 const search = ref('')
 const page = ref(1)
-const itemsPerPage = 15
+const pageSize = 15
+
+watch([activeTab, search], () => {
+  page.value = 1
+})
+
+const queryString = computed(() => {
+  const params = new URLSearchParams({
+    page: String(page.value),
+    pageSize: String(pageSize),
+  })
+
+  if (search.value.trim()) {
+    params.set('search', search.value.trim())
+  }
+
+  if (activeTab.value !== 'all') {
+    params.set('kind', activeTab.value)
+  }
+
+  return params.toString()
+})
+
+const { data, refresh } = await useAsyncData(
+  () => `board-page-posts-${queryString.value}`,
+  () => useApi<any>(`/posts?${queryString.value}`),
+  { watch: [queryString] },
+)
+
+const boardLabels: Record<'general' | 'problem' | 'qna' | 'tips', string> = {
+  general: '자유',
+  problem: '문제 토론',
+  qna: '질문/도움',
+  tips: '공지/팁',
+}
 
 function getBoardType(post: any) {
   const slug = String(post.board?.slug || '').toLowerCase()
@@ -25,43 +57,21 @@ function getBoardType(post: any) {
   return 'general'
 }
 
-const boardLabels: Record<'general' | 'problem' | 'qna' | 'tips', string> = {
-  general: '자유',
-  problem: '문제 토론',
-  qna: '질문/답변',
-  tips: '공지/팁',
-}
-
 const posts = computed(() =>
   (data.value?.items ?? []).map((post: any) => ({
     ...post,
     boardType: getBoardType(post),
   })),
 )
+const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
 
-const filteredPosts = computed(() => {
-  const keyword = search.value.trim().toLowerCase()
-  return posts.value.filter((post: any) => {
-    const matchesTab = activeTab.value === 'all' || post.boardType === activeTab.value
-    const matchesSearch =
-      !keyword ||
-      post.title.toLowerCase().includes(keyword) ||
-      post.author.displayName.toLowerCase().includes(keyword) ||
-      post.author.handle.toLowerCase().includes(keyword) ||
-      (post.problem?.title || '').toLowerCase().includes(keyword)
-    return matchesTab && matchesSearch
-  })
-})
-
-const total = computed(() => filteredPosts.value.length)
-const paginatedPosts = computed(() => {
-  const start = (page.value - 1) * itemsPerPage
-  return filteredPosts.value.slice(start, start + itemsPerPage)
-})
-
-watch([activeTab, search], () => {
-  page.value = 1
-})
+const tabs = [
+  { key: 'all', label: '전체' },
+  { key: 'general', label: '자유' },
+  { key: 'problem', label: '문제' },
+  { key: 'qna', label: '질문' },
+  { key: 'tips', label: '공지/팁' },
+] as const
 </script>
 
 <template>
@@ -72,7 +82,7 @@ watch([activeTab, search], () => {
       <div class="page-header-responsive">
         <div>
           <h1 class="mb-2 text-3xl font-bold">게시판</h1>
-          <p class="text-muted-foreground">문제 토론과 질문, 공지를 확인하세요.</p>
+          <p class="text-muted-foreground">문제 토론과 질문, 공지를 확인할 수 있습니다.</p>
         </div>
         <NuxtLink
           v-if="user"
@@ -87,32 +97,30 @@ watch([activeTab, search], () => {
       <div class="mb-6 flex flex-col gap-4 sm:flex-row">
         <div class="ui-tabs-list">
           <button
-            v-for="tab in ['all', 'general', 'problem', 'qna', 'tips']"
-            :key="tab"
+            v-for="tab in tabs"
+            :key="tab.key"
             type="button"
-            :class="['ui-tabs-trigger', activeTab === tab ? 'ui-tabs-trigger-active' : '']"
-            @click="activeTab = tab as typeof activeTab"
+            :class="['ui-tabs-trigger', activeTab === tab.key ? 'ui-tabs-trigger-active' : '']"
+            @click="activeTab = tab.key"
           >
-            {{
-              tab === 'all'
-                ? '전체'
-                : tab === 'general'
-                  ? '자유'
-                  : tab === 'problem'
-                    ? '문제'
-                    : tab === 'qna'
-                      ? '질문'
-                      : '공지/팁'
-            }}
+            {{ tab.label }}
           </button>
         </div>
 
-        <div class="relative flex-1 sm:max-w-md">
-          <input v-model="search" type="search" placeholder="게시글 검색..." class="ui-input" />
+        <div class="flex flex-1 gap-2 sm:max-w-xl">
+          <input
+            v-model="search"
+            type="search"
+            placeholder="게시글 검색"
+            class="ui-input"
+          />
+          <button type="button" class="ui-button ui-button-outline ui-button-size-default" @click="refresh()">
+            새로고침
+          </button>
         </div>
       </div>
 
-      <div v-if="paginatedPosts.length === 0" class="border border-border py-12 text-center text-muted-foreground">
+      <div v-if="posts.length === 0" class="border border-border py-12 text-center text-muted-foreground">
         게시글이 없습니다.
       </div>
 
@@ -128,7 +136,7 @@ watch([activeTab, search], () => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="post in paginatedPosts" :key="post.id" class="border-b transition-colors hover:bg-muted/50">
+            <tr v-for="post in posts" :key="post.id" class="border-b transition-colors hover:bg-muted/50">
               <td class="p-4 align-middle">
                 <span class="ui-badge ui-badge-secondary text-xs">
                   {{ boardLabels[post.boardType] }}
@@ -140,7 +148,7 @@ watch([activeTab, search], () => {
                 </NuxtLink>
                 <div class="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
                   <span>게시판 {{ post.board.title }}</span>
-                  <span v-if="post.problem">· 문제 #{{ post.problem.number }} {{ post.problem.title }}</span>
+                  <span v-if="post.problem">문제 #{{ post.problem.number }} {{ post.problem.title }}</span>
                 </div>
               </td>
               <td class="hidden p-4 align-middle md:table-cell">
@@ -168,7 +176,11 @@ watch([activeTab, search], () => {
         </table>
       </div>
 
-      <PaginationControls v-model:page="page" :page-size="itemsPerPage" :total="total" />
+      <PaginationControls
+        v-model:page="page"
+        :page-size="pagination.pageSize"
+        :total="pagination.total"
+      />
     </main>
   </div>
 </template>

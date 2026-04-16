@@ -26,128 +26,93 @@ const {
 
 await fetchMe()
 
-async function fetchAllSubmissions(handle: string) {
-  const first = await useApi<any>(`/submissions?handle=${handle}&pageSize=50&page=1`)
-  const totalPages = Math.max(1, Math.ceil((first.pagination?.total ?? 0) / 50))
+const handle = computed(() => String(route.params.handle))
 
-  if (totalPages === 1) {
-    return first.items ?? []
-  }
+const solvedPage = ref(1)
+const attemptedPage = ref(1)
+const submissionsPage = ref(1)
+const workbooksPage = ref(1)
+const postsPage = ref(1)
 
-  const rest = await Promise.all(
-    Array.from({ length: totalPages - 1 }, (_, index) =>
-      useApi<any>(`/submissions?handle=${handle}&pageSize=50&page=${index + 2}`),
-    ),
-  )
-
-  return [first, ...rest].flatMap((entry) => entry.items ?? [])
-}
+watch(handle, () => {
+  solvedPage.value = 1
+  attemptedPage.value = 1
+  submissionsPage.value = 1
+  workbooksPage.value = 1
+  postsPage.value = 1
+})
 
 const profileBundle = await useAsyncData(
-  () => `profile-page-${String(route.params.handle)}`,
+  () =>
+    `profile-page-${handle.value}-${solvedPage.value}-${attemptedPage.value}-${submissionsPage.value}-${workbooksPage.value}-${postsPage.value}`,
   async () => {
-    const handle = String(route.params.handle)
-    const [profile, problems, rankings, workbooks, posts, submissions] = await Promise.all([
-      useApi<any>(`/users/profile/${handle}`),
-      useApi<any>('/problems?pageSize=100'),
-      useApi<any>('/rankings/users'),
-      useApi<any>('/workbooks'),
-      useApi<any>('/posts?pageSize=100'),
-      fetchAllSubmissions(handle),
+    const [profile, stats, ranking, solved, attempted, submissions, workbooks, posts] = await Promise.all([
+      useApi<any>(`/users/profile/${handle.value}`),
+      useApi<any>(`/users/profile/${handle.value}/stats`),
+      useApi<any>(`/rankings/users?page=1&pageSize=1&currentHandle=${encodeURIComponent(handle.value)}`),
+      useApi<any>(`/problems?solvedByHandle=${encodeURIComponent(handle.value)}&page=${solvedPage.value}&pageSize=24`),
+      useApi<any>(`/problems?attemptedByHandle=${encodeURIComponent(handle.value)}&page=${attemptedPage.value}&pageSize=24`),
+      useApi<any>(`/submissions?handle=${encodeURIComponent(handle.value)}&page=${submissionsPage.value}&pageSize=10`),
+      useApi<any>(`/workbooks?ownerHandle=${encodeURIComponent(handle.value)}&page=${workbooksPage.value}&pageSize=6`),
+      useApi<any>(`/posts?authorHandle=${encodeURIComponent(handle.value)}&page=${postsPage.value}&pageSize=10`),
     ])
 
     return {
       user: profile.user,
-      problems: problems.items ?? [],
-      rankings: rankings.items ?? [],
-      workbooks: workbooks.items ?? [],
-      posts: posts.items ?? [],
+      stats: stats.stats,
+      ranking: ranking.current,
+      solved,
+      attempted,
       submissions,
+      workbooks,
+      posts,
     }
+  },
+  {
+    watch: [handle, solvedPage, attemptedPage, submissionsPage, workbooksPage, postsPage],
   },
 )
 
 const profileUser = computed(() => profileBundle.data.value?.user)
-const problems = computed(() => profileBundle.data.value?.problems ?? [])
-const rankings = computed(() => profileBundle.data.value?.rankings ?? [])
-const userSubmissions = computed(() => profileBundle.data.value?.submissions ?? [])
-const userWorkbooks = computed(() =>
-  (profileBundle.data.value?.workbooks ?? []).filter(
-    (workbook: any) => workbook.owner.handle === route.params.handle,
-  ),
-)
-const userPosts = computed(() =>
-  (profileBundle.data.value?.posts ?? []).filter(
-    (post: any) => post.author.handle === route.params.handle,
-  ),
-)
-
-const isOwnProfile = computed(() => user.value?.handle === route.params.handle)
-const rankedEntry = computed(() =>
-  rankings.value.find((entry: any) => entry.handle === route.params.handle),
+const rankedEntry = computed(() => profileBundle.data.value?.ranking ?? null)
+const submissionStats = computed(
+  () =>
+    profileBundle.data.value?.stats ?? {
+      total: 0,
+      accepted: 0,
+      wrong: 0,
+      timeLimitExceeded: 0,
+      memoryLimitExceeded: 0,
+      outputLimitExceeded: 0,
+      runtimeError: 0,
+      compileError: 0,
+      contributions: [],
+    },
 )
 
-const submissionStats = computed(() => {
-  const stats = {
-    total: userSubmissions.value.length,
-    accepted: 0,
-    wrong: 0,
-    timeLimitExceeded: 0,
-    memoryLimitExceeded: 0,
-    outputLimitExceeded: 0,
-    runtimeError: 0,
-    compileError: 0,
-  }
+const solvedProblems = computed(() => profileBundle.data.value?.solved?.items ?? [])
+const attemptedProblems = computed(() => profileBundle.data.value?.attempted?.items ?? [])
+const userSubmissions = computed(() => profileBundle.data.value?.submissions?.items ?? [])
+const userWorkbooks = computed(() => profileBundle.data.value?.workbooks?.items ?? [])
+const userPosts = computed(() => profileBundle.data.value?.posts?.items ?? [])
 
-  for (const submission of userSubmissions.value) {
-    switch (submission.verdict) {
-      case 'ACCEPTED':
-        stats.accepted += 1
-        break
-      case 'WRONG_ANSWER':
-        stats.wrong += 1
-        break
-      case 'TIME_LIMIT_EXCEEDED':
-        stats.timeLimitExceeded += 1
-        break
-      case 'MEMORY_LIMIT_EXCEEDED':
-        stats.memoryLimitExceeded += 1
-        break
-      case 'OUTPUT_LIMIT_EXCEEDED':
-        stats.outputLimitExceeded += 1
-        break
-      case 'RUNTIME_ERROR':
-        stats.runtimeError += 1
-        break
-      case 'COMPILATION_ERROR':
-        stats.compileError += 1
-        break
-    }
-  }
+const solvedPagination = computed(
+  () => profileBundle.data.value?.solved?.pagination ?? { page: 1, pageSize: 24, total: 0 },
+)
+const attemptedPagination = computed(
+  () => profileBundle.data.value?.attempted?.pagination ?? { page: 1, pageSize: 24, total: 0 },
+)
+const submissionsPagination = computed(
+  () => profileBundle.data.value?.submissions?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+)
+const workbooksPagination = computed(
+  () => profileBundle.data.value?.workbooks?.pagination ?? { page: 1, pageSize: 6, total: 0 },
+)
+const postsPagination = computed(
+  () => profileBundle.data.value?.posts?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+)
 
-  return stats
-})
-
-const solvedProblems = computed(() => {
-  const solved = new Set(
-    userSubmissions.value
-      .filter((submission: any) => submission.verdict === 'ACCEPTED')
-      .map((submission: any) => submission.problem.number),
-  )
-  return problems.value.filter((problem: any) => solved.has(problem.number))
-})
-
-const attemptedProblems = computed(() => {
-  const solved = new Set(solvedProblems.value.map((problem: any) => problem.number))
-  const attempted = new Set(
-    userSubmissions.value
-      .filter((submission: any) => submission.verdict !== 'ACCEPTED')
-      .map((submission: any) => submission.problem.number),
-  )
-  solved.forEach((problemNumber) => attempted.delete(problemNumber))
-  return problems.value.filter((problem: any) => attempted.has(problem.number))
-})
-
+const isOwnProfile = computed(() => user.value?.handle === handle.value)
 const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
 </script>
 
@@ -169,9 +134,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             <div>
               <h1 class="mb-2 text-2xl font-bold">{{ profileUser.displayName }}</h1>
               <div class="flex flex-wrap items-center gap-2">
-                <span
-                  :class="['ui-badge ui-badge-outline', getTierClass(rankedEntry?.userTier ?? 'Bronze')]"
-                >
+                <span :class="['ui-badge ui-badge-outline', getTierClass(rankedEntry?.userTier ?? 'Bronze')]">
                   <Trophy class="mr-1 h-3 w-3" />
                   {{ rankedEntry?.userTier ?? 'Bronze' }}
                 </span>
@@ -188,8 +151,8 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
           </div>
 
           <div class="mb-4 border border-border p-4">
-            <div class="mb-2 text-sm font-medium">내 소개</div>
-            <p v-if="profileUser.bio" class="text-sm text-muted-foreground whitespace-pre-line">
+            <div class="mb-2 text-sm font-medium">자기소개</div>
+            <p v-if="profileUser.bio" class="whitespace-pre-line text-sm text-muted-foreground">
               {{ profileUser.bio }}
             </p>
             <p v-else class="text-sm text-muted-foreground">아직 작성한 소개가 없습니다.</p>
@@ -213,7 +176,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
       </div>
 
       <div class="mb-8">
-        <ContributionGraph :submissions="userSubmissions" />
+        <ContributionGraph :contributions="submissionStats.contributions" />
       </div>
 
       <div class="mb-8 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-6">
@@ -228,23 +191,23 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
         </div>
         <div class="ui-card">
           <div class="ui-card-header p-4 pb-2">
-            <div class="ui-card-description text-xs">푼 문제</div>
+            <div class="ui-card-description text-xs">해결 문제</div>
             <div class="ui-card-title flex items-center gap-1 text-xl">
               <Target class="h-4 w-4 text-green-500" />
-              {{ solvedProblems.length }}
+              {{ solvedPagination.total }}
             </div>
           </div>
         </div>
         <div class="ui-card">
           <div class="ui-card-header p-4 pb-2">
-            <div class="ui-card-description text-xs">제출 수</div>
+            <div class="ui-card-description text-xs">총 제출</div>
             <div class="ui-card-title text-xl">{{ submissionStats.total }}</div>
           </div>
         </div>
         <div class="ui-card">
           <div class="ui-card-header p-4 pb-2">
             <div class="ui-card-description text-xs">문제집</div>
-            <div class="ui-card-title text-xl">{{ userWorkbooks.length }}</div>
+            <div class="ui-card-title text-xl">{{ workbooksPagination.total }}</div>
           </div>
         </div>
         <div class="ui-card">
@@ -317,7 +280,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
           <div class="ui-card-header pb-2">
             <div class="ui-card-title flex items-center gap-2 text-base">
               <CheckCircle class="h-4 w-4 text-green-500" />
-              해결한 문제 ({{ solvedProblems.length }})
+              해결한 문제 ({{ solvedPagination.total }})
             </div>
           </div>
           <div class="ui-card-content">
@@ -332,13 +295,19 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
                 #{{ problem.number }}
               </NuxtLink>
             </div>
+            <PaginationControls
+              v-model:page="solvedPage"
+              :page-size="solvedPagination.pageSize"
+              :total="solvedPagination.total"
+            />
           </div>
         </div>
+
         <div class="ui-card">
           <div class="ui-card-header pb-2">
             <div class="ui-card-title flex items-center gap-2 text-base">
               <XCircle class="h-4 w-4 text-red-500" />
-              시도했지만 못 푼 문제 ({{ attemptedProblems.length }})
+              시도했지만 못 푼 문제 ({{ attemptedPagination.total }})
             </div>
           </div>
           <div class="ui-card-content">
@@ -353,6 +322,11 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
                 #{{ problem.number }}
               </NuxtLink>
             </div>
+            <PaginationControls
+              v-model:page="attemptedPage"
+              :page-size="attemptedPagination.pageSize"
+              :total="attemptedPagination.total"
+            />
           </div>
         </div>
       </div>
@@ -387,7 +361,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
         <div v-if="userSubmissions.length === 0" class="ui-empty">아직 제출 기록이 없습니다.</div>
         <div v-else class="divide-y divide-border border border-border">
           <div
-            v-for="submission in userSubmissions.slice(0, 10)"
+            v-for="submission in userSubmissions"
             :key="submission.id"
             class="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between"
           >
@@ -399,36 +373,41 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             </div>
             <div class="flex flex-wrap items-center gap-2 sm:gap-4">
               <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(submission.languageKey) }}</span>
-              <span
-                :class="[
-                  'ui-badge ui-badge-outline',
-                  getVerdictClass(submission.status, submission.verdict),
-                ]"
-              >
+              <span :class="['ui-badge ui-badge-outline', getVerdictClass(submission.status, submission.verdict)]">
                 {{ getVerdictLabel(submission.status, submission.verdict) }}
               </span>
             </div>
           </div>
         </div>
+        <PaginationControls
+          v-model:page="submissionsPage"
+          :page-size="submissionsPagination.pageSize"
+          :total="submissionsPagination.total"
+        />
       </div>
 
       <div v-else-if="activeTab === 'workbooks'">
         <div v-if="userWorkbooks.length === 0" class="ui-empty">생성한 문제집이 없습니다.</div>
         <div v-else class="grid gap-4 sm:grid-cols-2">
-          <NuxtLink v-for="workbook in userWorkbooks" :key="workbook.slug" :to="`/workbooks/${workbook.slug}`">
+          <NuxtLink v-for="workbook in userWorkbooks" :key="workbook.id" :to="`/workbooks/${workbook.id}`">
             <div class="ui-card h-full transition-colors hover:border-foreground/20">
               <div class="ui-card-header">
                 <div class="ui-card-title text-lg">{{ workbook.title }}</div>
                 <div class="ui-card-description line-clamp-2">
-                  {{ workbook.description || '설명이 아직 없습니다.' }}
+                  {{ workbook.description || '설명이 없습니다.' }}
                 </div>
               </div>
               <div class="ui-card-content">
-                <div class="text-sm text-muted-foreground">{{ workbook.problemCount }}개 문제</div>
+                <div class="text-sm text-muted-foreground">{{ workbook.problemCount }}문제</div>
               </div>
             </div>
           </NuxtLink>
         </div>
+        <PaginationControls
+          v-model:page="workbooksPage"
+          :page-size="workbooksPagination.pageSize"
+          :total="workbooksPagination.total"
+        />
       </div>
 
       <div v-else>
@@ -446,6 +425,11 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             </div>
           </NuxtLink>
         </div>
+        <PaginationControls
+          v-model:page="postsPage"
+          :page-size="postsPagination.pageSize"
+          :total="postsPagination.total"
+        />
       </div>
     </main>
 

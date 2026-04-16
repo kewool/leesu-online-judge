@@ -165,6 +165,65 @@ export class UsersService {
     return { user: serializePublicUser(user) };
   }
 
+  async getProfileStats(handle: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { handle },
+      select: {
+        id: true,
+        submissionCount: true,
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    const [verdictGroups, contributionRows] = await Promise.all([
+      this.prisma.submission.groupBy({
+        by: ['verdict'],
+        where: {
+          userId: user.id,
+        },
+        _count: {
+          _all: true,
+        },
+      }),
+      this.prisma.$queryRaw<Array<{ date: Date; count: number | bigint }>>(
+        Prisma.sql`
+          SELECT
+            DATE_TRUNC('day', "submittedAt")::date AS "date",
+            COUNT(*)::int AS "count"
+          FROM "Submission"
+          WHERE "userId" = ${user.id}
+            AND "submittedAt" >= (CURRENT_DATE - INTERVAL '364 days')
+          GROUP BY 1
+          ORDER BY 1 ASC
+        `,
+      ),
+    ]);
+
+    const verdictCounts = new Map(
+      verdictGroups.map((entry) => [entry.verdict, entry._count._all]),
+    );
+
+    return {
+      stats: {
+        total: user.submissionCount,
+        accepted: verdictCounts.get('ACCEPTED') ?? 0,
+        wrong: verdictCounts.get('WRONG_ANSWER') ?? 0,
+        timeLimitExceeded: verdictCounts.get('TIME_LIMIT_EXCEEDED') ?? 0,
+        memoryLimitExceeded: verdictCounts.get('MEMORY_LIMIT_EXCEEDED') ?? 0,
+        outputLimitExceeded: verdictCounts.get('OUTPUT_LIMIT_EXCEEDED') ?? 0,
+        runtimeError: verdictCounts.get('RUNTIME_ERROR') ?? 0,
+        compileError: verdictCounts.get('COMPILATION_ERROR') ?? 0,
+        contributions: contributionRows.map((row) => ({
+          date: new Date(row.date).toISOString().split('T')[0],
+          count: Number(row.count),
+        })),
+      },
+    };
+  }
+
   async updateMe(userId: string, dto: UpdateProfileDto) {
     const user = await this.prisma.user.update({
       where: { id: userId },
@@ -753,6 +812,12 @@ export class UsersController {
   @Get('users/profile/:handle')
   async getProfile(@Param('handle') handle: string) {
     return this.usersService.getProfile(handle);
+  }
+
+  @Public()
+  @Get('users/profile/:handle/stats')
+  async getProfileStats(@Param('handle') handle: string) {
+    return this.usersService.getProfileStats(handle);
   }
 
   @Public()

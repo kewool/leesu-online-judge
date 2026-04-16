@@ -248,6 +248,11 @@ export class ProblemsService {
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim();
     const tag = query.tag?.trim();
+    const status = user ? query.status?.trim() : undefined;
+    const sort = query.sort?.trim();
+    const createdByHandle = query.createdByHandle?.trim();
+    const solvedByHandle = query.solvedByHandle?.trim();
+    const attemptedByHandle = query.attemptedByHandle?.trim();
     const minDifficulty = query.minDifficulty
       ? Number(query.minDifficulty)
       : undefined;
@@ -262,6 +267,65 @@ export class ProblemsService {
 
     const parsedNumber =
       search && /^\d+$/.test(search) ? Number(search) : undefined;
+
+    const andFilters: Prisma.ProblemWhereInput[] = [];
+
+    if (solvedByHandle) {
+      andFilters.push({
+        submissions: {
+          some: {
+            user: {
+              handle: solvedByHandle,
+            },
+            verdict: SubmissionVerdict.ACCEPTED,
+          },
+        },
+      });
+    } else if (attemptedByHandle) {
+      andFilters.push({
+        submissions: {
+          some: {
+            user: {
+              handle: attemptedByHandle,
+            },
+          },
+        },
+      });
+      andFilters.push({
+        NOT: {
+          submissions: {
+            some: {
+              user: {
+                handle: attemptedByHandle,
+              },
+              verdict: SubmissionVerdict.ACCEPTED,
+            },
+          },
+        },
+      });
+    }
+
+    if (user && status === 'solved') {
+      andFilters.push({
+        submissions: {
+          some: {
+            userId: user.sub,
+            verdict: SubmissionVerdict.ACCEPTED,
+          },
+        },
+      });
+    } else if (user && status === 'unsolved') {
+      andFilters.push({
+        NOT: {
+          submissions: {
+            some: {
+              userId: user.sub,
+              verdict: SubmissionVerdict.ACCEPTED,
+            },
+          },
+        },
+      });
+    }
 
     const where: Prisma.ProblemWhereInput = {
       createdById: onlyMine ? user?.sub : undefined,
@@ -288,6 +352,11 @@ export class ProblemsService {
               : []),
           ]
         : undefined,
+      createdBy: createdByHandle
+        ? {
+            handle: createdByHandle,
+          }
+        : undefined,
       difficulty:
         minDifficulty !== undefined || maxDifficulty !== undefined
           ? {
@@ -304,12 +373,13 @@ export class ProblemsService {
             },
           }
         : undefined,
+      AND: andFilters.length > 0 ? andFilters : undefined,
     };
 
     const [items, total] = await this.prisma.$transaction([
       this.prisma.problem.findMany({
         where,
-        orderBy: onlyMine ? [{ updatedAt: 'desc' }] : [{ number: 'asc' }],
+        orderBy: parseProblemSort(sort, onlyMine),
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: {
@@ -320,6 +390,20 @@ export class ProblemsService {
               displayName: true,
             },
           },
+          ...(user
+            ? {
+                submissions: {
+                  where: {
+                    userId: user.sub,
+                    verdict: SubmissionVerdict.ACCEPTED,
+                  },
+                  select: {
+                    id: true,
+                  },
+                  take: 1,
+                },
+              }
+            : {}),
           tags: {
             include: { tag: true },
           },
@@ -350,12 +434,62 @@ export class ProblemsService {
     };
   }
 
-  async listTags() {
-    const tags = await this.prisma.problemTag.findMany({
-      orderBy: { name: 'asc' },
-    });
+  async listTags(query: Record<string, string | undefined>) {
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
+    const search = query.search?.trim();
+    const sort = query.sort?.trim();
 
-    return { items: tags };
+    const where: Prisma.ProblemTagWhereInput = search
+      ? {
+          OR: [
+            {
+              slug: {
+                contains: search,
+                mode: 'insensitive',
+              },
+            },
+            {
+              name: {
+                contains: search,
+                mode: 'insensitive',
+              },
+            },
+          ],
+        }
+      : {};
+
+    const [tags, total] = await this.prisma.$transaction([
+      this.prisma.problemTag.findMany({
+        where,
+        include: {
+          _count: {
+            select: {
+              problems: true,
+            },
+          },
+        },
+        orderBy:
+          sort === 'popular'
+            ? [{ problems: { _count: 'desc' as const } }, { name: 'asc' as const }]
+            : [{ name: 'asc' as const }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.problemTag.count({ where }),
+    ]);
+
+    return {
+      items: tags.map((tag) => ({
+        ...tag,
+        problemCount: tag._count.problems,
+      })),
+      pagination: {
+        page,
+        pageSize,
+        total,
+      },
+    };
   }
 
   async create(actor: AuthenticatedUser | undefined, dto: UpsertProblemDto) {
@@ -1091,8 +1225,8 @@ export class ProblemsController {
 
   @Public()
   @Get('problem-tags')
-  async listTags() {
-    return this.problemsService.listTags();
+  async listTags(@Query() query: Record<string, string | undefined>) {
+    return this.problemsService.listTags(query);
   }
 
   @Post('problems')
@@ -1147,6 +1281,7 @@ function serializeProblem(
     createdAt: Date;
     updatedAt: Date;
     createdBy?: { id: string; handle: string; displayName: string } | null;
+    submissions?: Array<{ id: string }>;
     tags: Array<{ tag: { slug: string; name: string; color: string } }>;
   },
   user?: AuthenticatedUser,
@@ -1193,6 +1328,7 @@ function serializeProblem(
     createdAt: problem.createdAt,
     updatedAt: problem.updatedAt,
     createdBy: problem.createdBy,
+    isSolvedByMe: !!user && !!problem.submissions?.length,
     canEdit:
       !!user &&
       (problem.createdById === user.sub ||
@@ -1200,6 +1336,34 @@ function serializeProblem(
         user.role === UserRole.MODERATOR),
     tags: problem.tags.map(({ tag }) => tag),
   };
+}
+
+function parseProblemSort(
+  value: string | undefined,
+  onlyMine: boolean,
+): Prisma.ProblemOrderByWithRelationInput[] {
+  switch (value) {
+    case 'number_desc':
+      return [{ number: 'desc' }];
+    case 'newest':
+      return [{ createdAt: 'desc' }, { number: 'desc' }];
+    case 'updated':
+      return [{ updatedAt: 'desc' }, { number: 'desc' }];
+    case 'difficulty_asc':
+      return [{ difficulty: 'asc' }, { number: 'asc' }];
+    case 'difficulty_desc':
+      return [{ difficulty: 'desc' }, { number: 'asc' }];
+    case 'submissions_desc':
+      return [{ submissionCount: 'desc' }, { number: 'asc' }];
+    case 'accepted_desc':
+      return [{ acceptedCount: 'desc' }, { number: 'asc' }];
+    case 'title_asc':
+      return [{ title: 'asc' }, { number: 'asc' }];
+    case 'number_asc':
+      return [{ number: 'asc' }];
+    default:
+      return onlyMine ? [{ updatedAt: 'desc' }] : [{ number: 'asc' }];
+  }
 }
 
 function parseProblemNumber(value: string) {

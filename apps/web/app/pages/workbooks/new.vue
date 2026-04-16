@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Search } from 'lucide-vue-next'
+import { ArrowLeft, Search, X } from 'lucide-vue-next'
 
 definePageMeta({ title: '문제집 만들기' })
 
@@ -12,67 +12,87 @@ if (!user.value) {
   await navigateTo('/login')
 }
 
-const { data } = await useAsyncData('workbook-new-problems', () => useApi<any>('/problems?pageSize=100'))
-
-const problems = computed(() => data.value?.items ?? [])
-
 const form = reactive({
   title: '',
   description: '',
   visibility: 'PUBLIC',
-  selectedProblems: [] as number[],
+  selectedProblems: [] as Array<{ number: number; title: string; problemTier: string }>,
 })
 
 const search = ref('')
+const page = ref(1)
+const pageSize = 20
 const isSaving = ref(false)
 
-const filteredProblems = computed(() => {
-  const keyword = search.value.trim().toLowerCase()
-  if (!keyword) return problems.value
-
-  return problems.value.filter((problem: any) => {
-    return problem.title.toLowerCase().includes(keyword) || String(problem.number).includes(keyword)
-  })
+watch(search, () => {
+  page.value = 1
 })
 
-function toggleProblem(problemNumber: number) {
-  if (form.selectedProblems.includes(problemNumber)) {
-    form.selectedProblems = form.selectedProblems.filter((item) => item !== problemNumber)
-  } else {
-    form.selectedProblems = [...form.selectedProblems, problemNumber]
+const queryString = computed(() => {
+  const params = new URLSearchParams({
+    page: String(page.value),
+    pageSize: String(pageSize),
+  })
+
+  if (search.value.trim()) {
+    params.set('search', search.value.trim())
   }
+
+  return params.toString()
+})
+
+const { data: problemsData } = await useAsyncData(
+  () => `workbook-new-problems-${queryString.value}`,
+  () => useApi<any>(`/problems?${queryString.value}`),
+  { watch: [queryString] },
+)
+
+const searchResults = computed(() => problemsData.value?.items ?? [])
+const pagination = computed(() => problemsData.value?.pagination ?? { page: 1, pageSize, total: 0 })
+
+function hasProblem(problemNumber: number) {
+  return form.selectedProblems.some((item) => item.number === problemNumber)
 }
 
-function toSlug(value: string) {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9가-힣\s-]/g, '')
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '')
+function addProblem(problem: any) {
+  if (hasProblem(problem.number)) {
+    return
+  }
+
+  form.selectedProblems = [
+    ...form.selectedProblems,
+    {
+      number: problem.number,
+      title: problem.title,
+      problemTier: problem.problemTier,
+    },
+  ]
+}
+
+function removeProblem(problemNumber: number) {
+  form.selectedProblems = form.selectedProblems.filter((item) => item.number !== problemNumber)
 }
 
 async function handleSubmit() {
   if (!form.title.trim() || form.selectedProblems.length === 0) return
 
   isSaving.value = true
+
   try {
     const response = await useApi<any>('/workbooks', {
       method: 'POST',
       body: {
-        slug: toSlug(form.title),
         title: form.title,
         description: form.description,
         visibility: form.visibility,
-        problems: form.selectedProblems.map((problemNumber, index) => ({
-          problemNumber,
+        problems: form.selectedProblems.map((problem, index) => ({
+          problemNumber: problem.number,
           order: index + 1,
         })),
       },
     })
 
-    await navigateTo(`/workbooks/${response.workbook.slug}`)
+    await navigateTo(`/workbooks/${response.workbook.id}`)
   } finally {
     isSaving.value = false
   }
@@ -98,7 +118,6 @@ async function handleSubmit() {
         <div class="ui-card">
           <div class="ui-card-header">
             <div class="ui-card-title">문제집 정보</div>
-            <div class="ui-card-description">제목과 설명을 입력하세요.</div>
           </div>
           <div class="ui-card-content space-y-4">
             <div class="space-y-2">
@@ -107,7 +126,7 @@ async function handleSubmit() {
                 id="title"
                 v-model="form.title"
                 class="ui-input"
-                placeholder="예: 출력 연습 문제집"
+                placeholder="제목을 입력하세요"
                 required
               />
             </div>
@@ -118,14 +137,14 @@ async function handleSubmit() {
                 id="description"
                 v-model="form.description"
                 class="ui-textarea min-h-[80px]"
-                placeholder="문제집 설명을 입력하세요."
+                placeholder="문제집 설명을 입력하세요"
               />
             </div>
 
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <div class="text-sm font-medium">공개</div>
-                <p class="text-sm text-muted-foreground">모든 사용자가 이 문제집을 볼 수 있습니다.</p>
+                <p class="text-sm text-muted-foreground">공개로 두면 누구나 이 문제집을 볼 수 있습니다.</p>
               </div>
               <button
                 type="button"
@@ -147,36 +166,87 @@ async function handleSubmit() {
 
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">문제 선택</div>
-            <div class="ui-card-description">
-              문제집에 포함할 문제를 고르세요. ({{ form.selectedProblems.length }}개 선택)
+            <div class="ui-card-title">선택한 문제</div>
+            <div class="ui-card-description">{{ form.selectedProblems.length }}문제 선택됨</div>
+          </div>
+          <div class="ui-card-content">
+            <div v-if="form.selectedProblems.length === 0" class="text-sm text-muted-foreground">
+              아직 선택한 문제가 없습니다.
             </div>
+            <div v-else class="flex flex-col gap-2">
+              <div
+                v-for="problem in form.selectedProblems"
+                :key="problem.number"
+                class="flex items-center justify-between gap-3 border border-border p-3"
+              >
+                <div class="min-w-0">
+                  <div class="font-medium">#{{ problem.number }} {{ problem.title }}</div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]">
+                    {{ problem.problemTier }}
+                  </span>
+                  <button type="button" class="ui-button ui-button-ghost ui-button-size-sm" @click="removeProblem(problem.number)">
+                    <X class="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ui-card">
+          <div class="ui-card-header">
+            <div class="ui-card-title">문제 추가</div>
           </div>
           <div class="ui-card-content">
             <div class="relative mb-4">
               <Search class="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <input v-model="search" type="search" placeholder="문제 검색..." class="ui-input pl-10" />
+              <input v-model="search" type="search" placeholder="문제 검색" class="ui-input pl-10" />
             </div>
 
-            <div class="max-h-[400px] overflow-y-auto border border-border">
-              <label
-                v-for="problem in filteredProblems"
-                :key="problem.number"
-                class="flex cursor-pointer flex-wrap items-center gap-3 border-b border-border p-3 hover:bg-muted/50 sm:flex-nowrap"
-              >
-                <input
-                  type="checkbox"
-                  class="h-4 w-4"
-                  :checked="form.selectedProblems.includes(problem.number)"
-                  @change="toggleProblem(problem.number)"
-                />
-                <span class="w-12 font-mono text-sm text-muted-foreground">#{{ problem.number }}</span>
-                <span class="flex-1 font-medium">{{ problem.title }}</span>
-                <span :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]">
-                  {{ problem.problemTier }}
-                </span>
-              </label>
+            <div class="overflow-x-auto border border-border">
+              <table class="w-full caption-bottom text-sm">
+                <thead>
+                  <tr class="border-b">
+                    <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">번호</th>
+                    <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">제목</th>
+                    <th class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground">티어</th>
+                    <th class="h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground">추가</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="searchResults.length === 0">
+                    <td colspan="4" class="py-8 text-center text-muted-foreground">표시할 문제가 없습니다.</td>
+                  </tr>
+                  <tr v-for="problem in searchResults" :key="problem.number" class="border-b">
+                    <td class="p-4 align-middle font-mono text-sm">#{{ problem.number }}</td>
+                    <td class="p-4 align-middle">{{ problem.title }}</td>
+                    <td class="p-4 align-middle">
+                      <span :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]">
+                        {{ problem.problemTier }}
+                      </span>
+                    </td>
+                    <td class="p-4 text-right align-middle">
+                      <button
+                        type="button"
+                        class="ui-button ui-button-outline ui-button-size-sm"
+                        :disabled="hasProblem(problem.number)"
+                        @click="addProblem(problem)"
+                      >
+                        {{ hasProblem(problem.number) ? '추가됨' : '추가' }}
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
+
+            <PaginationControls
+              v-model:page="page"
+              :page-size="pagination.pageSize"
+              :total="pagination.total"
+            />
           </div>
         </div>
 

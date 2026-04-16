@@ -235,24 +235,36 @@ async function main() {
     },
   });
 
-  const workbook = await prisma.workbook.upsert({
-    where: { slug: 'starter-track' },
-    update: {
+  const existingWorkbook = await prisma.workbook.findFirst({
+    where: {
       title: 'Starter Track',
-      description: '출력과 기초 구현 문제를 모아 둔 입문 문제집입니다.',
-      visibility: WorkbookVisibility.PUBLIC,
       ownerId: admin.id,
-      groupId: group.id,
     },
-    create: {
-      slug: 'starter-track',
-      title: 'Starter Track',
-      description: '출력과 기초 구현 문제를 모아 둔 입문 문제집입니다.',
-      visibility: WorkbookVisibility.PUBLIC,
-      ownerId: admin.id,
-      groupId: group.id,
+    select: {
+      id: true,
     },
   });
+
+  const workbook = existingWorkbook
+    ? await prisma.workbook.update({
+        where: { id: existingWorkbook.id },
+        data: {
+          title: 'Starter Track',
+          description: '출력과 기초 구현 문제를 모아 둔 입문 문제집입니다.',
+          visibility: WorkbookVisibility.PUBLIC,
+          ownerId: admin.id,
+          groupId: group.id,
+        },
+      })
+    : await prisma.workbook.create({
+        data: {
+          title: 'Starter Track',
+          description: '출력과 기초 구현 문제를 모아 둔 입문 문제집입니다.',
+          visibility: WorkbookVisibility.PUBLIC,
+          ownerId: admin.id,
+          groupId: group.id,
+        },
+      });
 
   await prisma.workbookProblem.deleteMany({ where: { workbookId: workbook.id } });
   await prisma.workbookProblem.createMany({

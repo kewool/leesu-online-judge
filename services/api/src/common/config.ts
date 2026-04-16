@@ -37,6 +37,7 @@ const envSchema = z.object({
   S3_ACCESS_KEY: z.string().min(1),
   S3_SECRET_KEY: z.string().min(1),
   S3_BUCKET_PROBLEMS: z.string().min(1),
+  S3_BUCKET_SUBMISSIONS: z.string().min(1),
   S3_FORCE_PATH_STYLE: booleanFromEnv.default(true),
 });
 
@@ -70,6 +71,7 @@ export const apiConfig = {
     accessKey: parsed.S3_ACCESS_KEY,
     secretKey: parsed.S3_SECRET_KEY,
     problemsBucket: parsed.S3_BUCKET_PROBLEMS,
+    submissionsBucket: parsed.S3_BUCKET_SUBMISSIONS,
     forcePathStyle: parsed.S3_FORCE_PATH_STYLE,
   },
 };

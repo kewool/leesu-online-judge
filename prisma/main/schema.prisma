@@ -168,6 +168,7 @@ model User {
   groupMemberships GroupMember[]
   submissions      Submission[]
   workbooks        Workbook[]
+  likedWorkbooks   WorkbookLike[]
   contestHosts     Contest[]            @relation("ContestHost")
   participations   ContestParticipant[]
   auditLogs        AuditLog[]
@@ -393,7 +394,7 @@ model GroupMember {
 
 model Workbook {
   id          String             @id @default(cuid())
-  slug        String             @unique
+  publicId    Int                @unique @default(autoincrement())
   title       String
   description String?            @db.Text
   visibility  WorkbookVisibility @default(PUBLIC)
@@ -405,6 +406,7 @@ model Workbook {
   owner       User               @relation(fields: [ownerId], references: [id])
   group       Group?             @relation(fields: [groupId], references: [id])
   problems    WorkbookProblem[]
+  likes       WorkbookLike[]
 }
 
 model WorkbookProblem {
@@ -415,6 +417,17 @@ model WorkbookProblem {
   problem    Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
 
   @@id([workbookId, problemId])
+}
+
+model WorkbookLike {
+  workbookId String
+  userId     String
+  createdAt  DateTime @default(now())
+  workbook   Workbook @relation(fields: [workbookId], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([workbookId, userId])
+  @@index([userId, createdAt])
 }
 
 model Board {
@@ -482,10 +495,9 @@ model Submission {
   userId             String
   problemId          String
   contestId          String?
-  sourceCode         String             @db.Text
   sourceHash         String?            @db.VarChar(64)
   judgeFingerprint   String?            @db.VarChar(64)
-  sourceStorageKey   String?
+  sourceStorageKey   String
   languageKey        String
   status             SubmissionStatus   @default(QUEUED)
   verdict            SubmissionVerdict  @default(PENDING)

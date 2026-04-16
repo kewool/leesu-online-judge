@@ -46,6 +46,31 @@ type FinalizedCase = {
   compilerOutput?: string;
 };
 
+type LoadedSubmission = {
+  id: string;
+  userId: string;
+  problemId: string;
+  contestId: string | null;
+  sourceHash: string | null;
+  judgeFingerprint: string | null;
+  sourceStorageKey: string;
+  languageKey: string;
+  submittedAt: Date;
+  user: {
+    id: string;
+    role: UserRole;
+  };
+  problem: {
+    id: string;
+    number: number;
+    createdById: string;
+    bundleManifestKey: string;
+    timeLimitMs: number;
+    memoryLimitKb: number;
+  };
+  sourceCode: string;
+};
+
 @Injectable()
 export class JudgeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(JudgeService.name);
@@ -161,7 +186,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async processSubmissionJob(job: Job<SubmissionJobData>) {
-    const submission = await this.mainPrisma.submission.findUnique({
+    const storedSubmission = await this.mainPrisma.submission.findUnique({
       where: { id: job.data.submissionId },
       include: {
         user: true,
@@ -175,9 +200,18 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
-    if (!submission) {
+    if (!storedSubmission) {
       throw new NotFoundException('Submission does not exist.');
     }
+
+    const sourceCode = await this.getSubmissionSource(
+      storedSubmission.sourceStorageKey!,
+    );
+    const submission: LoadedSubmission = {
+      ...storedSubmission,
+      sourceStorageKey: storedSubmission.sourceStorageKey!,
+      sourceCode,
+    };
 
     if (!job.data.rejudgeTaskId) {
       const cachedSubmission = await this.findReusableSubmission(submission);
@@ -302,16 +336,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async runCases(
-    submission: Awaited<ReturnType<MainPrismaService['submission']['findUnique']>> & {
-      user: { id: string };
-      problem: {
-        id: string;
-        number: number;
-        bundleManifestKey: string;
-        timeLimitMs: number;
-        memoryLimitKb: number;
-      };
-    },
+    submission: LoadedSubmission,
     manifest: ProblemManifest,
     judgeBatchId: string,
   ): Promise<FinalizedCase[]> {
@@ -860,6 +885,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         Math.round((waiting / Math.max(active || 1, 1)) * 1000),
       ),
     ]);
+  }
+
+  private async getSubmissionSource(sourceStorageKey: string) {
+    return this.storage.getSubmissionText(sourceStorageKey);
   }
 }
 

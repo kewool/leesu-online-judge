@@ -8,48 +8,63 @@ const { getTierClass } = useUi()
 
 await fetchMe()
 
-const [{ data: problemRankingData }, { data: duelRankingData }] = await Promise.all([
-  useAsyncData('ranking-page-problems', () => useApi<any>('/rankings/users')),
-  useAsyncData('ranking-page-duels', () => useApi<any>('/rankings/duels')),
-])
-
 const rankingMode = ref<'problem' | 'duel'>('problem')
 const search = ref('')
 const page = ref(1)
-const itemsPerPage = 20
-
-const rankings = computed(() =>
-  rankingMode.value === 'problem'
-    ? problemRankingData.value?.items ?? []
-    : duelRankingData.value?.items ?? [],
-)
-
-const currentUserRank = computed(() =>
-  rankings.value.find((entry: any) => entry.handle === user.value?.handle),
-)
-
-const filteredRankings = computed(() => {
-  const keyword = search.value.trim().toLowerCase()
-  if (!keyword) {
-    return rankings.value
-  }
-
-  return rankings.value.filter((entry: any) => {
-    const displayName = String(entry.displayName ?? '').toLowerCase()
-    const handle = String(entry.handle ?? '').toLowerCase()
-    return displayName.includes(keyword) || handle.includes(keyword)
-  })
-})
-
-const total = computed(() => filteredRankings.value.length)
-const paginatedRankings = computed(() => {
-  const start = (page.value - 1) * itemsPerPage
-  return filteredRankings.value.slice(start, start + itemsPerPage)
-})
+const pageSize = 20
 
 watch([search, rankingMode], () => {
   page.value = 1
 })
+
+function buildQueryString(mode: 'problem' | 'duel') {
+  const params = new URLSearchParams({
+    page: String(page.value),
+    pageSize: String(pageSize),
+  })
+
+  if (search.value.trim()) {
+    params.set('search', search.value.trim())
+  }
+
+  if (user.value?.handle) {
+    params.set('currentHandle', user.value.handle)
+  }
+
+  return params.toString()
+}
+
+const problemQuery = computed(() => buildQueryString('problem'))
+const duelQuery = computed(() => buildQueryString('duel'))
+
+const [{ data: problemRankingData, refresh: refreshProblem }, { data: duelRankingData, refresh: refreshDuel }] =
+  await Promise.all([
+    useAsyncData(
+      () => `ranking-page-problems-${problemQuery.value}`,
+      () => useApi<any>(`/rankings/users?${problemQuery.value}`),
+      { watch: [problemQuery] },
+    ),
+    useAsyncData(
+      () => `ranking-page-duels-${duelQuery.value}`,
+      () => useApi<any>(`/rankings/duels?${duelQuery.value}`),
+      { watch: [duelQuery] },
+    ),
+  ])
+
+const activeData = computed(() =>
+  rankingMode.value === 'problem' ? problemRankingData.value : duelRankingData.value,
+)
+const rankings = computed(() => activeData.value?.items ?? [])
+const pagination = computed(() => activeData.value?.pagination ?? { page: 1, pageSize, total: 0 })
+const currentUserRank = computed(() => activeData.value?.current ?? null)
+
+function refreshCurrent() {
+  if (rankingMode.value === 'problem') {
+    return refreshProblem()
+  }
+
+  return refreshDuel()
+}
 </script>
 
 <template>
@@ -113,13 +128,16 @@ watch([search, rankingMode], () => {
         </div>
       </div>
 
-      <div class="relative mb-6 max-w-md">
+      <div class="mb-6 flex max-w-xl gap-2">
         <input
           v-model="search"
           type="search"
-          placeholder="사용자 검색..."
+          placeholder="사용자 검색"
           class="ui-input"
         />
+        <button type="button" class="ui-button ui-button-outline ui-button-size-default" @click="refreshCurrent()">
+          새로고침
+        </button>
       </div>
 
       <div class="overflow-x-auto border border-border">
@@ -144,13 +162,13 @@ watch([search, rankingMode], () => {
             </tr>
           </thead>
           <tbody>
-            <tr v-if="paginatedRankings.length === 0">
+            <tr v-if="rankings.length === 0">
               <td :colspan="rankingMode === 'duel' ? 6 : 5" class="py-8 text-center text-muted-foreground">
                 표시할 랭킹이 없습니다.
               </td>
             </tr>
             <tr
-              v-for="entry in paginatedRankings"
+              v-for="entry in rankings"
               :key="entry.handle"
               :class="['border-b transition-colors hover:bg-muted/50', entry.handle === user?.handle ? 'bg-muted/50' : '']"
             >
@@ -202,7 +220,11 @@ watch([search, rankingMode], () => {
         </table>
       </div>
 
-      <PaginationControls v-model:page="page" :page-size="itemsPerPage" :total="total" />
+      <PaginationControls
+        v-model:page="page"
+        :page-size="pagination.pageSize"
+        :total="pagination.total"
+      />
     </main>
   </div>
 </template>

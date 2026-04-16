@@ -194,6 +194,58 @@ export class BoardsService {
     const pageSize = Math.min(100, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim();
     const problemNumber = parseOptionalProblemNumber(query.problemNumber);
+    const authorHandle = query.authorHandle?.trim();
+    const kind = query.kind?.trim();
+
+    const qnaFilter = {
+      OR: [
+        {
+          board: {
+            slug: {
+              contains: 'qna',
+              mode: 'insensitive' as const,
+            },
+          },
+        },
+        {
+          board: {
+            title: {
+              contains: '질문',
+              mode: 'insensitive' as const,
+            },
+          },
+        },
+      ],
+    };
+
+    const tipsFilter = {
+      OR: [
+        {
+          board: {
+            slug: {
+              contains: 'tip',
+              mode: 'insensitive' as const,
+            },
+          },
+        },
+        {
+          board: {
+            slug: {
+              contains: 'announce',
+              mode: 'insensitive' as const,
+            },
+          },
+        },
+        {
+          board: {
+            title: {
+              contains: '공지',
+              mode: 'insensitive' as const,
+            },
+          },
+        },
+      ],
+    };
 
     const where = {
       board: query.boardSlug
@@ -204,6 +256,11 @@ export class BoardsService {
       problem: problemNumber
         ? {
             number: problemNumber,
+          }
+        : undefined,
+      author: authorHandle
+        ? {
+            handle: authorHandle,
           }
         : undefined,
       OR: search
@@ -232,6 +289,32 @@ export class BoardsService {
             },
           ]
         : undefined,
+      AND:
+        kind === 'problem'
+          ? [
+              {
+                problemId: {
+                  not: null,
+                },
+              },
+            ]
+          : kind === 'qna'
+            ? [qnaFilter]
+            : kind === 'tips'
+              ? [tipsFilter]
+              : kind === 'general'
+                ? [
+                    {
+                      problemId: null,
+                    },
+                    {
+                      NOT: qnaFilter,
+                    },
+                    {
+                      NOT: tipsFilter,
+                    },
+                  ]
+                : undefined,
     };
 
     const [items, total] = await this.prisma.$transaction([

@@ -41,6 +41,21 @@ export class StorageService {
     return JSON.parse(await this.getProblemText(key)) as T;
   }
 
+  async getSubmissionText(key: string): Promise<string> {
+    const response = await this.client.send(
+      new GetObjectCommand({
+        Bucket: orchestratorConfig.s3.submissionsBucket,
+        Key: key,
+      }),
+    );
+
+    if (!response.Body) {
+      throw new NotFoundException(`Object does not exist: ${key}`);
+    }
+
+    return response.Body.transformToString();
+  }
+
   async putSubmissionArtifact(
     key: string,
     body: string,

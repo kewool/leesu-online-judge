@@ -10,6 +10,7 @@ describe('AppController', () => {
     process.env.S3_ACCESS_KEY = 'test-access-key';
     process.env.S3_SECRET_KEY = 'test-secret-key';
     process.env.S3_BUCKET_PROBLEMS = 'test-problems';
+    process.env.S3_BUCKET_SUBMISSIONS = 'test-submissions';
 
     const { AppController } = require('./app.controller') as typeof import('./app.controller');
     const controller = new AppController();

@@ -3,42 +3,45 @@ definePageMeta({ title: '제출 현황' })
 
 const { getLanguageLabel, getVerdictClass, getVerdictLabel, formatDateTime } = useUi()
 
-const { data, refresh } = await useAsyncData('submissions-page', () =>
-  useApi<any>('/submissions?pageSize=100'),
-)
-
 const search = ref('')
 const statusFilter = ref('all')
 const languageFilter = ref('all')
 const page = ref(1)
-const itemsPerPage = 20
-
-const submissions = computed(() => data.value?.items ?? [])
-const filteredSubmissions = computed(() => {
-  const keyword = search.value.trim().toLowerCase()
-
-  return submissions.value.filter((submission: any) => {
-    const matchesSearch =
-      !keyword ||
-      submission.problem.title.toLowerCase().includes(keyword) ||
-      submission.user.displayName.toLowerCase().includes(keyword) ||
-      submission.user.handle.toLowerCase().includes(keyword)
-
-    const matchesStatus = statusFilter.value === 'all' || submission.verdict === statusFilter.value
-    const matchesLanguage = languageFilter.value === 'all' || submission.languageKey === languageFilter.value
-    return matchesSearch && matchesStatus && matchesLanguage
-  })
-})
-
-const total = computed(() => filteredSubmissions.value.length)
-const paginatedSubmissions = computed(() => {
-  const start = (page.value - 1) * itemsPerPage
-  return filteredSubmissions.value.slice(start, start + itemsPerPage)
-})
+const pageSize = 20
 
 watch([search, statusFilter, languageFilter], () => {
   page.value = 1
 })
+
+const queryString = computed(() => {
+  const params = new URLSearchParams({
+    page: String(page.value),
+    pageSize: String(pageSize),
+  })
+
+  if (search.value.trim()) {
+    params.set('search', search.value.trim())
+  }
+
+  if (statusFilter.value !== 'all') {
+    params.set('verdict', statusFilter.value)
+  }
+
+  if (languageFilter.value !== 'all') {
+    params.set('languageKey', languageFilter.value)
+  }
+
+  return params.toString()
+})
+
+const { data, refresh } = await useAsyncData(
+  () => `submissions-page-${queryString.value}`,
+  () => useApi<any>(`/submissions?${queryString.value}`),
+  { watch: [queryString] },
+)
+
+const submissions = computed(() => data.value?.items ?? [])
+const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
 </script>
 
 <template>
@@ -65,7 +68,7 @@ watch([search, statusFilter, languageFilter], () => {
           <input
             v-model="search"
             type="search"
-            placeholder="문제 또는 사용자 검색..."
+            placeholder="문제 또는 사용자 검색"
             class="ui-input"
           />
         </div>
@@ -98,11 +101,11 @@ watch([search, statusFilter, languageFilter], () => {
             </tr>
           </thead>
           <tbody>
-            <tr v-if="paginatedSubmissions.length === 0">
+            <tr v-if="submissions.length === 0">
               <td colspan="7" class="py-8 text-center text-muted-foreground">제출 기록이 없습니다.</td>
             </tr>
             <tr
-              v-for="submission in paginatedSubmissions"
+              v-for="submission in submissions"
               :key="submission.id"
               class="border-b transition-colors hover:bg-muted/50"
             >
@@ -145,7 +148,11 @@ watch([search, statusFilter, languageFilter], () => {
         </table>
       </div>
 
-      <PaginationControls v-model:page="page" :page-size="itemsPerPage" :total="total" />
+      <PaginationControls
+        v-model:page="page"
+        :page-size="pagination.pageSize"
+        :total="pagination.total"
+      />
     </main>
   </div>
 </template>

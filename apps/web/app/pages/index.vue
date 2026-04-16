@@ -11,23 +11,30 @@ await fetchMe()
 
 const [{ data: problemsData }, { data: rankingsData }, { data: workbooksData }, { data: postsData }] =
   await Promise.all([
-    useAsyncData('home-problems', () => useApi<any>('/problems?pageSize=5')),
-    useAsyncData('home-rankings', () => useApi<any>('/rankings/users')),
-    useAsyncData('home-workbooks', () => useApi<any>('/workbooks')),
-    useAsyncData('home-posts', () => useApi<any>('/posts?pageSize=3')),
+    useAsyncData('home-problems', () => useApi<any>('/problems?page=1&pageSize=5')),
+    useAsyncData('home-rankings', () => useApi<any>(`/rankings/users?page=1&pageSize=5${user.value?.handle ? `&currentHandle=${encodeURIComponent(user.value.handle)}` : ''}`)),
+    useAsyncData('home-workbooks', () => useApi<any>('/workbooks?page=1&pageSize=3')),
+    useAsyncData('home-posts', () => useApi<any>('/posts?page=1&pageSize=3')),
   ])
 
 const problems = computed(() => problemsData.value?.items ?? [])
-const rankings = computed(() => (rankingsData.value?.items ?? []).slice(0, 5))
-const workbooks = computed(() => (workbooksData.value?.items ?? []).slice(0, 3))
-const posts = computed(() => (postsData.value?.items ?? []).slice(0, 3))
+const rankings = computed(() => rankingsData.value?.items ?? [])
+const workbooks = computed(() => workbooksData.value?.items ?? [])
+const posts = computed(() => postsData.value?.items ?? [])
+
+const totals = computed(() => ({
+  problems: problemsData.value?.pagination?.total ?? 0,
+  rankings: rankingsData.value?.pagination?.total ?? 0,
+  workbooks: workbooksData.value?.pagination?.total ?? 0,
+  posts: postsData.value?.pagination?.total ?? 0,
+}))
 
 const structuredData = computed(() => ({
   '@context': 'https://schema.org',
   '@type': 'WebSite',
   name: 'AlgoHub',
   url: runtimeConfig.public.siteUrl || 'https://algohub.example.com',
-  description: '알고리즘 문제 풀이와 채점을 제공하는 온라인 저지 플랫폼',
+  description: '알고리즘 문제 풀이와 채점을 제공하는 온라인 저지 플랫폼입니다.',
   inLanguage: 'ko-KR',
 }))
 
@@ -53,10 +60,10 @@ useHead({
             <h1 class="mb-4 text-3xl font-bold leading-tight text-balance sm:text-4xl md:text-5xl">
               알고리즘 문제를 풀고
               <br />
-              실력을 꾸준히 올리세요
+              실력을 기록하세요
             </h1>
             <p class="mb-8 max-w-xl text-lg text-muted-foreground">
-              실제 채점 환경에서 제출하고, 풀이를 공유하고, 랭킹으로 성장 흐름을 확인할 수 있습니다.
+              실제 채점 환경에서 제출하고, 토론을 공유하고, 랭킹으로 성장 흐름을 확인할 수 있습니다.
             </p>
             <div class="flex flex-wrap gap-4">
               <template v-if="user">
@@ -82,19 +89,19 @@ useHead({
         <div class="mx-auto max-w-7xl px-4 py-12">
           <div class="grid grid-cols-2 gap-8 md:grid-cols-4">
             <div class="text-center">
-              <div class="mb-1 text-3xl font-bold">{{ problems.length }}+</div>
+              <div class="mb-1 text-3xl font-bold">{{ totals.problems.toLocaleString() }}+</div>
               <div class="text-sm text-muted-foreground">문제</div>
             </div>
             <div class="text-center">
-              <div class="mb-1 text-3xl font-bold">{{ rankings.length }}+</div>
+              <div class="mb-1 text-3xl font-bold">{{ totals.rankings.toLocaleString() }}+</div>
               <div class="text-sm text-muted-foreground">사용자</div>
             </div>
             <div class="text-center">
-              <div class="mb-1 text-3xl font-bold">{{ workbooks.length }}+</div>
+              <div class="mb-1 text-3xl font-bold">{{ totals.workbooks.toLocaleString() }}+</div>
               <div class="text-sm text-muted-foreground">문제집</div>
             </div>
             <div class="text-center">
-              <div class="mb-1 text-3xl font-bold">{{ posts.length }}+</div>
+              <div class="mb-1 text-3xl font-bold">{{ totals.posts.toLocaleString() }}+</div>
               <div class="text-sm text-muted-foreground">게시글</div>
             </div>
           </div>
@@ -108,22 +115,22 @@ useHead({
             <div class="ui-card">
               <div class="ui-card-header">
                 <Target class="mb-2 h-8 w-8" />
-                <div class="ui-card-title">선별된 문제</div>
-                <div class="ui-card-description">기초 출력부터 구현, 자료구조까지 단계별로 풀 수 있습니다.</div>
+                <div class="ui-card-title">단계별 문제</div>
+                <div class="ui-card-description">기초 구현부터 자료구조까지 단계별로 풀 수 있습니다.</div>
               </div>
             </div>
             <div class="ui-card">
               <div class="ui-card-header">
                 <Zap class="mb-2 h-8 w-8" />
                 <div class="ui-card-title">즉시 채점</div>
-                <div class="ui-card-description">제출 직후 실행 결과와 언어별 피드백을 확인할 수 있습니다.</div>
+                <div class="ui-card-description">제출 직후 실행 결과와 피드백을 확인할 수 있습니다.</div>
               </div>
             </div>
             <div class="ui-card">
               <div class="ui-card-header">
                 <Users class="mb-2 h-8 w-8" />
                 <div class="ui-card-title">커뮤니티</div>
-                <div class="ui-card-description">문제별 토론과 게시판으로 풀이 아이디어를 공유할 수 있습니다.</div>
+                <div class="ui-card-description">문제별 토론과 게시판으로 풀이와 아이디어를 공유할 수 있습니다.</div>
               </div>
             </div>
           </div>
@@ -154,9 +161,7 @@ useHead({
                   <span class="mr-2 font-mono text-sm text-muted-foreground">#{{ problem.number }}</span>
                   <span class="font-medium">{{ problem.title }}</span>
                 </div>
-                <span
-                  :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
-                >
+                <span :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]">
                   {{ problem.problemTier }}
                 </span>
               </NuxtLink>
@@ -195,9 +200,7 @@ useHead({
                     {{ entry.score }}점 · {{ entry.solvedCount }}문제 해결
                   </div>
                 </div>
-                <span
-                  :class="['ui-badge ui-badge-outline', getTierClass(entry.userTier)]"
-                >
+                <span :class="['ui-badge ui-badge-outline', getTierClass(entry.userTier)]">
                   {{ entry.userTier }}
                 </span>
               </NuxtLink>
@@ -218,18 +221,18 @@ useHead({
               </NuxtLink>
             </div>
             <div class="space-y-4">
-              <NuxtLink v-for="workbook in workbooks" :key="workbook.slug" :to="`/workbooks/${workbook.slug}`">
+              <NuxtLink v-for="workbook in workbooks" :key="workbook.id" :to="`/workbooks/${workbook.id}`">
                 <div class="ui-card transition-colors hover:border-foreground/20">
                   <div class="ui-card-header pb-2">
                     <div class="ui-card-title text-base">{{ workbook.title }}</div>
                     <div class="ui-card-description line-clamp-1">
-                      {{ workbook.description || '설명이 아직 등록되지 않았습니다.' }}
+                      {{ workbook.description || '설명이 없습니다.' }}
                     </div>
                   </div>
                   <div class="ui-card-content">
                     <div class="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-                      <span>{{ workbook.problemCount }}개 문제</span>
-                      <span>{{ workbook.likeCount }}개 좋아요</span>
+                      <span>{{ workbook.problemCount }}문제</span>
+                      <span>{{ workbook.likeCount }} 좋아요</span>
                     </div>
                   </div>
                 </div>
@@ -266,20 +269,6 @@ useHead({
           </div>
         </div>
       </div>
-
-      <section v-if="!user" class="border-t border-border bg-muted/30">
-        <div class="mx-auto max-w-7xl px-4 py-16 text-center">
-          <h2 class="mb-4 text-2xl font-bold">지금 바로 시작하세요</h2>
-          <p class="mx-auto mb-8 max-w-lg text-muted-foreground">
-            꾸준한 제출과 문제 풀이 기록으로 실력을 쌓아 보세요.
-          </p>
-          <NuxtLink to="/register" class="ui-button ui-button-default ui-button-size-lg">
-            무료 계정 만들기
-          </NuxtLink>
-        </div>
-      </section>
     </main>
-
-    <AppFooter />
   </div>
 </template>

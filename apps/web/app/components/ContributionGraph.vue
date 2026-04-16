@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const props = defineProps<{
-  submissions: Array<{ submittedAt: string | Date }>
+  submissions?: Array<{ submittedAt: string | Date }>
+  contributions?: Array<{ date: string | Date; count: number }>
 }>()
 
 const contributionData = computed(() => {
@@ -9,13 +10,22 @@ const contributionData = computed(() => {
   oneYearAgo.setFullYear(today.getFullYear() - 1)
 
   const dateMap = new Map<string, number>()
-  for (const submission of props.submissions) {
-    const key = new Date(submission.submittedAt).toISOString().split('T')[0]
-    dateMap.set(key, (dateMap.get(key) || 0) + 1)
+
+  if (props.contributions?.length) {
+    for (const item of props.contributions) {
+      const key = new Date(item.date).toISOString().split('T')[0]
+      dateMap.set(key, (dateMap.get(key) || 0) + item.count)
+    }
+  } else {
+    for (const submission of props.submissions ?? []) {
+      const key = new Date(submission.submittedAt).toISOString().split('T')[0]
+      dateMap.set(key, (dateMap.get(key) || 0) + 1)
+    }
   }
 
   const dates: Array<{ date: string; count: number; dayOfWeek: number }> = []
   const cursor = new Date(oneYearAgo)
+
   while (cursor <= today) {
     const date = cursor.toISOString().split('T')[0]
     dates.push({
@@ -41,6 +51,7 @@ const weeks = computed(() => {
     }
 
     currentWeek.push(day)
+
     if (day.dayOfWeek === 6) {
       result.push(currentWeek)
       currentWeek = []
@@ -71,7 +82,7 @@ function getColorClass(count: number) {
   <div class="ui-card">
     <div class="ui-card-header pb-2">
       <div class="ui-card-title text-base">제출 활동</div>
-      <div class="ui-card-description">지난 1년간 {{ totalContributionDays }}일 제출</div>
+      <div class="ui-card-description">최근 1년간 {{ totalContributionDays }}일 제출</div>
     </div>
     <div class="ui-card-content">
       <div class="overflow-x-auto">

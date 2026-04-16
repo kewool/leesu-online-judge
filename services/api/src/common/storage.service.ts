@@ -42,6 +42,21 @@ export class StorageService {
     return JSON.parse(await this.getProblemText(key)) as T;
   }
 
+  async getSubmissionText(key: string): Promise<string> {
+    const response = await this.client.send(
+      new GetObjectCommand({
+        Bucket: apiConfig.s3.submissionsBucket,
+        Key: key,
+      }),
+    );
+
+    if (!response.Body) {
+      throw new NotFoundException(`Object does not exist: ${key}`);
+    }
+
+    return response.Body.transformToString();
+  }
+
   async getProblemObject(key: string): Promise<{
     body: Buffer;
     contentType: string;
@@ -75,6 +90,30 @@ export class StorageService {
         Key: key,
         Body: body,
         ContentType: contentType,
+      }),
+    );
+  }
+
+  async putSubmissionText(
+    key: string,
+    body: string,
+    contentType = 'text/plain; charset=utf-8',
+  ) {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: apiConfig.s3.submissionsBucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
+  }
+
+  async deleteSubmissionObject(key: string) {
+    await this.client.send(
+      new DeleteObjectCommand({
+        Bucket: apiConfig.s3.submissionsBucket,
+        Key: key,
       }),
     );
   }
