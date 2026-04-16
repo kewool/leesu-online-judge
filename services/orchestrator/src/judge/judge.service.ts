@@ -28,6 +28,15 @@ import { MainPrismaService } from '../common/main-prisma.service';
 import { OrchestratorRedisService } from '../common/redis.service';
 import { StorageService } from '../common/storage.service';
 import type { ProblemManifest } from './judge.interface';
+import {
+  MAX_SIMILARITY_REVIEWS_PER_SUBMISSION,
+  SUBMISSION_SIMILARITY_DETECTOR_VERSION,
+  buildSubmissionSimilarityProfile,
+  compareSubmissionSimilarityProfiles,
+  isSubmissionSimilaritySuspicious,
+  shouldAnalyzeSubmissionSimilarity,
+  type SubmissionSimilarityProfile,
+} from './code-similarity';
 
 type SubmissionJobData = {
   submissionId: string;
@@ -718,6 +727,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         payload: notification,
       });
     });
+
+    await this.refreshSubmissionSimilarity(submission.id);
   }
 
   private async applyCachedResult(
@@ -856,6 +867,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         payload: notification,
       });
     });
+
+    await this.refreshSubmissionSimilarity(submission.id);
   }
 
   private resolveLanguageId(languageKey: string) {
@@ -889,6 +902,277 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
 
   private async getSubmissionSource(sourceStorageKey: string) {
     return this.storage.getSubmissionText(sourceStorageKey);
+  }
+
+  private async refreshSubmissionSimilarity(submissionId: string) {
+    const submission = await this.mainPrisma.submission.findUnique({
+      where: { id: submissionId },
+      select: {
+        id: true,
+        userId: true,
+        problemId: true,
+        sourceStorageKey: true,
+        sourceHash: true,
+        languageKey: true,
+        verdict: true,
+        submittedAt: true,
+        problem: {
+          select: {
+            difficulty: true,
+          },
+        },
+      },
+    });
+
+    if (!submission) {
+      return;
+    }
+
+    if (
+      !shouldAnalyzeSubmissionSimilarity({
+        difficulty: submission.problem.difficulty,
+        verdict: submission.verdict,
+      })
+    ) {
+      await this.clearSubmissionSimilarity(submission.id);
+      return;
+    }
+
+    const sourceCode = await this.getSubmissionSource(submission.sourceStorageKey);
+    const currentProfile = buildSubmissionSimilarityProfile(
+      sourceCode,
+      submission.languageKey,
+    );
+
+    if (!currentProfile) {
+      await this.clearSubmissionSimilarity(submission.id);
+      return;
+    }
+
+    await this.mainPrisma.submissionSimilarityProfile.upsert({
+      where: { submissionId: submission.id },
+      create: {
+        submissionId: submission.id,
+        detectorVersion: currentProfile.detectorVersion,
+        tokenCount: currentProfile.tokenCount,
+        normalizedLength: currentProfile.normalizedLength,
+        normalizedHash: currentProfile.normalizedHash,
+        shingleHashes: currentProfile.shingleHashes,
+      },
+      update: {
+        detectorVersion: currentProfile.detectorVersion,
+        tokenCount: currentProfile.tokenCount,
+        normalizedLength: currentProfile.normalizedLength,
+        normalizedHash: currentProfile.normalizedHash,
+        shingleHashes: currentProfile.shingleHashes,
+      },
+    });
+
+    const candidateSubmissions = await this.mainPrisma.submission.findMany({
+      where: {
+        problemId: submission.problemId,
+        languageKey: submission.languageKey,
+        verdict: SubmissionVerdict.ACCEPTED,
+        userId: { not: submission.userId },
+        id: { not: submission.id },
+      },
+      orderBy: {
+        submittedAt: 'desc',
+      },
+      select: {
+        id: true,
+        userId: true,
+        sourceStorageKey: true,
+        similarityProfile: true,
+      },
+    });
+
+    const suspiciousMatches: Array<{
+      baselineSubmissionId: string;
+      baselineUserId: string;
+      profile: SubmissionSimilarityProfile;
+      similarityScore: number;
+      overlapScore: number;
+      sharedFingerprintCount: number;
+    }> = [];
+
+    for (const candidate of candidateSubmissions) {
+      const candidateProfile = await this.ensureSubmissionSimilarityProfile({
+        id: candidate.id,
+        sourceStorageKey: candidate.sourceStorageKey,
+        existingProfile: candidate.similarityProfile,
+        languageKey: submission.languageKey,
+      });
+
+      if (!candidateProfile) {
+        continue;
+      }
+
+      const match = compareSubmissionSimilarityProfiles(
+        candidateProfile,
+        currentProfile,
+      );
+
+      if (
+        !isSubmissionSimilaritySuspicious(candidateProfile, currentProfile, match)
+      ) {
+        continue;
+      }
+
+      suspiciousMatches.push({
+        baselineSubmissionId: candidate.id,
+        baselineUserId: candidate.userId,
+        profile: candidateProfile,
+        similarityScore: match.similarityScore,
+        overlapScore: match.overlapScore,
+        sharedFingerprintCount: match.sharedFingerprintCount,
+      });
+    }
+
+    suspiciousMatches.sort((left, right) => {
+      if (right.similarityScore !== left.similarityScore) {
+        return right.similarityScore - left.similarityScore;
+      }
+
+      if (right.overlapScore !== left.overlapScore) {
+        return right.overlapScore - left.overlapScore;
+      }
+
+      return right.sharedFingerprintCount - left.sharedFingerprintCount;
+    });
+
+    const topMatches = suspiciousMatches.slice(
+      0,
+      MAX_SIMILARITY_REVIEWS_PER_SUBMISSION,
+    );
+
+    const matchedBaselineIds = new Set(
+      topMatches.map((item) => item.baselineSubmissionId),
+    );
+
+    await this.mainPrisma.submissionSimilarityReview.deleteMany({
+      where: {
+        candidateSubmissionId: submission.id,
+        detectorVersion: SUBMISSION_SIMILARITY_DETECTOR_VERSION,
+        baselineSubmissionId: {
+          notIn: Array.from(matchedBaselineIds),
+        },
+      },
+    });
+
+    for (const item of topMatches) {
+      await this.mainPrisma.submissionSimilarityReview.upsert({
+        where: {
+          baselineSubmissionId_candidateSubmissionId_detectorVersion: {
+            baselineSubmissionId: item.baselineSubmissionId,
+            candidateSubmissionId: submission.id,
+            detectorVersion: SUBMISSION_SIMILARITY_DETECTOR_VERSION,
+          },
+        },
+        create: {
+          detectorVersion: SUBMISSION_SIMILARITY_DETECTOR_VERSION,
+          problemId: submission.problemId,
+          languageKey: submission.languageKey,
+          baselineSubmissionId: item.baselineSubmissionId,
+          candidateSubmissionId: submission.id,
+          baselineUserId: item.baselineUserId,
+          candidateUserId: submission.userId,
+          similarityScore: item.similarityScore,
+          overlapScore: item.overlapScore,
+          sharedFingerprintCount: item.sharedFingerprintCount,
+          baselineTokenCount: item.profile.tokenCount,
+          candidateTokenCount: currentProfile.tokenCount,
+          baselineNormalizedHash: item.profile.normalizedHash,
+          candidateNormalizedHash: currentProfile.normalizedHash,
+        },
+        update: {
+          problemId: submission.problemId,
+          languageKey: submission.languageKey,
+          baselineUserId: item.baselineUserId,
+          candidateUserId: submission.userId,
+          similarityScore: item.similarityScore,
+          overlapScore: item.overlapScore,
+          sharedFingerprintCount: item.sharedFingerprintCount,
+          baselineTokenCount: item.profile.tokenCount,
+          candidateTokenCount: currentProfile.tokenCount,
+          baselineNormalizedHash: item.profile.normalizedHash,
+          candidateNormalizedHash: currentProfile.normalizedHash,
+        },
+      });
+    }
+  }
+
+  private async ensureSubmissionSimilarityProfile(input: {
+    id: string;
+    sourceStorageKey: string;
+    existingProfile:
+      | {
+          detectorVersion: number;
+          tokenCount: number;
+          normalizedLength: number;
+          normalizedHash: string;
+          shingleHashes: string[];
+        }
+      | null;
+    languageKey: string;
+  }): Promise<SubmissionSimilarityProfile | null> {
+    if (
+      input.existingProfile &&
+      input.existingProfile.detectorVersion ===
+        SUBMISSION_SIMILARITY_DETECTOR_VERSION
+    ) {
+      return {
+        detectorVersion: input.existingProfile.detectorVersion,
+        tokenCount: input.existingProfile.tokenCount,
+        normalizedLength: input.existingProfile.normalizedLength,
+        normalizedHash: input.existingProfile.normalizedHash,
+        shingleHashes: input.existingProfile.shingleHashes,
+      };
+    }
+
+    const sourceCode = await this.getSubmissionSource(input.sourceStorageKey);
+    const profile = buildSubmissionSimilarityProfile(sourceCode, input.languageKey);
+
+    if (!profile) {
+      return null;
+    }
+
+    await this.mainPrisma.submissionSimilarityProfile.upsert({
+      where: { submissionId: input.id },
+      create: {
+        submissionId: input.id,
+        detectorVersion: profile.detectorVersion,
+        tokenCount: profile.tokenCount,
+        normalizedLength: profile.normalizedLength,
+        normalizedHash: profile.normalizedHash,
+        shingleHashes: profile.shingleHashes,
+      },
+      update: {
+        detectorVersion: profile.detectorVersion,
+        tokenCount: profile.tokenCount,
+        normalizedLength: profile.normalizedLength,
+        normalizedHash: profile.normalizedHash,
+        shingleHashes: profile.shingleHashes,
+      },
+    });
+
+    return profile;
+  }
+
+  private async clearSubmissionSimilarity(submissionId: string) {
+    await this.mainPrisma.$transaction([
+      this.mainPrisma.submissionSimilarityReview.deleteMany({
+        where: {
+          OR: [
+            { baselineSubmissionId: submissionId },
+            { candidateSubmissionId: submissionId },
+          ],
+        },
+      }),
+      this.mainPrisma.submissionSimilarityProfile.deleteMany({
+        where: { submissionId },
+      }),
+    ]);
   }
 }
 

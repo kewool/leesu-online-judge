@@ -5,6 +5,7 @@ import { AccessTokenGuard, RolesGuard } from './common/auth';
 import { AppController } from './app.controller';
 import { AuthModule } from './auth/auth.module';
 import { BoardModule } from './board/board.module';
+import { CodeSimilarityModule } from './code-similarity/code-similarity.module';
 import { DatabaseModule } from './database.module';
 import { DuelModule } from './duel/duel.module';
 import { InfraModule } from './infra/infra.module';
@@ -24,6 +25,7 @@ import { WorkbookModule } from './workbook/workbook.module';
     InfraModule,
     AuthModule,
     UserModule,
+    CodeSimilarityModule,
     ProblemModule,
     SubmissionModule,
     WorkbookModule,

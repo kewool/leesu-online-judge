@@ -211,6 +211,8 @@ async function clearRestriction(scope: RestrictionScope) {
         </p>
       </div>
 
+      <AdminNav current="users" />
+
       <div v-if="errorMessage" class="ui-alert ui-alert-destructive mb-6">
         {{ errorMessage }}
       </div>

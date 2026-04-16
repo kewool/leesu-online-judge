@@ -129,6 +129,12 @@ enum DuelMatchStatus {
   CANCELLED
 }
 
+enum SubmissionSimilarityReviewStatus {
+  PENDING
+  CONFIRMED
+  DISMISSED
+}
+
 model User {
   id               String               @id @default(cuid())
   handle           String               @unique
@@ -183,6 +189,9 @@ model User {
   duelQueueEntry   DuelQueueEntry?
   duelMatchesAsPlayerA DuelMatch[]      @relation("DuelPlayerA")
   duelMatchesAsPlayerB DuelMatch[]      @relation("DuelPlayerB")
+  similarityReviewsAsBaseline SubmissionSimilarityReview[] @relation("SimilarityBaselineUser")
+  similarityReviewsAsCandidate SubmissionSimilarityReview[] @relation("SimilarityCandidateUser")
+  similarityReviewsReviewed  SubmissionSimilarityReview[] @relation("SimilarityReviewer")
 }
 
 model RefreshToken {
@@ -241,6 +250,7 @@ model Problem {
   contestProblems     ContestProblem[]
   workbookProblems    WorkbookProblem[]
   duelMatches         DuelMatch[]
+  similarityReviews   SubmissionSimilarityReview[]
 }
 
 model DuelQueueEntry {
@@ -526,6 +536,9 @@ model Submission {
   problem            Problem            @relation(fields: [problemId], references: [id], onDelete: Cascade)
   contest            Contest?           @relation(fields: [contestId], references: [id])
   testcaseResults    SubmissionCaseResult[]
+  similarityProfile  SubmissionSimilarityProfile?
+  similarityReviewsAsBaseline SubmissionSimilarityReview[] @relation("SimilarityBaselineSubmission")
+  similarityReviewsAsCandidate SubmissionSimilarityReview[] @relation("SimilarityCandidateSubmission")
 
   @@index([problemId, verdict])
   @@index([problemId, verdict, sourceLength, submittedAt])
@@ -549,6 +562,57 @@ model SubmissionCaseResult {
   submission        Submission        @relation(fields: [submissionId], references: [id], onDelete: Cascade)
 
   @@unique([submissionId, caseIndex])
+}
+
+model SubmissionSimilarityProfile {
+  submissionId       String   @id
+  detectorVersion    Int
+  tokenCount         Int
+  normalizedLength   Int
+  normalizedHash     String   @db.VarChar(64)
+  shingleHashes      String[]
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  submission         Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([detectorVersion])
+  @@index([normalizedHash])
+}
+
+model SubmissionSimilarityReview {
+  id                   String                          @id @default(cuid())
+  detectorVersion      Int
+  status               SubmissionSimilarityReviewStatus @default(PENDING)
+  problemId            String
+  languageKey          String
+  baselineSubmissionId String
+  candidateSubmissionId String
+  baselineUserId       String
+  candidateUserId      String
+  similarityScore      Float
+  overlapScore         Float
+  sharedFingerprintCount Int
+  baselineTokenCount   Int
+  candidateTokenCount  Int
+  baselineNormalizedHash String                       @db.VarChar(64)
+  candidateNormalizedHash String                      @db.VarChar(64)
+  reviewNote           String?                        @db.Text
+  reviewedById         String?
+  reviewedAt           DateTime?
+  createdAt            DateTime                       @default(now())
+  updatedAt            DateTime                       @updatedAt
+  problem              Problem                        @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  baselineSubmission   Submission                     @relation("SimilarityBaselineSubmission", fields: [baselineSubmissionId], references: [id], onDelete: Cascade)
+  candidateSubmission  Submission                     @relation("SimilarityCandidateSubmission", fields: [candidateSubmissionId], references: [id], onDelete: Cascade)
+  baselineUser         User                           @relation("SimilarityBaselineUser", fields: [baselineUserId], references: [id], onDelete: Cascade)
+  candidateUser        User                           @relation("SimilarityCandidateUser", fields: [candidateUserId], references: [id], onDelete: Cascade)
+  reviewedBy           User?                          @relation("SimilarityReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([baselineSubmissionId, candidateSubmissionId, detectorVersion])
+  @@index([status, createdAt])
+  @@index([problemId, status, createdAt])
+  @@index([candidateUserId, status, createdAt])
+  @@index([baselineUserId, status, createdAt])
 }
 
 model Notification {

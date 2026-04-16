@@ -1,0 +1,35 @@
+<script setup lang="ts">
+const props = defineProps<{
+  current: 'users' | 'similarity'
+}>()
+
+const { text } = useLocale()
+
+const links = computed(() => [
+  {
+    key: 'users' as const,
+    href: '/admin/users',
+    label: text('사용자 관리', 'User management'),
+  },
+  {
+    key: 'similarity' as const,
+    href: '/admin/code-similarity',
+    label: text('유사도 검토', 'Similarity review'),
+  },
+])
+</script>
+
+<template>
+  <div class="mb-6">
+    <div class="ui-tabs-list">
+      <NuxtLink
+        v-for="link in links"
+        :key="link.key"
+        :to="link.href"
+        :class="['ui-tabs-trigger', props.current === link.key ? 'ui-tabs-trigger-active' : '']"
+      >
+        {{ link.label }}
+      </NuxtLink>
+    </div>
+  </div>
+</template>

@@ -125,6 +125,14 @@ watch(
                 <Shield class="h-4 w-4" />
                 {{ text('사용자 관리', 'User management') }}
               </NuxtLink>
+              <NuxtLink
+                v-if="isStaff"
+                to="/admin/code-similarity"
+                class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
+              >
+                <Shield class="h-4 w-4" />
+                {{ text('유사도 검토', 'Similarity review') }}
+              </NuxtLink>
               <div class="my-1 h-px bg-border" />
               <button
                 type="button"
@@ -185,6 +193,7 @@ watch(
             <NuxtLink :to="`/profile/${currentHandle}`" class="py-2 text-sm">{{ text('프로필', 'Profile') }}</NuxtLink>
             <NuxtLink to="/settings" class="py-2 text-sm">{{ text('설정', 'Settings') }}</NuxtLink>
             <NuxtLink v-if="isStaff" to="/admin/users" class="py-2 text-sm">{{ text('사용자 관리', 'User management') }}</NuxtLink>
+            <NuxtLink v-if="isStaff" to="/admin/code-similarity" class="py-2 text-sm">{{ text('유사도 검토', 'Similarity review') }}</NuxtLink>
             <button type="button" class="py-2 text-left text-sm text-destructive" @click="handleLogout">
               {{ text('로그아웃', 'Log out') }}
             </button>
