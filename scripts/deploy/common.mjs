@@ -3,6 +3,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+export const DEPLOYABLE_SERVICES = ['orchestrator', 'api', 'web']
+export const DEPLOY_ALL_ORDER = ['orchestrator', 'api', 'web']
+export const ROLLBACK_ALL_ORDER = ['web', 'api', 'orchestrator']
+
 export function getRepoRoot(importMetaUrl) {
   return path.resolve(path.dirname(fileURLToPath(importMetaUrl)), '..', '..')
 }
@@ -31,27 +35,57 @@ export function getUpstreamPath(repoRoot) {
   return path.join(getRuntimeDir(repoRoot), 'active-upstreams.conf')
 }
 
+export function createEmptyState() {
+  return {
+    services: Object.fromEntries(
+      DEPLOYABLE_SERVICES.map((service) => [
+        service,
+        {
+          activeSlot: null,
+          previousSlot: null,
+          updatedAt: null,
+        },
+      ]),
+    ),
+    updatedAt: null,
+  }
+}
+
 export function ensureRuntimeFiles(repoRoot) {
   const runtimeDir = getRuntimeDir(repoRoot)
   mkdirSync(runtimeDir, { recursive: true })
 
+  const statePath = getStatePath(repoRoot)
+  if (!existsSync(statePath)) {
+    writeState(repoRoot, createEmptyState())
+  }
+
   const upstreamPath = getUpstreamPath(repoRoot)
   if (!existsSync(upstreamPath)) {
-    writeActiveUpstreams(repoRoot, 'blue')
+    writeActiveUpstreams(repoRoot, {
+      web: 'blue',
+      api: 'blue',
+      orchestrator: 'blue',
+    })
   }
 }
 
 export function readState(repoRoot) {
   const statePath = getStatePath(repoRoot)
   if (!existsSync(statePath)) {
-    return {
-      activeSlot: null,
-      previousSlot: null,
-      updatedAt: null,
-    }
+    return createEmptyState()
   }
 
-  return JSON.parse(readFileSync(statePath, 'utf8'))
+  const parsed = JSON.parse(readFileSync(statePath, 'utf8'))
+
+  return {
+    ...createEmptyState(),
+    ...parsed,
+    services: {
+      ...createEmptyState().services,
+      ...(parsed.services ?? {}),
+    },
+  }
 }
 
 export function writeState(repoRoot, state) {
@@ -66,14 +100,37 @@ export function otherSlot(slot) {
   return slot === 'blue' ? 'green' : 'blue'
 }
 
-export function getSlotServices(slot) {
-  return [`orchestrator-${slot}`, `api-${slot}`, `web-${slot}`]
+export function resolveServices(serviceArg) {
+  if (!serviceArg || serviceArg === 'all') {
+    return [...DEPLOYABLE_SERVICES]
+  }
+
+  if (!DEPLOYABLE_SERVICES.includes(serviceArg)) {
+    throw new Error(
+      `Unsupported service "${serviceArg}". Expected one of: all, ${DEPLOYABLE_SERVICES.join(', ')}.`,
+    )
+  }
+
+  return [serviceArg]
 }
 
-export function writeActiveUpstreams(repoRoot, slot) {
+export function getServiceSlotName(service, slot) {
+  return `${service}-${slot}`
+}
+
+export function getActiveUpstreamSlots(state) {
+  return {
+    web: state.services.web.activeSlot ?? 'blue',
+    api: state.services.api.activeSlot ?? 'blue',
+    orchestrator: state.services.orchestrator.activeSlot ?? 'blue',
+  }
+}
+
+export function writeActiveUpstreams(repoRoot, slots) {
   const content = [
-    `map "" $web_upstream { default web-${slot}:3000; }`,
-    `map "" $api_upstream { default api-${slot}:4000; }`,
+    `map "" $web_upstream { default ${getServiceSlotName('web', slots.web)}:3000; }`,
+    `map "" $api_upstream { default ${getServiceSlotName('api', slots.api)}:4000; }`,
+    `map "" $orchestrator_upstream { default ${getServiceSlotName('orchestrator', slots.orchestrator)}:4010; }`,
     '',
   ].join('\n')
 
@@ -90,16 +147,23 @@ export function reloadProxy(repoRoot) {
   })
 }
 
-export function bringUpSlot(repoRoot, slot) {
+export function bringUpService(repoRoot, service, slot) {
   run(
     'docker',
-    [...getComposeArgs(repoRoot), 'up', '-d', '--build', '--wait', ...getSlotServices(slot)],
+    [
+      ...getComposeArgs(repoRoot),
+      'up',
+      '-d',
+      '--build',
+      '--wait',
+      getServiceSlotName(service, slot),
+    ],
     { cwd: repoRoot },
   )
 }
 
-export function stopSlot(repoRoot, slot) {
-  run('docker', [...getComposeArgs(repoRoot), 'stop', ...getSlotServices(slot)], {
+export function stopService(repoRoot, service, slot) {
+  run('docker', [...getComposeArgs(repoRoot), 'stop', getServiceSlotName(service, slot)], {
     cwd: repoRoot,
   })
 }

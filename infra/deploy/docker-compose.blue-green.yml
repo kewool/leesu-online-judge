@@ -8,6 +8,8 @@ services:
     ports:
       - "3000:3000"
       - "4000:4000"
+    expose:
+      - "4010"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000 >/dev/null 2>&1 || exit 1"]
       interval: 10s
@@ -76,12 +78,9 @@ services:
       PORT: 4000
       APP_BASE_URL: ${PUBLIC_WEB_BASE_URL:-http://localhost:3000}
       API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:4000}
-      ORCHESTRATOR_BASE_URL: http://orchestrator-blue:4010
+      ORCHESTRATOR_BASE_URL: http://proxy:4010
     expose:
       - "4000"
-    depends_on:
-      orchestrator-blue:
-        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 10s
@@ -101,12 +100,9 @@ services:
       PORT: 4000
       APP_BASE_URL: ${PUBLIC_WEB_BASE_URL:-http://localhost:3000}
       API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:4000}
-      ORCHESTRATOR_BASE_URL: http://orchestrator-green:4010
+      ORCHESTRATOR_BASE_URL: http://proxy:4010
     expose:
       - "4000"
-    depends_on:
-      orchestrator-green:
-        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 10s
@@ -123,15 +119,12 @@ services:
     env_file:
       - ../../apps/web/.env
     environment:
-      NUXT_API_INTERNAL_BASE_URL: http://api-blue:4000
+      NUXT_API_INTERNAL_BASE_URL: http://proxy:4000
       NUXT_PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:4000}
       NITRO_HOST: 0.0.0.0
       NITRO_PORT: 3000
     expose:
       - "3000"
-    depends_on:
-      api-blue:
-        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 10s
@@ -148,15 +141,12 @@ services:
     env_file:
       - ../../apps/web/.env
     environment:
-      NUXT_API_INTERNAL_BASE_URL: http://api-green:4000
+      NUXT_API_INTERNAL_BASE_URL: http://proxy:4000
       NUXT_PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:4000}
       NITRO_HOST: 0.0.0.0
       NITRO_PORT: 3000
     expose:
       - "3000"
-    depends_on:
-      api-green:
-        condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 10s

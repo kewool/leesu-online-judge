@@ -26,8 +26,17 @@
     "compose:down": "docker compose down -v",
     "deploy:check": "node scripts/deploy/check-migration-safety.mjs",
     "deploy:blue-green": "node scripts/deploy/deploy-blue-green.mjs",
+    "deploy:web": "node scripts/deploy/deploy-blue-green.mjs --service web",
+    "deploy:api": "node scripts/deploy/deploy-blue-green.mjs --service api",
+    "deploy:orchestrator": "node scripts/deploy/deploy-blue-green.mjs --service orchestrator",
     "deploy:rollback": "node scripts/deploy/rollback-blue-green.mjs",
-    "deploy:cleanup": "node scripts/deploy/cleanup-inactive-slot.mjs"
+    "deploy:rollback:web": "node scripts/deploy/rollback-blue-green.mjs --service web",
+    "deploy:rollback:api": "node scripts/deploy/rollback-blue-green.mjs --service api",
+    "deploy:rollback:orchestrator": "node scripts/deploy/rollback-blue-green.mjs --service orchestrator",
+    "deploy:cleanup": "node scripts/deploy/cleanup-inactive-slot.mjs",
+    "deploy:cleanup:web": "node scripts/deploy/cleanup-inactive-slot.mjs --service web",
+    "deploy:cleanup:api": "node scripts/deploy/cleanup-inactive-slot.mjs --service api",
+    "deploy:cleanup:orchestrator": "node scripts/deploy/cleanup-inactive-slot.mjs --service orchestrator"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.901.0",

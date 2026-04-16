@@ -3,6 +3,16 @@ name: Deploy Production
 on:
   workflow_dispatch:
     inputs:
+      service:
+        description: Service to deploy
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - web
+          - api
+          - orchestrator
       allow_contract_migrations:
         description: Allow contract migrations during this rollout
         required: false
@@ -35,13 +45,13 @@ jobs:
         run: npm run prisma:generate
 
       - name: Check migration safety
-        if: ${{ !inputs.allow_contract_migrations }}
+        if: ${{ (inputs.service == 'all' || inputs.service == 'api') && !inputs.allow_contract_migrations }}
         run: npm run deploy:check
 
-      - name: Deploy blue/green
+      - name: Deploy selected service
         if: ${{ !inputs.allow_contract_migrations }}
-        run: npm run deploy:blue-green
+        run: npm run deploy:blue-green -- --service ${{ inputs.service }}
 
-      - name: Deploy blue/green with contract migrations
+      - name: Deploy selected service with contract migrations
         if: ${{ inputs.allow_contract_migrations }}
-        run: npm run deploy:blue-green -- --allow-contract
+        run: npm run deploy:blue-green -- --service ${{ inputs.service }} --allow-contract
