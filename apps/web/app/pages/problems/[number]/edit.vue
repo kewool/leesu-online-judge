@@ -45,6 +45,18 @@ async function handleSubmit(payload: Record<string, unknown>) {
     isSaving.value = false
   }
 }
+
+async function handleUploadImage(file: File) {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const response = await useApi<any>(`/problems/${problemNumber.value}/assets`, {
+    method: 'POST',
+    body: formData,
+  })
+
+  return response.asset.markdown as string
+}
 </script>
 
 <template>
@@ -71,6 +83,7 @@ async function handleSubmit(payload: Record<string, unknown>) {
         :submitting="isSaving"
         :error-message="errorMessage"
         :initial-problem="problem"
+        :upload-image="handleUploadImage"
         :allow-title-edit="false"
         @submit="handleSubmit"
       />

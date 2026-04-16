@@ -18,6 +18,7 @@ const props = withDefaults(
     initialProblem?: any | null
     allowTitleEdit?: boolean
     errorMessage?: string
+    uploadImage?: ((file: File) => Promise<string>) | null
   }>(),
   {
     description: '',
@@ -25,6 +26,7 @@ const props = withDefaults(
     initialProblem: null,
     allowTitleEdit: true,
     errorMessage: '',
+    uploadImage: null,
   },
 )
 
@@ -212,6 +214,7 @@ function handleSubmit() {
               id="problem-statement"
               v-model="form.statementMd"
               min-height-class="min-h-[220px]"
+              :upload-image="uploadImage"
               required
             />
           </div>
@@ -223,6 +226,7 @@ function handleSubmit() {
                 id="problem-input"
                 v-model="form.inputSpecMd"
                 min-height-class="min-h-[160px]"
+                :upload-image="uploadImage"
                 required
               />
             </div>
@@ -233,6 +237,7 @@ function handleSubmit() {
                 id="problem-output"
                 v-model="form.outputSpecMd"
                 min-height-class="min-h-[160px]"
+                :upload-image="uploadImage"
                 required
               />
             </div>
@@ -244,6 +249,7 @@ function handleSubmit() {
               id="problem-constraint-md"
               v-model="form.constraintMd"
               min-height-class="min-h-[120px]"
+              :upload-image="uploadImage"
             />
           </div>
 
@@ -263,6 +269,7 @@ function handleSubmit() {
               id="problem-hint"
               v-model="form.hintMd"
               min-height-class="min-h-[120px]"
+              :upload-image="uploadImage"
             />
           </div>
         </section>
@@ -301,6 +308,7 @@ function handleSubmit() {
                 <MarkdownEditorField
                   v-model="example.explanation"
                   min-height-class="min-h-[96px]"
+                  :upload-image="uploadImage"
                 />
               </div>
             </div>

@@ -13,10 +13,14 @@ import {
   Patch,
   Post,
   Query,
+  Res,
   UnauthorizedException,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Type } from 'class-transformer';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   JudgeStrategy,
   ProblemJudgeDataStatus,
@@ -34,6 +38,7 @@ import {
   IsBoolean,
   IsEnum,
   IsInt,
+  Matches,
   IsOptional,
   IsString,
   MaxLength,
@@ -41,6 +46,7 @@ import {
   Min,
   ValidateNested,
 } from 'class-validator';
+import type { Response } from 'express';
 import JSZip from 'jszip';
 import {
   CurrentUser,
@@ -48,6 +54,7 @@ import {
   Roles,
   type AuthenticatedUser,
 } from '../common/auth';
+import { apiConfig } from '../common/config';
 import { MainPrismaService } from '../common/prisma.service';
 import { AppRedisService } from '../common/redis.service';
 import { StorageService } from '../common/storage.service';
@@ -63,6 +70,12 @@ type ProblemExampleInput = {
   input?: string;
   output?: string;
   explanation?: string;
+};
+
+type UploadedImageFile = {
+  buffer: Buffer;
+  mimetype: string;
+  originalname: string;
 };
 
 class UpsertProblemDto {
@@ -126,6 +139,11 @@ class UpsertProblemDto {
   @ArrayMaxSize(20)
   @IsString({ each: true })
   tags!: string[];
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-zA-Z0-9_-]{8,64}$/)
+  draftAssetKey?: string;
 }
 
 class UpdateProblemDto {
@@ -553,61 +571,95 @@ export class ProblemsService {
       });
       const nextNumber = (latest?.number ?? 0) + 1;
       const storage = resolveProblemStorage(nextNumber);
+      const migratedDraftAssets = dto.draftAssetKey
+        ? await this.migrateDraftAssetsForCreate(
+            nextNumber,
+            actor.sub,
+            dto.draftAssetKey,
+            dto,
+          )
+        : null;
 
-      const problem = await this.prisma.problem.create({
-        data: {
-          number: nextNumber,
-          title: dto.title,
-          difficulty: null,
-          visibility: ProblemVisibility.DRAFT,
-          judgeDataStatus: ProblemJudgeDataStatus.EMPTY,
-          verificationStatus: ProblemVerificationStatus.PENDING,
-          judgeStrategy: dto.judgeStrategy,
-          summary: dto.summary,
-          statementMd: dto.statementMd,
-          inputSpecMd: dto.inputSpecMd,
-          outputSpecMd: dto.outputSpecMd,
-          constraintMd: dto.constraintMd,
-          constraints: dto.constraints ?? [],
-          examplesJson: normalizeExamples(dto.examples),
-          hintMd: dto.hintMd,
-          source: dto.source,
-          timeLimitMs: dto.timeLimitMs,
-          memoryLimitKb: dto.memoryLimitKb,
-          outputLimitKb: dto.outputLimitKb ?? 1024,
-          bundleManifestKey: storage.bundleManifestKey,
-          testcaseBundleKey: storage.testcaseBundleKey,
-          assetPrefix: storage.assetPrefix,
-          createdById: actor.sub,
-          tags: {
-            create: dto.tags.map((tag) => ({
-              tag: {
-                connectOrCreate: {
-                  where: { slug: slugifyTag(tag) },
-                  create: {
-                    slug: slugifyTag(tag),
-                    name: tag,
+      try {
+        const problem = await this.prisma.problem.create({
+          data: {
+            number: nextNumber,
+            title: dto.title,
+            difficulty: null,
+            visibility: ProblemVisibility.DRAFT,
+            judgeDataStatus: ProblemJudgeDataStatus.EMPTY,
+            verificationStatus: ProblemVerificationStatus.PENDING,
+            judgeStrategy: dto.judgeStrategy,
+            summary: dto.summary,
+            statementMd:
+              migratedDraftAssets?.statementMd ?? dto.statementMd,
+            inputSpecMd:
+              migratedDraftAssets?.inputSpecMd ?? dto.inputSpecMd,
+            outputSpecMd:
+              migratedDraftAssets?.outputSpecMd ?? dto.outputSpecMd,
+            constraintMd:
+              migratedDraftAssets?.constraintMd ?? dto.constraintMd,
+            constraints: dto.constraints ?? [],
+            examplesJson: normalizeExamples(
+              migratedDraftAssets?.examples ?? dto.examples,
+            ),
+            hintMd: migratedDraftAssets?.hintMd ?? dto.hintMd,
+            source: dto.source,
+            timeLimitMs: dto.timeLimitMs,
+            memoryLimitKb: dto.memoryLimitKb,
+            outputLimitKb: dto.outputLimitKb ?? 1024,
+            bundleManifestKey: storage.bundleManifestKey,
+            testcaseBundleKey: storage.testcaseBundleKey,
+            assetPrefix: storage.assetPrefix,
+            createdById: actor.sub,
+            tags: {
+              create: dto.tags.map((tag) => ({
+                tag: {
+                  connectOrCreate: {
+                    where: { slug: slugifyTag(tag) },
+                    create: {
+                      slug: slugifyTag(tag),
+                      name: tag,
+                    },
                   },
                 },
-              },
-            })),
-          },
-        },
-        include: {
-          createdBy: {
-            select: {
-              id: true,
-              handle: true,
-              displayName: true,
+              })),
             },
           },
-          tags: {
-            include: { tag: true },
+          include: {
+            createdBy: {
+              select: {
+                id: true,
+                handle: true,
+                displayName: true,
+              },
+            },
+            tags: {
+              include: { tag: true },
+            },
           },
-        },
-      });
+        });
 
-      return { problem: serializeProblem(problem, actor) };
+        if (migratedDraftAssets) {
+          await Promise.all(
+            migratedDraftAssets.sourceKeys.map((sourceKey) =>
+              this.storage.deleteProblemObject(sourceKey),
+            ),
+          );
+        }
+
+        return { problem: serializeProblem(problem, actor) };
+      } catch (error) {
+        if (migratedDraftAssets) {
+          await Promise.all(
+            migratedDraftAssets.targetKeys.map((targetKey) =>
+              this.storage.deleteProblemObject(targetKey),
+            ),
+          );
+        }
+
+        throw error;
+      }
     } finally {
       await this.redis.releaseLock(lockKey, lockToken);
     }
@@ -880,6 +932,112 @@ export class ProblemsService {
         cases: cases.map(({ inputKey: _inputKey, outputKey: _outputKey, ...rest }) => rest),
       },
     };
+  }
+
+  async uploadAsset(
+    problemNumber: number,
+    actor: AuthenticatedUser | undefined,
+    file: UploadedImageFile | undefined,
+  ) {
+    const problem = await this.getManageableProblem(problemNumber, actor);
+
+    if (!file) {
+      throw new BadRequestException('Image file is required.');
+    }
+
+    const contentType = normalizeProblemAssetContentType(file.mimetype);
+    if (!contentType) {
+      throw new BadRequestException(
+        'Only PNG, JPG, WEBP, GIF, and AVIF images are allowed.',
+      );
+    }
+
+    const fileName = buildProblemAssetFileName(file.originalname, contentType);
+    const storage = resolveProblemStorage(problem.number);
+    const assetKey = `${storage.assetPrefix}/${fileName}`;
+
+    await this.storage.putProblemBuffer(assetKey, file.buffer, contentType);
+
+    const url = buildProblemAssetUrl(problem.number, fileName);
+
+    return {
+      asset: {
+        fileName,
+        url,
+        markdown: `![${buildProblemAssetAltText(file.originalname)}](${url})`,
+      },
+    };
+  }
+
+  async uploadDraftAsset(
+    draftKey: string,
+    actor: AuthenticatedUser | undefined,
+    file: UploadedImageFile | undefined,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    assertProblemDraftAssetKey(draftKey);
+
+    if (!file) {
+      throw new BadRequestException('Image file is required.');
+    }
+
+    const contentType = normalizeProblemAssetContentType(file.mimetype);
+    if (!contentType) {
+      throw new BadRequestException(
+        'Only PNG, JPG, WEBP, GIF, and AVIF images are allowed.',
+      );
+    }
+
+    const fileName = buildProblemAssetFileName(file.originalname, contentType);
+    const storage = resolveProblemDraftAssetStorage(actor.sub, draftKey);
+    const assetKey = `${storage.assetPrefix}/${fileName}`;
+
+    await this.storage.putProblemBuffer(assetKey, file.buffer, contentType);
+
+    const url = buildProblemDraftAssetUrl(draftKey, fileName);
+
+    return {
+      asset: {
+        fileName,
+        url,
+        markdown: `![${buildProblemAssetAltText(file.originalname)}](${url})`,
+      },
+    };
+  }
+
+  async getAsset(
+    problemNumber: number,
+    fileName: string,
+    actor: AuthenticatedUser | undefined,
+  ) {
+    const problem = await this.getAssetReadableProblem(problemNumber, actor);
+    const storage = resolveProblemStorage(problem.number);
+    const object = await this.storage.getProblemObject(
+      `${storage.assetPrefix}/${fileName}`,
+    );
+
+    return {
+      ...object,
+      visibility: problem.visibility,
+    };
+  }
+
+  async getDraftAsset(
+    draftKey: string,
+    fileName: string,
+    actor: AuthenticatedUser | undefined,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    assertProblemDraftAssetKey(draftKey);
+
+    const storage = resolveProblemDraftAssetStorage(actor.sub, draftKey);
+    return this.storage.getProblemObject(`${storage.assetPrefix}/${fileName}`);
   }
 
   async updateDuelSettings(
@@ -1467,6 +1625,110 @@ export class ProblemsService {
     return problem;
   }
 
+  private async migrateDraftAssetsForCreate(
+    problemNumber: number,
+    userId: string,
+    draftKey: string,
+    dto: UpsertProblemDto,
+  ) {
+    assertProblemDraftAssetKey(draftKey);
+
+    const statementMd = dto.statementMd ?? '';
+    const inputSpecMd = dto.inputSpecMd ?? '';
+    const outputSpecMd = dto.outputSpecMd ?? '';
+    const constraintMd = dto.constraintMd ?? undefined;
+    const hintMd = dto.hintMd ?? undefined;
+    const examples = dto.examples?.map((example) => ({ ...example })) ?? [];
+
+    const values = [
+      statementMd,
+      inputSpecMd,
+      outputSpecMd,
+      constraintMd ?? '',
+      hintMd ?? '',
+      ...examples.map((example) => example.explanation ?? ''),
+    ];
+    const fileNames = extractProblemDraftAssetFileNames(values, draftKey);
+
+    if (fileNames.length === 0) {
+      return null;
+    }
+
+    const sourceStorage = resolveProblemDraftAssetStorage(userId, draftKey);
+    const targetStorage = resolveProblemStorage(problemNumber);
+    const replacements = new Map<string, string>();
+    const sourceKeys: string[] = [];
+    const targetKeys: string[] = [];
+
+    for (const fileName of fileNames) {
+      const sourceKey = `${sourceStorage.assetPrefix}/${fileName}`;
+      const targetKey = `${targetStorage.assetPrefix}/${fileName}`;
+      const object = await this.storage.getProblemObject(sourceKey);
+
+      await this.storage.putProblemBuffer(targetKey, object.body, object.contentType);
+
+      replacements.set(
+        buildProblemDraftAssetUrl(draftKey, fileName),
+        buildProblemAssetUrl(problemNumber, fileName),
+      );
+      sourceKeys.push(sourceKey);
+      targetKeys.push(targetKey);
+    }
+
+    return {
+      statementMd: replaceProblemDraftAssetUrls(statementMd, replacements),
+      inputSpecMd: replaceProblemDraftAssetUrls(inputSpecMd, replacements),
+      outputSpecMd: replaceProblemDraftAssetUrls(outputSpecMd, replacements),
+      constraintMd:
+        constraintMd === undefined
+          ? undefined
+          : replaceProblemDraftAssetUrls(constraintMd, replacements),
+      hintMd:
+        hintMd === undefined
+          ? undefined
+          : replaceProblemDraftAssetUrls(hintMd, replacements),
+      examples: examples.map((example) => ({
+        ...example,
+        explanation: example.explanation
+          ? replaceProblemDraftAssetUrls(example.explanation, replacements)
+          : example.explanation,
+      })),
+      sourceKeys,
+      targetKeys,
+    };
+  }
+
+  private async getAssetReadableProblem(
+    problemNumber: number,
+    user?: AuthenticatedUser,
+  ) {
+    const problem = await this.prisma.problem.findUnique({
+      where: { number: problemNumber },
+      select: {
+        id: true,
+        number: true,
+        createdById: true,
+        visibility: true,
+      },
+    });
+
+    if (!problem) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    if (
+      problem.visibility !== ProblemVisibility.PUBLIC &&
+      (!user ||
+        (problem.createdById !== user.sub &&
+          user.role !== UserRole.ADMIN &&
+          user.role !== UserRole.MODERATOR))
+    ) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    return problem;
+  }
+
   private async getAccessibleProblem(
     problemNumber: number,
     user?: AuthenticatedUser,
@@ -1590,6 +1852,84 @@ export class ProblemsController {
       user,
       dto,
     );
+  }
+
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 8 * 1024 * 1024,
+      },
+    }),
+  )
+  @Post('problems/:number/assets')
+  async uploadAsset(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @UploadedFile() file: UploadedImageFile | undefined,
+  ) {
+    return this.problemsService.uploadAsset(
+      parseProblemNumber(numberParam),
+      user,
+      file,
+    );
+  }
+
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 8 * 1024 * 1024,
+      },
+    }),
+  )
+  @Post('problem-drafts/:draftKey/assets')
+  async uploadDraftAsset(
+    @Param('draftKey') draftKey: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @UploadedFile() file: UploadedImageFile | undefined,
+  ) {
+    return this.problemsService.uploadDraftAsset(draftKey, user, file);
+  }
+
+  @Public()
+  @Get('problems/:number/assets/:filename')
+  async getAsset(
+    @Param('number') numberParam: string,
+    @Param('filename') fileName: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Res() response: Response,
+  ) {
+    const asset = await this.problemsService.getAsset(
+      parseProblemNumber(numberParam),
+      fileName,
+      user,
+    );
+    response.setHeader('Content-Type', asset.contentType);
+    response.setHeader(
+      'Cache-Control',
+      asset.visibility === ProblemVisibility.PUBLIC
+        ? 'public, max-age=300'
+        : 'private, no-store',
+    );
+    response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    response.send(asset.body);
+  }
+
+  @Get('problem-drafts/:draftKey/assets/:filename')
+  async getDraftAsset(
+    @Param('draftKey') draftKey: string,
+    @Param('filename') fileName: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Res() response: Response,
+  ) {
+    const asset = await this.problemsService.getDraftAsset(
+      draftKey,
+      fileName,
+      user,
+    );
+    response.setHeader('Content-Type', asset.contentType);
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    response.send(asset.body);
   }
 
   @Roles('ADMIN')
@@ -1900,6 +2240,127 @@ function resolveProblemStorage(problemNumber: number) {
     testcaseBundleKey: `${baseKey}/bundle.zip`,
     assetPrefix: `assets/${baseKey}`,
   };
+}
+
+function resolveProblemDraftAssetStorage(userId: string, draftKey: string) {
+  return {
+    assetPrefix: `assets/problem-drafts/${userId}/${draftKey}`,
+  };
+}
+
+function normalizeProblemAssetContentType(mimeType: string) {
+  if (mimeType === 'image/png') {
+    return 'image/png';
+  }
+
+  if (mimeType === 'image/jpeg') {
+    return 'image/jpeg';
+  }
+
+  if (mimeType === 'image/webp') {
+    return 'image/webp';
+  }
+
+  if (mimeType === 'image/gif') {
+    return 'image/gif';
+  }
+
+  if (mimeType === 'image/avif') {
+    return 'image/avif';
+  }
+
+  return null;
+}
+
+function buildProblemAssetFileName(
+  originalName: string,
+  contentType: string,
+) {
+  const extension = getProblemAssetExtension(contentType);
+  const baseName = originalName.replace(/\.[^.]+$/, '');
+  const slug = baseName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  const prefix = slug || 'image';
+
+  return `${Date.now()}-${randomUUID().slice(0, 8)}-${prefix}.${extension}`;
+}
+
+function buildProblemAssetAltText(originalName: string) {
+  const value = originalName.replace(/\.[^.]+$/, '').trim();
+  return value || 'image';
+}
+
+function getProblemAssetExtension(contentType: string) {
+  if (contentType === 'image/png') {
+    return 'png';
+  }
+
+  if (contentType === 'image/webp') {
+    return 'webp';
+  }
+
+  if (contentType === 'image/gif') {
+    return 'gif';
+  }
+
+  if (contentType === 'image/avif') {
+    return 'avif';
+  }
+
+  return 'jpg';
+}
+
+function buildProblemAssetUrl(problemNumber: number, fileName: string) {
+  const baseUrl = apiConfig.urls.api.replace(/\/$/, '');
+  return `${baseUrl}/problems/${problemNumber}/assets/${encodeURIComponent(fileName)}`;
+}
+
+function buildProblemDraftAssetUrl(draftKey: string, fileName: string) {
+  const baseUrl = apiConfig.urls.api.replace(/\/$/, '');
+  return `${baseUrl}/problem-drafts/${encodeURIComponent(draftKey)}/assets/${encodeURIComponent(fileName)}`;
+}
+
+function assertProblemDraftAssetKey(draftKey: string) {
+  if (!/^[a-zA-Z0-9_-]{8,64}$/.test(draftKey)) {
+    throw new BadRequestException('Invalid draft asset key.');
+  }
+}
+
+function extractProblemDraftAssetFileNames(values: string[], draftKey: string) {
+  const prefix = escapeRegExp(buildProblemDraftAssetUrl(draftKey, ''));
+  const pattern = new RegExp(`${prefix}([^\\s)"]+)`, 'g');
+  const fileNames = new Set<string>();
+
+  for (const value of values) {
+    let match: RegExpExecArray | null;
+
+    while ((match = pattern.exec(value)) !== null) {
+      fileNames.add(decodeURIComponent(match[1]));
+    }
+  }
+
+  return [...fileNames];
+}
+
+function replaceProblemDraftAssetUrls(
+  value: string,
+  replacements: Map<string, string>,
+) {
+  let nextValue = value;
+
+  for (const [from, to] of replacements) {
+    nextValue = nextValue.split(from).join(to);
+  }
+
+  return nextValue;
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function assertSupportedProblemVisibility(visibility: ProblemVisibility) {

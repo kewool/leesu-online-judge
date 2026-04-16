@@ -11,6 +11,22 @@ if (!user.value) {
 
 const isSaving = ref(false)
 const errorMessage = ref('')
+const draftAssetKey = ref(
+  globalThis.crypto?.randomUUID?.() ??
+    `draft-${Math.random().toString(36).slice(2, 14)}`,
+)
+
+async function handleUploadImage(file: File) {
+  const formData = new FormData()
+  formData.append('file', file)
+
+  const response = await useApi<any>(`/problem-drafts/${draftAssetKey.value}/assets`, {
+    method: 'POST',
+    body: formData,
+  })
+
+  return response.asset.markdown as string
+}
 
 async function handleSubmit(payload: Record<string, unknown>) {
   errorMessage.value = ''
@@ -19,7 +35,10 @@ async function handleSubmit(payload: Record<string, unknown>) {
   try {
     const response = await useApi<any>('/problems', {
       method: 'POST',
-      body: payload,
+      body: {
+        ...payload,
+        draftAssetKey: draftAssetKey.value,
+      },
     })
 
     await navigateTo(`/problems/${response.problem.number}/judge-data`)
@@ -47,6 +66,7 @@ async function handleSubmit(payload: Record<string, unknown>) {
         :submit-label="text('초안 저장', 'Save draft')"
         :submitting="isSaving"
         :error-message="errorMessage"
+        :upload-image="handleUploadImage"
         @submit="handleSubmit"
       />
     </main>
