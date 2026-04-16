@@ -61,7 +61,9 @@ watch(
   <header ref="menuRoot" class="sticky top-0 z-50 border-b border-border bg-background">
     <div class="mx-auto max-w-7xl px-4">
       <div class="flex h-14 items-center justify-between">
-        <NuxtLink to="/" class="text-lg font-bold tracking-tight">AlgoHub</NuxtLink>
+        <NuxtLink to="/" class="shrink-0">
+          <BrandLogo size="md" />
+        </NuxtLink>
 
         <nav class="hidden items-center gap-1 md:flex">
           <NuxtLink

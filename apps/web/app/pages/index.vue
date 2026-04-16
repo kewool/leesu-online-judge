@@ -33,7 +33,7 @@ const totals = computed(() => ({
 const structuredData = computed(() => ({
   '@context': 'https://schema.org',
   '@type': 'WebSite',
-  name: 'AlgoHub',
+  name: 'Leesu Online Judge',
   url: runtimeConfig.public.siteUrl || 'https://algohub.example.com',
   description: text(
     '알고리즘 문제 풀이와 채점을 제공하는 온라인 저지 플랫폼입니다.',
@@ -45,7 +45,7 @@ const structuredData = computed(() => ({
 useHead(() => ({
   script: [
     {
-      id: 'algohub-structured-data',
+      id: 'leesu-online-judge-structured-data',
       type: 'application/ld+json',
       children: JSON.stringify(structuredData.value),
     },
@@ -114,7 +114,7 @@ useHead(() => ({
 
       <section class="border-b border-border">
         <div class="mx-auto max-w-7xl px-4 py-16">
-          <h2 class="mb-8 text-center text-2xl font-bold">{{ text('AlgoHub 기능', 'What AlgoHub offers') }}</h2>
+          <h2 class="mb-8 text-center text-2xl font-bold">{{ text('Leesu Online Judge 기능', 'What Leesu Online Judge offers') }}</h2>
           <div class="grid gap-6 md:grid-cols-3">
             <div class="ui-card">
               <div class="ui-card-header">

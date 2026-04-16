@@ -12,9 +12,7 @@ const { text } = useLocale()
 const {
   formatDate,
   formatSourceLength,
-  getJudgeDataStatusLabel,
   getProblemVisibilityLabel,
-  getProblemVerificationLabel,
   getTierClass,
   hasProblemTier,
   getLanguageLabel,
@@ -169,16 +167,12 @@ async function deleteNote() {
             <div class="mb-2 flex flex-wrap items-center gap-3">
               <span class="font-mono text-muted-foreground">#{{ problem.number }}</span>
               <span class="ui-badge ui-badge-secondary">{{ getProblemVisibilityLabel(problem.visibility) }}</span>
-              <span class="ui-badge ui-badge-secondary">{{ getJudgeDataStatusLabel(problem.judgeDataStatus) }}</span>
-              <span v-if="problem.canEdit" class="ui-badge ui-badge-secondary">
-                {{ getProblemVerificationLabel(problem.verificationStatus) }}
-              </span>
             </div>
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div class="flex flex-wrap items-center gap-3">
               <h1 class="text-2xl font-bold">{{ problem.title }}</h1>
               <span
                 v-if="hasProblemTier(problem.problemTier)"
-                :class="['ui-badge ui-badge-outline shrink-0', getTierClass(problem.problemTier)]"
+                :class="['ui-badge ui-badge-outline shrink-0 self-center', getTierClass(problem.problemTier)]"
               >
                 {{ problem.problemTier }}
               </span>
@@ -504,9 +498,9 @@ async function deleteNote() {
 
           <div class="space-y-3">
             <div>
-              <h3 class="text-lg font-semibold">{{ text('문제 랭킹', 'Problem ranking') }}</h3>
+              <h3 class="text-lg font-semibold">{{ text('숏코딩 랭킹', 'Short code ranking') }}</h3>
               <p class="text-sm text-muted-foreground">
-                {{ text('사용자별 최고 정답 기준입니다.', 'Based on each user’s best accepted submission.') }}
+                {{ text('사용자별 최단 정답 기준입니다.', 'Based on each user’s shortest accepted submission.') }}
               </p>
             </div>
           </div>

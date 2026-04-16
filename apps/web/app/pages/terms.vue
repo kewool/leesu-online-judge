@@ -19,8 +19,8 @@ const { text } = useLocale()
           <h2 class="text-xl font-semibold">{{ text('1. 목적', '1. Purpose') }}</h2>
           <p class="text-sm leading-7 text-muted-foreground">
             {{ text(
-              '이 약관은 AlgoHub가 제공하는 온라인 저지, 커뮤니티, 문제집, 랭킹, 1vs1 및 관련 부가 서비스의 이용 조건과 권리, 의무를 정하는 것을 목적으로 합니다.',
-              'These Terms govern the conditions, rights, and responsibilities related to the online judge, community, workbook, ranking, 1vs1, and related services provided by AlgoHub.',
+              '이 약관은 Leesu Online Judge가 제공하는 온라인 저지, 커뮤니티, 문제집, 랭킹, 1vs1 및 관련 부가 서비스의 이용 조건과 권리, 의무를 정하는 것을 목적으로 합니다.',
+              'These Terms govern the conditions, rights, and responsibilities related to the online judge, community, workbook, ranking, 1vs1, and related services provided by Leesu Online Judge.',
             ) }}
           </p>
         </section>

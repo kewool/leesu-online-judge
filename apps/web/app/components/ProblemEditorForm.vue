@@ -179,11 +179,6 @@ function handleSubmit() {
             </p>
           </div>
 
-          <div class="space-y-2">
-            <label for="problem-source" class="text-sm font-medium">{{ text('출처', 'Source') }}</label>
-            <input id="problem-source" v-model="form.source" class="ui-input" />
-          </div>
-
           <div class="space-y-2 md:col-span-2">
             <label for="problem-summary" class="text-sm font-medium">{{ text('요약', 'Summary') }}</label>
             <textarea id="problem-summary" v-model="form.summary" class="ui-textarea min-h-[96px]" />
@@ -272,6 +267,11 @@ function handleSubmit() {
               :upload-image="uploadImage"
             />
           </div>
+
+          <div class="space-y-2">
+            <label for="problem-source" class="text-sm font-medium">{{ text('출처', 'Source') }}</label>
+            <textarea id="problem-source" v-model="form.source" class="ui-textarea min-h-[96px]" />
+          </div>
         </section>
 
         <section class="space-y-4">
@@ -336,3 +336,4 @@ function handleSubmit() {
     </div>
   </div>
 </template>
+

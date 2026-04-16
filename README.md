@@ -27,7 +27,7 @@ Nuxt 3, NestJS, PostgreSQL, Redis, MinIO, and Judge0 CE based online judge platf
 docker compose up -d main-db judge-meta-db app-redis judge-redis minio judge0-db judge0-redis judge0-server judge0-worker
 ```
 
-3. Apply schemas and seed data:
+3. Apply schemas and local development seed data:
 
 ```bash
 docker compose --profile setup run --rm bootstrap
@@ -50,6 +50,12 @@ docker compose up --build -d api orchestrator web
 
 - `admin / Admin1234!`
 - `demo / Demo1234!`
+
+## Local-only seed policy
+
+- `npm run db:seed:dev` and `npm run storage:seed:dev` are for local development only.
+- Production rollout must not run any seed script.
+- Production uses migrations only: `npm run db:migrate:deploy`
 
 ## Architecture
 

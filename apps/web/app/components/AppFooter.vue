@@ -6,7 +6,9 @@ const { text } = useLocale()
   <footer class="border-t border-border bg-background">
     <div class="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-8 md:flex-row md:items-center md:justify-between">
       <div class="space-y-1">
-        <div class="font-bold">AlgoHub</div>
+        <div>
+          <BrandLogo size="lg" />
+        </div>
         <div class="text-sm text-muted-foreground">
           {{ text('문제 풀이를 사랑하는 개발자들을 위해 만들어졌습니다.', 'Built for developers who love solving problems.') }}
         </div>

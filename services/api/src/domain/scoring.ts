@@ -109,16 +109,30 @@ const duelTierDefinitions: DuelTierDefinition[] = [
   { label: 'Bronze', minScore: 0 },
 ];
 
-const difficultyVoteCeilingByUserTier: Record<TierFamily, TierFamily> = {
-  Bronze: 'Silver',
-  Silver: 'Gold',
-  Gold: 'Platinum',
-  Platinum: 'Diamond',
-  Diamond: 'Zenith',
-  Mithril: 'Zenith',
-  Astra: 'Zenith',
-  Paragon: 'Zenith',
-  Zenith: 'Zenith',
+const DIFFICULTY_VOTE_FAMILY_OFFSET = 3;
+
+const tierFamilyOrder: TierFamily[] = [
+  'Bronze',
+  'Silver',
+  'Gold',
+  'Platinum',
+  'Diamond',
+  'Mithril',
+  'Astra',
+  'Paragon',
+  'Zenith',
+];
+
+const tierFamilyMaxIndex: Record<TierFamily, number> = {
+  Bronze: 4,
+  Silver: 9,
+  Gold: 14,
+  Platinum: 19,
+  Diamond: 24,
+  Mithril: 25,
+  Astra: 26,
+  Paragon: 27,
+  Zenith: 28,
 };
 
 export function getProblemScoring(difficulty?: number | null) {
@@ -160,12 +174,18 @@ export function getDuelTier(rating?: number | null): TierFamily {
 
 export function getDifficultyVoteLimit(score?: number | null) {
   const userTier = getUserTierMeta(score);
-  const ceilingTier = difficultyVoteCeilingByUserTier[userTier.family];
-  const maxTierIndex =
-    [...problemTierDefinitions]
-      .reverse()
-      .find((tier) => tier.family === ceilingTier)?.minDifficulty ??
-    problemTierDefinitions.length - 1;
+  const userTierFamilyIndex = Math.max(
+    0,
+    tierFamilyOrder.findIndex((family) => family === userTier.family),
+  );
+  const maxFamily =
+    tierFamilyOrder[
+      Math.min(
+        tierFamilyOrder.length - 1,
+        userTierFamilyIndex + DIFFICULTY_VOTE_FAMILY_OFFSET,
+      )
+    ];
+  const maxTierIndex = tierFamilyMaxIndex[maxFamily];
 
   return {
     userTier: userTier.label,

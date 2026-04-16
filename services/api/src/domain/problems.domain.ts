@@ -482,7 +482,7 @@ export class ProblemsService {
     const problem = await this.getAccessibleProblem(problemNumber, user);
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
-    const ranking = await this.getProblemRankingState(
+    const ranking = await this.getProblemShortCodeRankingState(
       problem.id,
       page,
       pageSize,
@@ -1446,7 +1446,7 @@ export class ProblemsService {
     };
   }
 
-  private async getProblemRankingState(
+  private async getProblemShortCodeRankingState(
     problemId: string,
     page = 1,
     pageSize = 20,
@@ -1479,12 +1479,12 @@ export class ProblemsService {
           FROM "Submission" submissions
           WHERE submissions."problemId" = ${problemId}
             AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+            AND submissions."sourceLength" > 0
           ORDER BY
             submissions."userId",
-            submissions."score" DESC,
+            submissions."sourceLength" ASC,
             submissions."runtimeMs" ASC NULLS LAST,
             submissions."memoryKb" ASC NULLS LAST,
-            CASE WHEN submissions."sourceLength" > 0 THEN submissions."sourceLength" ELSE 2147483647 END ASC,
             submissions."submittedAt" ASC
         ) ranked
         INNER JOIN "User" users
@@ -1511,26 +1511,24 @@ export class ProblemsService {
           submissions."memoryKb",
           submissions."sourceLength",
           submissions."submittedAt",
-          submissions."score"
         FROM "Submission" submissions
         WHERE submissions."problemId" = ${problemId}
           AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+          AND submissions."sourceLength" > 0
         ORDER BY
           submissions."userId",
-          submissions."score" DESC,
+          submissions."sourceLength" ASC,
           submissions."runtimeMs" ASC NULLS LAST,
           submissions."memoryKb" ASC NULLS LAST,
-          CASE WHEN submissions."sourceLength" > 0 THEN submissions."sourceLength" ELSE 2147483647 END ASC,
           submissions."submittedAt" ASC
       ) ranked
       INNER JOIN "User" users
         ON users."id" = ranked."userId"
       WHERE users."role" = CAST(${UserRole.USER} AS "UserRole")
       ORDER BY
-        ranked."score" DESC,
+        ranked."sourceLength" ASC,
         ranked."runtimeMs" ASC NULLS LAST,
         ranked."memoryKb" ASC NULLS LAST,
-        CASE WHEN ranked."sourceLength" > 0 THEN ranked."sourceLength" ELSE 2147483647 END ASC,
         ranked."submittedAt" ASC
       LIMIT ${take}
       OFFSET ${offset}

@@ -17,4 +17,4 @@ COPY . .
 
 RUN npm run prisma:generate
 
-CMD ["bash", "-lc", "npm run db:push && npm run storage:seed && npm run db:seed"]
+CMD ["bash", "-lc", "npm run db:push && npm run storage:seed:dev && npm run db:seed:dev"]

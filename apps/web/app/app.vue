@@ -10,11 +10,18 @@ useHead(() => {
       : ''
 
   return {
-    titleTemplate: (chunk) => (chunk ? `${chunk} | AlgoHub` : 'AlgoHub'),
+    titleTemplate: (chunk) => (chunk ? `${chunk} | Leesu Online Judge` : 'Leesu Online Judge'),
     title: titleChunk || undefined,
     htmlAttrs: {
       lang: locale.value,
     },
+    link: [
+      {
+        rel: 'icon',
+        type: 'image/svg+xml',
+        href: '/brand/leesu-mark.svg',
+      },
+    ],
   }
 })
 </script>

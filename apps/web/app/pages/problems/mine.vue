@@ -3,7 +3,13 @@ definePageMeta({ titleText: { ko: '내 문제', en: 'My Problems' } })
 
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
-const { getJudgeDataStatusLabel, getProblemVisibilityLabel, getProblemVerificationLabel, getTierClass, hasProblemTier } = useUi()
+const {
+  getJudgeDataStatusLabel,
+  getProblemVisibilityLabel,
+  getProblemVerificationLabel,
+  getTierClass,
+  hasProblemTier,
+} = useUi()
 await fetchMe()
 
 if (!user.value) {
@@ -66,11 +72,11 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
                 <span class="ui-badge ui-badge-secondary">{{ getJudgeDataStatusLabel(problem.judgeDataStatus) }}</span>
                 <span class="ui-badge ui-badge-secondary">{{ getProblemVerificationLabel(problem.verificationStatus) }}</span>
               </div>
-              <div class="flex items-start justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-3">
                 <h2 class="text-xl font-semibold">{{ problem.title }}</h2>
                 <span
                   v-if="hasProblemTier(problem.problemTier)"
-                  :class="['ui-badge ui-badge-outline shrink-0', getTierClass(problem.problemTier)]"
+                  :class="['ui-badge ui-badge-outline shrink-0 self-center', getTierClass(problem.problemTier)]"
                 >
                   {{ problem.problemTier }}
                 </span>
