@@ -25,7 +25,6 @@ const posts = computed(() => postsData.value?.items ?? [])
 
 const totals = computed(() => ({
   problems: problemsData.value?.pagination?.total ?? 0,
-  rankings: rankingsData.value?.pagination?.total ?? 0,
   workbooks: workbooksData.value?.pagination?.total ?? 0,
   posts: postsData.value?.pagination?.total ?? 0,
 }))
@@ -91,20 +90,16 @@ useHead(() => ({
 
       <section class="border-b border-border bg-muted/30">
         <div class="mx-auto max-w-7xl px-4 py-12">
-          <div class="grid grid-cols-2 gap-8 md:grid-cols-4">
+          <div class="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
             <div class="text-center">
               <div class="mb-1 text-3xl font-bold">{{ totals.problems.toLocaleString() }}+</div>
               <div class="text-sm text-muted-foreground">{{ text('문제', 'Problems') }}</div>
             </div>
             <div class="text-center">
-              <div class="mb-1 text-3xl font-bold">{{ totals.rankings.toLocaleString() }}+</div>
-              <div class="text-sm text-muted-foreground">{{ text('사용자', 'Users') }}</div>
-            </div>
-            <div class="text-center">
               <div class="mb-1 text-3xl font-bold">{{ totals.workbooks.toLocaleString() }}+</div>
               <div class="text-sm text-muted-foreground">{{ text('문제집', 'Workbooks') }}</div>
             </div>
-            <div class="text-center">
+            <div class="text-center sm:col-span-2 lg:col-span-1">
               <div class="mb-1 text-3xl font-bold">{{ totals.posts.toLocaleString() }}+</div>
               <div class="text-sm text-muted-foreground">{{ text('게시글', 'Posts') }}</div>
             </div>

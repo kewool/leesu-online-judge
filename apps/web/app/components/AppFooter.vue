@@ -10,7 +10,7 @@ const { text } = useLocale()
           <BrandLogo size="lg" />
         </div>
         <div class="text-sm text-muted-foreground">
-          {{ text('문제 풀이를 사랑하는 개발자들을 위해 만들어졌습니다.', 'Built for developers who love solving problems.') }}
+          {{ text('우리는 낭만을 응원합니다.', 'We root for romance.') }}
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-4 text-sm text-muted-foreground">
