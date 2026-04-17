@@ -32,6 +32,17 @@ type Judge0SubmissionResult = {
   exit_signal?: number | null;
 };
 
+export class Judge0HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly responseBody?: string,
+  ) {
+    super(message);
+    this.name = 'Judge0HttpError';
+  }
+}
+
 @Injectable()
 export class Judge0Client {
   async submitBatch(submissions: Judge0SubmissionRequest[]) {
@@ -45,7 +56,12 @@ export class Judge0Client {
     );
 
     if (!response.ok) {
-      throw new Error(`Judge0 batch submission failed: ${response.status}`);
+      const responseBody = await response.text();
+      throw new Judge0HttpError(
+        `Judge0 batch submission failed: ${response.status}${responseBody ? ` - ${responseBody}` : ''}`,
+        response.status,
+        responseBody || undefined,
+      );
     }
 
     const payload = (await response.json()) as
@@ -79,7 +95,12 @@ export class Judge0Client {
     );
 
     if (!response.ok) {
-      throw new Error(`Judge0 batch fetch failed: ${response.status}`);
+      const responseBody = await response.text();
+      throw new Judge0HttpError(
+        `Judge0 batch fetch failed: ${response.status}${responseBody ? ` - ${responseBody}` : ''}`,
+        response.status,
+        responseBody || undefined,
+      );
     }
 
     const payload = (await response.json()) as

@@ -8,6 +8,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
   Param,
   Post,
@@ -102,6 +103,8 @@ type SubmissionJudgingProgress = {
 
 @Injectable()
 export class SubmissionsService {
+  private readonly logger = new Logger(SubmissionsService.name);
+
   constructor(
     private readonly prisma: MainPrismaService,
     private readonly storage: StorageService,
@@ -803,6 +806,7 @@ export class SubmissionsService {
   }
 
   private async dispatchToOrchestrator(submissionId: string): Promise<void> {
+    const dispatchUrl = `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/submissions/${submissionId}/dispatch`;
     const markDispatchFailure = async (message: string) => {
       await this.prisma.submission.update({
         where: { id: submissionId },
@@ -816,18 +820,19 @@ export class SubmissionsService {
     };
 
     try {
-      const response = await fetch(
-        `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/submissions/${submissionId}/dispatch`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-internal-token': apiConfig.internalServiceToken,
-          },
+      const response = await fetch(dispatchUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-internal-token': apiConfig.internalServiceToken,
         },
-      );
+      });
 
       if (!response.ok) {
+        const responseBody = await response.text();
+        this.logger.error(
+          `Orchestrator dispatch failed with ${response.status} for submission ${submissionId}. url=${dispatchUrl} body=${truncateForLog(responseBody)}`,
+        );
         await markDispatchFailure(
           'Orchestrator dispatch failed before execution.',
         );
@@ -838,6 +843,10 @@ export class SubmissionsService {
         throw error;
       }
 
+      this.logger.error(
+        `Orchestrator dispatch request threw for submission ${submissionId}. url=${dispatchUrl} error=${error instanceof Error ? error.message : String(error)}`,
+        error instanceof Error ? error.stack : undefined,
+      );
       await markDispatchFailure(
         'Orchestrator dispatch failed before execution.',
       );
@@ -1209,6 +1218,16 @@ function buildSubmissionCreateLockKey(userId: string) {
 
 function stripTrailingSlash(value: string) {
   return value.replace(/\/+$/, '');
+}
+
+function truncateForLog(value: string | null | undefined, maxLength = 400) {
+  if (!value) {
+    return '';
+  }
+
+  return value.length > maxLength
+    ? `${value.slice(0, maxLength)}...`
+    : value;
 }
 
 function delay(ms: number) {

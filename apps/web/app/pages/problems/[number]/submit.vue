@@ -82,29 +82,6 @@ const judgingProgressLabel = computed(() => {
 
   return getVerdictLabel(result.value?.status, result.value?.verdict)
 })
-const judgingProgressMeta = computed(() => {
-  if (!judgingProgress.value) {
-    return ''
-  }
-
-  const completed = Number(judgingProgress.value.completedCases ?? 0)
-  const total = Number(judgingProgress.value.totalCases ?? 0)
-
-  if (total > 0) {
-    return text('완료 {completed} / {total}', 'Completed {completed} / {total}', {
-      completed,
-      total,
-    })
-  }
-
-  if (judgingProgress.value.queueDepth) {
-    return text('현재 대기열 {count}건', '{count} jobs in queue', {
-      count: judgingProgress.value.queueDepth,
-    })
-  }
-
-  return ''
-})
 
 const editorLineCount = computed(() =>
   Math.max(1, sourceCode.value.split(/\r\n|\r|\n/).length),
@@ -137,20 +114,48 @@ watch(languageKey, (value) => {
 })
 
 async function pollSubmission(id: string) {
-  for (let index = 0; index < 20; index += 1) {
-    const detail = await useApi<any>(`/submissions/${id}`)
-    const submission = detail.submission
-    result.value = submission
-    if (!['PENDING', 'RUNNING', 'QUEUED'].includes(submission.status || submission.verdict)) {
-      return submission
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-  }
-
   const detail = await useApi<any>(`/submissions/${id}`)
   result.value = detail.submission
   return detail.submission
 }
+
+let resultRefreshTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearResultPolling() {
+  if (resultRefreshTimer) {
+    clearTimeout(resultRefreshTimer)
+    resultRefreshTimer = null
+  }
+}
+
+function scheduleResultPolling() {
+  clearResultPolling()
+
+  if (!isResultPending.value || !result.value?.id) {
+    return
+  }
+
+  const submissionId = result.value.id
+  resultRefreshTimer = setTimeout(async () => {
+    try {
+      await pollSubmission(submissionId)
+    } finally {
+      scheduleResultPolling()
+    }
+  }, 1000)
+}
+
+watch(
+  () => [result.value?.id, isResultPending.value] as const,
+  () => {
+    scheduleResultPolling()
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  clearResultPolling()
+})
 
 async function submitCode() {
   if (!problem.value) return
@@ -182,7 +187,7 @@ async function submitCode() {
     captchaSiteKey.value = ''
     captchaToken.value = ''
     result.value = response.submission
-    result.value = await pollSubmission(response.submission.id)
+    await pollSubmission(response.submission.id)
   } catch (error: any) {
     const code = error?.data?.code
     if (code === 'captcha_required' || code === 'captcha_invalid') {
@@ -363,7 +368,6 @@ async function submitCode() {
                   />
                 </div>
                 <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-                  <span v-if="judgingProgressMeta">{{ judgingProgressMeta }}</span>
                   <span v-if="judgingProgress.currentCase">
                     {{
                       text('현재 케이스 {caseIndex}', 'Current case {caseIndex}', {

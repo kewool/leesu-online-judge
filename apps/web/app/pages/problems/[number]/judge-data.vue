@@ -7,17 +7,11 @@ definePageMeta({
 type JudgeCase = {
   input: string
   output: string
-  score?: number | null
-  timeLimitMs?: number | null
-  memoryLimitKb?: number | null
 }
 
 type JudgeCaseUploadItem = {
   input: string
   output: string
-  score?: number | null
-  timeLimitMs?: number | null
-  memoryLimitKb?: number | null
 }
 
 type JudgeCaseUploadPayload = {
@@ -74,28 +68,10 @@ if (problem.value && !problem.value.canEdit) {
   await navigateTo(`/problems/${problemNumber.value}`)
 }
 
-function buildDefaultScores(count: number) {
-  const base = Math.floor(100 / count)
-  const remainder = 100 % count
-
-  return Array.from({ length: count }, (_, index) => base + (index < remainder ? 1 : 0))
-}
-
-function getDefaultCaseLimits() {
-  return {
-    timeLimitMs: problem.value?.timeLimitMs ?? 1000,
-    memoryLimitKb: problem.value?.memoryLimitKb ?? 262144,
-  }
-}
-
 function makeCase(overrides: Partial<JudgeCase> = {}): JudgeCase {
-  const defaults = getDefaultCaseLimits()
   return {
     input: '',
     output: '',
-    score: null,
-    timeLimitMs: defaults.timeLimitMs,
-    memoryLimitKb: defaults.memoryLimitKb,
     ...overrides,
   }
 }
@@ -110,9 +86,6 @@ watch(
         makeCase({
           input: item.input ?? '',
           output: item.output ?? '',
-          score: item.score ?? null,
-          timeLimitMs: item.timeLimitMs ?? undefined,
-          memoryLimitKb: item.memoryLimitKb ?? undefined,
         }),
       )
       return
@@ -137,13 +110,9 @@ function removeCase(index: number) {
 }
 
 function normalizeCases() {
-  const scores = buildDefaultScores(cases.value.length)
-  return cases.value.map((testcase, index) => ({
+  return cases.value.map((testcase) => ({
     input: testcase.input,
     output: testcase.output,
-    score: scores[index]!,
-    timeLimitMs: testcase.timeLimitMs ? Number(testcase.timeLimitMs) : undefined,
-    memoryLimitKb: testcase.memoryLimitKb ? Number(testcase.memoryLimitKb) : undefined,
   }))
 }
 
@@ -157,24 +126,6 @@ function parseRequiredText(value: unknown, label: string) {
   }
 
   return value
-}
-
-function parseOptionalInt(value: unknown, label: string, min: number) {
-  if (value === undefined || value === null || value === '') {
-    return null
-  }
-
-  const parsed = Number(value)
-  if (!Number.isInteger(parsed) || parsed < min) {
-    throw new Error(
-      text('{label}은 {min} 이상의 정수여야 합니다.', '{label} must be an integer greater than or equal to {min}.', {
-        label,
-        min,
-      }),
-    )
-  }
-
-  return parsed
 }
 
 function parseUploadedCases(raw: string) {
@@ -203,17 +154,10 @@ function parseUploadedCases(raw: string) {
     )
   }
 
-  const defaults = getDefaultCaseLimits()
-
   return payload.cases.map((item, index) =>
     makeCase({
       input: parseRequiredText(item?.input, `케이스 ${index + 1} 입력`),
       output: parseRequiredText(item?.output, `케이스 ${index + 1} 출력`),
-      timeLimitMs:
-        parseOptionalInt(item?.timeLimitMs, `케이스 ${index + 1} 시간 제한`, 100) ?? defaults.timeLimitMs,
-      memoryLimitKb:
-        parseOptionalInt(item?.memoryLimitKb, `케이스 ${index + 1} 메모리 제한`, 32768) ??
-        defaults.memoryLimitKb,
     }),
   )
 }
@@ -395,8 +339,8 @@ async function updateDuelEligible(nextValue: boolean) {
             <div class="ui-card-description">
               {{
                 text(
-                  '각 케이스 점수는 저장 시 총 100점 기준으로 자동 균등 배분됩니다.',
-                  'Case scores are automatically distributed evenly to a total of 100 when saved.',
+                  '각 테스트케이스는 입력과 출력만 저장되며, 시간/메모리 제한과 점수는 문제 설정을 따릅니다.',
+                  'Each test case stores only input and output. Time, memory, and scores follow the problem settings.',
                 )
               }}
             </div>
@@ -448,18 +392,6 @@ async function updateDuelEligible(nextValue: boolean) {
                 <div class="space-y-2">
                   <label class="text-sm font-medium">{{ text('출력', 'Output') }}</label>
                   <textarea v-model="testcase.output" class="ui-textarea min-h-[160px]" />
-                </div>
-              </div>
-
-              <div class="grid gap-4 md:grid-cols-2">
-                <div class="space-y-2">
-                  <label class="text-sm font-medium">{{ text('시간 제한', 'Time limit') }}</label>
-                  <input v-model.number="testcase.timeLimitMs" type="number" min="100" class="ui-input" />
-                </div>
-
-                <div class="space-y-2">
-                  <label class="text-sm font-medium">{{ text('메모리 제한', 'Memory limit') }}</label>
-                  <input v-model.number="testcase.memoryLimitKb" type="number" min="32768" class="ui-input" />
                 </div>
               </div>
             </div>

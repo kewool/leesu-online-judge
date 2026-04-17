@@ -40,6 +40,41 @@ const isSubmissionPending = computed(() =>
 const judgingProgressPercent = computed(() =>
   Math.max(0, Math.min(100, Number(judgingProgress.value?.percent ?? 0))),
 )
+const judgingProgressMeta = computed(() => {
+  if (!judgingProgress.value) {
+    return ''
+  }
+
+  const fragments: string[] = []
+  const completed = Number(judgingProgress.value.completedCases ?? 0)
+  const total = Number(judgingProgress.value.totalCases ?? 0)
+  const processing = Number(judgingProgress.value.processingCases ?? 0)
+
+  if (total > 0) {
+    fragments.push(text('완료 {completed} / {total}', 'Completed {completed} / {total}', {
+      completed,
+      total,
+    }))
+  }
+
+  if (processing > 0) {
+    fragments.push(
+      text('진행 {count}건', '{count} running', {
+        count: processing,
+      }),
+    )
+  }
+
+  if (judgingProgress.value.queueDepth && submission.value?.status === 'QUEUED') {
+    fragments.push(
+      text('현재 대기열 {count}건', '{count} jobs in queue', {
+        count: judgingProgress.value.queueDepth,
+      }),
+    )
+  }
+
+  return fragments.join(' · ')
+})
 const sourceLineCount = computed(() =>
   canViewSource.value
     ? Math.max(1, String(submission.value?.sourceCode ?? '').split(/\r\n|\r|\n/).length)
@@ -60,7 +95,7 @@ function scheduleRefresh() {
   refreshTimer = setTimeout(async () => {
     await refresh()
     scheduleRefresh()
-  }, 1500)
+  }, 1000)
 }
 
 watch(isSubmissionPending, () => {
@@ -189,7 +224,7 @@ onBeforeUnmount(() => {
             />
           </div>
           <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-            <span v-if="judgingProgress.totalCases > 0">
+            <span v-if="false && judgingProgress.totalCases > 0">
               {{
                 text('완료 {completed} / {total}', 'Completed {completed} / {total}', {
                   completed: judgingProgress.completedCases,
@@ -204,7 +239,7 @@ onBeforeUnmount(() => {
                 })
               }}
             </span>
-            <span v-if="judgingProgress.queueDepth && judgingProgress.state === 'QUEUED'">
+            <span v-if="false && judgingProgress.queueDepth && judgingProgress.state === 'QUEUED'">
               {{ text('현재 대기열 {count}건', '{count} jobs in queue', { count: judgingProgress.queueDepth }) }}
             </span>
           </div>

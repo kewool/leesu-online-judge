@@ -253,21 +253,6 @@ class UpsertProblemJudgeCaseDto {
 
   @IsString()
   output!: string;
-
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  score?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(100)
-  timeLimitMs?: number;
-
-  @IsOptional()
-  @IsInt()
-  @Min(32768)
-  memoryLimitKb?: number;
 }
 
 class UpsertProblemJudgeDataDto {
@@ -2939,22 +2924,15 @@ function normalizeJudgeCases(
   defaultTimeLimitMs: number,
   defaultMemoryLimitKb: number,
 ): StoredJudgeCase[] {
-  const explicitScores = cases.every(
-    (testcase) =>
-      typeof testcase.score === 'number' &&
-      Number.isInteger(testcase.score) &&
-      testcase.score >= 1,
-  )
-    ? cases.map((testcase) => testcase.score!)
-    : buildDefaultJudgeCaseScores(cases.length);
+  const defaultScores = buildDefaultJudgeCaseScores(cases.length);
 
   return cases.map((testcase, index) => ({
     index: index + 1,
     input: testcase.input ?? '',
     output: testcase.output ?? '',
-    score: explicitScores[index]!,
-    timeLimitMs: testcase.timeLimitMs ?? defaultTimeLimitMs,
-    memoryLimitKb: testcase.memoryLimitKb ?? defaultMemoryLimitKb,
+    score: defaultScores[index]!,
+    timeLimitMs: defaultTimeLimitMs,
+    memoryLimitKb: defaultMemoryLimitKb,
     inputKey: `problems/${problemNumber}/cases/${index + 1}.in`,
     outputKey: `problems/${problemNumber}/cases/${index + 1}.out`,
   }));

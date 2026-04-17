@@ -24,7 +24,7 @@ import {
 import { Job, Queue, Worker } from 'bullmq';
 import type Redis from 'ioredis';
 import { orchestratorConfig } from '../common/config';
-import { Judge0Client } from '../common/judge0.client';
+import { Judge0Client, Judge0HttpError } from '../common/judge0.client';
 import { JudgePrismaService } from '../common/judge-prisma.service';
 import { MainPrismaService } from '../common/main-prisma.service';
 import { OrchestratorRedisService } from '../common/redis.service';
@@ -41,6 +41,8 @@ import {
 } from './code-similarity';
 
 const DUEL_RATING_K = 32;
+const JUDGE0_BATCH_LIMIT = 20;
+const PROGRAM_CASE_BATCH_CONCURRENCY = 4;
 
 type SubmissionJobData = {
   submissionId: string;
@@ -243,25 +245,32 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         : judgeBatch?.executions.length ?? 0;
 
     const completedCases =
-      judgeBatch?.executions.filter(
-        (execution) =>
-          execution.state === JudgeExecutionState.COMPLETED ||
-          execution.state === JudgeExecutionState.FAILED,
-      ).length ?? 0;
+      judgeBatch?.executions.filter((execution) => isExecutionTerminal(execution.state))
+        .length ?? 0;
 
     const currentExecution =
       judgeBatch?.executions.find(
+        (execution) => execution.state === JudgeExecutionState.PROCESSING,
+      ) ??
+      judgeBatch?.executions.find(
         (execution) =>
-          execution.state !== JudgeExecutionState.COMPLETED &&
-          execution.state !== JudgeExecutionState.FAILED,
-      ) ?? null;
+          execution.state === JudgeExecutionState.SENT ||
+          execution.state === JudgeExecutionState.PENDING,
+      ) ??
+      null;
+    const visibleProgressCases =
+      completedCases +
+      (submission.status === SubmissionStatus.RUNNING && currentExecution ? 1 : 0);
 
     const percent =
       submission.status === SubmissionStatus.COMPLETED ||
       submission.status === SubmissionStatus.FAILED
         ? 100
         : totalCases > 0
-          ? Math.min(99, Math.floor((completedCases / totalCases) * 100))
+          ? Math.max(
+              visibleProgressCases > 0 ? 1 : 0,
+              Math.min(99, Math.floor((visibleProgressCases / totalCases) * 100)),
+            )
           : 0;
 
     return {
@@ -271,6 +280,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         percent,
         totalCases,
         completedCases,
+        processingCases:
+          currentExecution?.state === JudgeExecutionState.PROCESSING ? 1 : 0,
         currentCase:
           currentExecution && Number.isInteger(currentExecution.caseIndex)
             ? currentExecution.caseIndex + 1
@@ -278,10 +289,12 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         currentStatusDescription: currentExecution?.statusDescription ?? null,
         pollAttempts: judgeBatch?.pollAttempts ?? 0,
         queueDepth:
+          submission.status !== SubmissionStatus.QUEUED ||
           queueDepthRaw === null || Number.isNaN(Number(queueDepthRaw))
             ? null
             : Number(queueDepthRaw),
         estimatedWaitMs:
+          submission.status !== SubmissionStatus.QUEUED ||
           avgWaitMsRaw === null || Number.isNaN(Number(avgWaitMsRaw))
             ? null
             : Number(avgWaitMsRaw),
@@ -446,58 +459,91 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     manifest: ProblemManifest,
     judgeBatchId: string,
   ): Promise<FinalizedCase[]> {
-    const casePayloads = await Promise.all(
-      manifest.cases.map(async (testcase) => {
-        const [stdin, expectedOutput] = await Promise.all([
-          this.storage.getProblemText(testcase.inputKey),
-          testcase.outputKey
-            ? this.storage.getProblemText(testcase.outputKey)
-            : Promise.resolve(undefined),
-        ]);
-        return {
-          testcase,
-          stdin,
-          expectedOutput,
-        };
-      }),
-    );
+    const finalizedCases: FinalizedCase[] = [];
 
-    const programRequests = casePayloads.map(({ testcase, stdin, expectedOutput }) => ({
-      language_id: this.resolveLanguageId(submission.languageKey),
-      source_code: this.judge0.encodeText(submission.sourceCode)!,
-      stdin: this.judge0.encodeText(stdin),
-      expected_output:
-        manifest.strategy === 'STANDARD'
-          ? this.judge0.encodeText(expectedOutput)
-          : undefined,
-      cpu_time_limit:
-        (testcase.timeLimitMs ?? submission.problem.timeLimitMs) / 1000,
-      wall_time_limit:
-        ((testcase.timeLimitMs ?? submission.problem.timeLimitMs) * 2) / 1000,
-      memory_limit: testcase.memoryLimitKb ?? submission.problem.memoryLimitKb,
-      redirect_stderr_to_stdout: false,
-      enable_network: false,
-    }));
+    for (const testcaseBatch of chunkArray(
+      manifest.cases,
+      PROGRAM_CASE_BATCH_CONCURRENCY,
+    )) {
+      const loadedBatch = await Promise.all(
+        testcaseBatch.map(async (testcase) => {
+          const [stdin, expectedOutput] = await Promise.all([
+            this.storage.getProblemText(testcase.inputKey),
+            testcase.outputKey
+              ? this.storage.getProblemText(testcase.outputKey)
+              : Promise.resolve(undefined),
+          ]);
 
-    const tokens = await this.judge0.submitBatch(programRequests);
-    await this.judgePrisma.judgeExecution.createMany({
-      data: casePayloads.map(({ testcase, stdin, expectedOutput }, index) => ({
-        batchId: judgeBatchId,
-        caseIndex: testcase.index,
-        stage: JudgeExecutionStage.PROGRAM,
-        state: JudgeExecutionState.SENT,
-        languageKey: submission.languageKey,
-        token: tokens[index]?.token,
-        stdinKey: testcase.inputKey,
-        expectedKey: testcase.outputKey,
-        sourceHash: hashSource(submission.sourceCode),
-      })),
-    });
+          return {
+            testcase,
+            stdin,
+            expectedOutput,
+          };
+        }),
+      );
 
-    const programResults = await this.pollForResults(tokens.map((item) => item.token));
-    const cases = await Promise.all(
-      programResults.map(async (programResult, index) => {
-        const testcase = casePayloads[index]!.testcase;
+      const tokens = await this.submitProgramRequests(
+        loadedBatch.map(({ testcase, stdin, expectedOutput }) => ({
+          language_id: this.resolveLanguageId(submission.languageKey),
+          source_code: this.judge0.encodeText(submission.sourceCode)!,
+          stdin: this.judge0.encodeText(stdin),
+          expected_output:
+            manifest.strategy === 'STANDARD'
+              ? this.judge0.encodeText(expectedOutput)
+              : undefined,
+          cpu_time_limit:
+            (testcase.timeLimitMs ?? submission.problem.timeLimitMs) / 1000,
+          wall_time_limit:
+            ((testcase.timeLimitMs ?? submission.problem.timeLimitMs) * 2) / 1000,
+          memory_limit: testcase.memoryLimitKb ?? submission.problem.memoryLimitKb,
+          redirect_stderr_to_stdout: false,
+          enable_network: false,
+        })),
+      );
+
+      if (tokens.length !== loadedBatch.length || tokens.some((token) => !token?.token)) {
+        throw new InternalServerErrorException(
+          `Judge0 did not return tokens for all cases in batch starting at case ${loadedBatch[0]?.testcase.index + 1}.`,
+        );
+      }
+
+      await Promise.all(
+        loadedBatch.map(({ testcase }, index) =>
+          this.judgePrisma.judgeExecution.create({
+            data: {
+              batchId: judgeBatchId,
+              caseIndex: testcase.index,
+              stage: JudgeExecutionStage.PROGRAM,
+              state: JudgeExecutionState.SENT,
+              languageKey: submission.languageKey,
+              token: tokens[index]!.token,
+              stdinKey: testcase.inputKey,
+              expectedKey: testcase.outputKey,
+              sourceHash: hashSource(submission.sourceCode),
+            },
+          }),
+        ),
+      );
+
+      const programResults = await this.pollForResults(
+        tokens.map((token) => token.token),
+      );
+      const resultByToken = new Map(
+        programResults.map((result) => [result.token, result] as const),
+      );
+
+      let shouldStop = false;
+      for (let index = 0; index < loadedBatch.length; index += 1) {
+        const { testcase, stdin, expectedOutput } = loadedBatch[index]!;
+        const token = tokens[index]!.token;
+        const programResult = resultByToken.get(token);
+
+        if (!programResult) {
+          throw new InternalServerErrorException(
+            `Judge0 did not return a result for case ${testcase.index + 1}.`,
+          );
+        }
+
         await this.updateExecutionRecord(
           judgeBatchId,
           testcase.index,
@@ -506,24 +552,33 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           programResult,
         );
 
-        if (manifest.strategy === 'SPECIAL') {
-          return this.runSpecialChecker(
-            submission,
-            manifest,
-            judgeBatchId,
-            testcase.index,
-            casePayloads[index]!.stdin,
-            casePayloads[index]!.expectedOutput,
-            testcase.score,
-            programResult,
-          );
+        const finalizedCase =
+          manifest.strategy === 'SPECIAL'
+            ? await this.runSpecialChecker(
+                submission,
+                manifest,
+                judgeBatchId,
+                testcase.index,
+                stdin,
+                expectedOutput,
+                testcase.score,
+                programResult,
+              )
+            : this.toFinalizedCase(testcase.index, testcase.score, programResult);
+
+        finalizedCases.push(finalizedCase);
+
+        if (finalizedCase.verdict !== SubmissionVerdict.ACCEPTED) {
+          shouldStop = true;
         }
+      }
 
-        return this.toFinalizedCase(testcase.index, testcase.score, programResult);
-      }),
-    );
+      if (shouldStop) {
+        break;
+      }
+    }
 
-    return cases.sort((left, right) => left.caseIndex - right.caseIndex);
+    return finalizedCases;
   }
 
   private async runSpecialChecker(
@@ -604,7 +659,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
 
   private async pollForResults(tokens: string[]) {
     const startedAt = Date.now();
-    let results = await this.judge0.fetchBatch(tokens);
+    let results = await this.fetchBatchResults(tokens);
+    await this.syncExecutionProgress(results);
 
     while (results.some((result) => isPendingStatus(result.status_id, result.status?.id))) {
       if (Date.now() - startedAt > orchestratorConfig.defaults.pollTimeoutMs) {
@@ -612,7 +668,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       }
 
       await wait(orchestratorConfig.defaults.pollIntervalMs);
-      results = await this.judge0.fetchBatch(tokens);
+      results = await this.fetchBatchResults(tokens);
+      await this.syncExecutionProgress(results);
       await this.judgePrisma.judgeBatch.updateMany({
         where: {
           executions: {
@@ -639,6 +696,86 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       compile_output: this.judge0.decodeText(result.compile_output),
       message: this.judge0.decodeText(result.message),
     }));
+  }
+
+  private async submitProgramRequests(programRequests: Array<{
+    language_id: number;
+    source_code: string;
+    stdin?: string;
+    expected_output?: string;
+    cpu_time_limit?: number;
+    wall_time_limit?: number;
+    memory_limit?: number;
+    redirect_stderr_to_stdout?: boolean;
+    enable_network?: boolean;
+  }>): Promise<Array<{ token: string }>> {
+    if (programRequests.length > JUDGE0_BATCH_LIMIT) {
+      const midpoint = Math.ceil(programRequests.length / 2);
+      return [
+        ...(await this.submitProgramRequests(programRequests.slice(0, midpoint))),
+        ...(await this.submitProgramRequests(programRequests.slice(midpoint))),
+      ];
+    }
+
+    try {
+      return await this.judge0.submitBatch(programRequests);
+    } catch (error) {
+      if (
+        error instanceof Judge0HttpError &&
+        (error.status === 400 || error.status === 422) &&
+        programRequests.length > 1
+      ) {
+        const midpoint = Math.ceil(programRequests.length / 2);
+        this.logger.warn(
+          `Judge0 rejected batch of ${programRequests.length}; retrying in smaller chunks.`,
+        );
+        const left = await this.submitProgramRequests(
+          programRequests.slice(0, midpoint),
+        );
+        const right = await this.submitProgramRequests(
+          programRequests.slice(midpoint),
+        );
+        return [...left, ...right];
+      }
+
+      throw error;
+    }
+  }
+
+  private async fetchBatchResults(tokens: string[]) {
+    if (tokens.length <= JUDGE0_BATCH_LIMIT) {
+      return this.judge0.fetchBatch(tokens);
+    }
+
+    const chunkedResults = await Promise.all(
+      chunkArray(tokens, JUDGE0_BATCH_LIMIT).map((chunk) =>
+        this.judge0.fetchBatch(chunk),
+      ),
+    );
+
+    return chunkedResults.flat();
+  }
+
+  private async syncExecutionProgress(
+    results: Awaited<ReturnType<JudgeService['fetchBatchResults']>>,
+  ) {
+    await Promise.all(
+      results
+        .filter((result) => typeof result.token === 'string' && result.token.length > 0)
+        .map((result) => {
+          const statusId = result.status?.id ?? result.status_id;
+          return this.judgePrisma.judgeExecution.updateMany({
+            where: {
+              token: result.token,
+            },
+            data: {
+              state: mapExecutionState(statusId),
+              statusId: statusId ?? null,
+              statusDescription: result.status?.description ?? null,
+            },
+          });
+        }),
+    );
   }
 
   private async updateExecutionRecord(
@@ -1676,12 +1813,40 @@ function isPendingStatus(
   return [statusId, nestedStatusId].some((value) => value === 1 || value === 2);
 }
 
+function isExecutionTerminal(state: JudgeExecutionState) {
+  return (
+    state === JudgeExecutionState.COMPLETED || state === JudgeExecutionState.FAILED
+  );
+}
+
+function mapExecutionState(statusId: number | undefined) {
+  if (statusId === 2) {
+    return JudgeExecutionState.PROCESSING;
+  }
+
+  if (statusId === 1 || statusId === undefined || statusId === null) {
+    return JudgeExecutionState.SENT;
+  }
+
+  return JudgeExecutionState.COMPLETED;
+}
+
 function trimPreview(value: string | undefined) {
   if (!value) {
     return undefined;
   }
 
   return value.slice(0, 4000);
+}
+
+function chunkArray<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+
+  for (let index = 0; index < items.length; index += size) {
+    chunks.push(items.slice(index, index + size));
+  }
+
+  return chunks;
 }
 
 function wait(ms: number) {

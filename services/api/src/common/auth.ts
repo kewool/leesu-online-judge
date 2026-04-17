@@ -73,7 +73,7 @@ export class AccessTokenGuard implements CanActivate {
       if (isPublic) {
         return true;
       }
-      throw error;
+      throw new UnauthorizedException('Access token is invalid or expired.');
     }
 
     if (isPublic) {
