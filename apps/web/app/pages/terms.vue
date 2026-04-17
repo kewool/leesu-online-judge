@@ -73,6 +73,14 @@ const { text } = useLocale()
               )
             }}
           </p>
+          <p class="text-sm leading-7 text-muted-foreground">
+            {{
+              text(
+                '서비스 내 문제에 대한 정답 코드, 해설, 핵심 풀이 아이디어 또는 이에 준하는 해결 정보를 운영자가 허용한 범위를 제외하고 외부 사이트, 커뮤니티, 저장소, 메신저, SNS 등에 공유하거나 배포하는 행위는 금지됩니다.',
+                'Unless explicitly permitted by the service, users must not share or distribute accepted code, editorials, core solution ideas, or equivalent solving information for problems on external sites, communities, repositories, messengers, or social platforms.',
+              )
+            }}
+          </p>
         </section>
 
         <section class="space-y-3">
