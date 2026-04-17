@@ -60,9 +60,9 @@ watch(
 <template>
   <header ref="menuRoot" class="sticky top-0 z-50 border-b border-border bg-background">
     <div class="mx-auto max-w-7xl px-4">
-      <div class="flex h-14 items-center justify-between">
-        <NuxtLink to="/" class="shrink-0">
-          <BrandLogo size="md" />
+      <div class="flex h-14 items-center justify-between gap-3">
+        <NuxtLink to="/" class="min-w-0">
+          <BrandLogo size="sm" class="max-w-full" />
         </NuxtLink>
 
         <nav class="hidden items-center gap-1 md:flex">

@@ -165,10 +165,12 @@
   body,
   #__nuxt {
     min-height: 100%;
+    width: 100%;
   }
 
   body {
     @apply bg-background text-foreground font-sans;
+    overflow-x: hidden;
   }
 
   a {

@@ -39,11 +39,16 @@ const sizeClasses = computed(() => {
 </script>
 
 <template>
-  <span :class="['inline-flex items-center', sizeClasses.gap]">
+  <span :class="['inline-flex min-w-0 max-w-full items-center', sizeClasses.gap]">
     <img src="/brand/leesu-mark.svg" alt="" :class="[sizeClasses.mark, 'shrink-0']" />
-    <span v-if="showText" class="flex min-w-0 flex-col leading-none">
-      <span :class="[sizeClasses.title, 'font-black tracking-tight text-foreground']">Leesu</span>
-      <span :class="[sizeClasses.subtitle, 'font-semibold uppercase tracking-[0.22em] text-muted-foreground']">
+    <span v-if="showText" class="flex min-w-0 flex-col overflow-hidden leading-none">
+      <span :class="[sizeClasses.title, 'truncate font-black tracking-tight text-foreground']">Leesu</span>
+      <span
+        :class="[
+          sizeClasses.subtitle,
+          'truncate font-semibold uppercase tracking-[0.18em] text-muted-foreground sm:tracking-[0.22em]',
+        ]"
+      >
         Online Judge
       </span>
     </span>

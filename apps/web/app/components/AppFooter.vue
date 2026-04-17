@@ -5,7 +5,7 @@ const { text } = useLocale()
 <template>
   <footer class="border-t border-border bg-background">
     <div class="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-8 md:flex-row md:items-center md:justify-between">
-      <div class="space-y-1">
+      <div class="min-w-0 space-y-1">
         <div>
           <BrandLogo size="lg" />
         </div>
