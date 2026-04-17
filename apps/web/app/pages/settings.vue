@@ -11,19 +11,21 @@ if (!user.value) {
   await navigateTo('/login')
 }
 
+type SettingsPayload = {
+  settings: {
+    email: string
+    locale: string
+    preferredLanguage: string
+    emailNotificationsEnabled: boolean
+    submissionAlertsEnabled: boolean
+  }
+}
+
 const [{ data, refresh }, { data: languagesData }] = await Promise.all([
-  useAsyncData('settings-page', () =>
-    useApi<{
-      settings: {
-        email: string
-        locale: string
-        preferredLanguage: string
-        emailNotificationsEnabled: boolean
-        submissionAlertsEnabled: boolean
-      }
-    }>('/users/me/settings'),
+  useAsyncData('settings-page', () => useApi<SettingsPayload>('/users/me/settings')),
+  useAsyncData('settings-languages', () =>
+    useApi<{ items: Array<{ key: string; label: string }> }>('/languages'),
   ),
-  useAsyncData('settings-languages', () => useApi<{ items: Array<{ key: string; label: string }> }>('/languages')),
 ])
 
 const languages = computed(() => languagesData.value?.items ?? [])
@@ -41,19 +43,34 @@ const isDeleting = ref(false)
 const saved = ref(false)
 const error = ref('')
 
-watchEffect(() => {
-  const settings = data.value?.settings
-  if (!settings) return
-  form.email = settings.email || ''
-  form.locale = settings.locale || 'ko'
-  form.preferredLanguage = settings.preferredLanguage || 'python3'
-  if (languages.value.length && !languages.value.some((item) => item.key === form.preferredLanguage)) {
-    form.preferredLanguage = languages.value[0]!.key
+function syncFormFromSettings(settings: SettingsPayload['settings'] | null | undefined) {
+  if (!settings) {
+    return
   }
+
+  const nextLocale = settings.locale || 'ko'
+  const preferredLanguage = settings.preferredLanguage || 'python3'
+  const nextPreferredLanguage =
+    languages.value.length > 0 &&
+    !languages.value.some((item) => item.key === preferredLanguage)
+      ? languages.value[0]!.key
+      : preferredLanguage
+
+  form.email = settings.email || ''
+  form.locale = nextLocale
+  form.preferredLanguage = nextPreferredLanguage
   form.emailNotificationsEnabled = settings.emailNotificationsEnabled
   form.submissionAlertsEnabled = settings.submissionAlertsEnabled
-  setLocale(form.locale)
-})
+  setLocale(nextLocale)
+}
+
+watch(
+  [() => data.value?.settings, languages],
+  ([settings]) => {
+    syncFormFromSettings(settings)
+  },
+  { immediate: true },
+)
 
 async function handleSave() {
   isSaving.value = true
@@ -61,7 +78,7 @@ async function handleSave() {
   error.value = ''
 
   try {
-    await useApi('/users/me/settings', {
+    const response = await useApi<SettingsPayload>('/users/me/settings', {
       method: 'PATCH',
       body: {
         email: form.email,
@@ -71,15 +88,28 @@ async function handleSave() {
         submissionAlertsEnabled: form.submissionAlertsEnabled,
       },
     })
+
+    data.value = response
+    syncFormFromSettings(response.settings)
+
+    if (user.value) {
+      user.value = {
+        ...user.value,
+        email: response.settings.email,
+        locale: response.settings.locale,
+        preferredLanguage: response.settings.preferredLanguage,
+      }
+    }
+
     await refresh()
-    await fetchMe()
-    setLocale(form.locale)
+    await fetchMe({ force: true })
     saved.value = true
   } catch (caught: any) {
     if (caught?.data?.message) {
       error.value = caught.data.message
       return
     }
+
     error.value = text('설정을 저장하지 못했습니다.', 'Failed to save settings.')
   } finally {
     isSaving.value = false
@@ -88,7 +118,15 @@ async function handleSave() {
 
 async function handleDeleteAccount() {
   if (!import.meta.client) return
-  if (!window.confirm(text('계정을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.', 'Delete this account? This action cannot be undone.'))) {
+
+  if (
+    !window.confirm(
+      text(
+        '계정을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.',
+        'Delete this account? This action cannot be undone.',
+      ),
+    )
+  ) {
     return
   }
 
@@ -244,7 +282,7 @@ async function handleDeleteAccount() {
               {{ text('위험 구역', 'Danger zone') }}
             </div>
             <div class="ui-card-description">
-              {{ text('계정을 삭제하면 제출 기록과 개인 메모도 함께 삭제됩니다.', 'Deleting your account also removes your submissions and personal notes.') }}
+              {{ text('계정을 삭제하면 제출 기록과 개인 메모가 함께 삭제됩니다.', 'Deleting your account also removes your submissions and personal notes.') }}
             </div>
           </div>
           <div class="ui-card-content">

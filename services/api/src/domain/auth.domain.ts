@@ -500,12 +500,7 @@ function writeAuthCookies(
   refreshToken: string,
   rememberMe: boolean,
 ): void {
-  const accessCookieOptions = rememberMe
-    ? {
-        ...baseCookieOptions(),
-        maxAge: apiConfig.jwt.accessTtlSeconds * 1000,
-      }
-    : baseCookieOptions();
+  const accessCookieOptions = baseCookieOptions();
   const refreshCookieOptions = rememberMe
     ? {
         ...baseCookieOptions(),

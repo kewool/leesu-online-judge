@@ -172,15 +172,13 @@ const languageOptions = computed(() => [
     label: language.label,
   }))),
 ])
-const showDifficultyVote = computed(
-  () => !!user.value && !!problem.value?.canVoteDifficulty,
-)
+const showDifficultyVote = computed(() => !!problem.value)
 const isOwnPublishedProblem = computed(
   () =>
     !!user.value &&
     !!problem.value &&
     problem.value.visibility === 'PUBLIC' &&
-    problem.value.createdBy?.id === user.value.sub,
+    problem.value.createdBy?.id === user.value.id,
 )
 const canSubmit = computed(
   () =>
@@ -1011,8 +1009,8 @@ async function toggleBookmark() {
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div class="text-sm text-muted-foreground">
                 {{
-                  noteBundle.data.value?.note?.updatedAt
-                    ? text('최근 저장 {date}', 'Last saved {date}', { date: formatDate(noteBundle.data.value.note.updatedAt) })
+                  noteData.value?.note?.updatedAt
+                    ? text('최근 저장 {date}', 'Last saved {date}', { date: formatDate(noteData.value.note.updatedAt) })
                     : text('아직 저장한 메모가 없습니다.', 'You have not saved a note yet.')
                 }}
               </div>

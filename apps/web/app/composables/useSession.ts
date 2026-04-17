@@ -103,6 +103,13 @@ export function useSession() {
 
     loading.value = true
     try {
+      if (!loaded.value || options?.force) {
+        const refreshed = await refreshSession()
+        if (refreshed) {
+          return user.value
+        }
+      }
+
       const response = await retrySessionRequest(() =>
         useApi<{ user: SessionUser }>('/auth/me'),
       )

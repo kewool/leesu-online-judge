@@ -4,11 +4,11 @@ definePageMeta({ titleText: { ko: '로그인', en: 'Log in' } })
 const { user, fetchMe, login } = useSession()
 const { text } = useLocale()
 
-await fetchMe()
-
-if (user.value) {
-  await navigateTo('/')
-}
+void fetchMe().then(async () => {
+  if (user.value) {
+    await navigateTo('/')
+  }
+})
 
 const form = reactive({
   handleOrEmail: '',

@@ -57,25 +57,71 @@ function forwardSetCookieHeaders(response: { headers: Headers }) {
   }
 }
 
+function shouldRetryWithRefresh(path: string, error: any, attemptedRefresh: boolean) {
+  if (attemptedRefresh) {
+    return false
+  }
+
+  if (path.startsWith('/auth/')) {
+    return false
+  }
+
+  const status = error?.response?.status ?? error?.statusCode ?? error?.status
+  return status === 401
+}
+
+async function performRefresh() {
+  const request = buildApiRequestOptions('/auth/refresh', {
+    method: 'POST',
+  })
+  const response = await $fetch.raw<{ user: unknown }>(request.url, request.options)
+  forwardSetCookieHeaders(response)
+  return response
+}
+
+async function performApiRequest<T>(
+  path: string,
+  options: Parameters<typeof $fetch<T>>[1] = {},
+  raw = false,
+  attemptedRefresh = false,
+) {
+  const request = buildApiRequestOptions(path, options)
+
+  try {
+    if (raw) {
+      const response = await $fetch.raw<T>(request.url, request.options)
+      forwardSetCookieHeaders(response)
+      return response
+    }
+
+    return await $fetch<T>(request.url, request.options)
+  } catch (error: any) {
+    if (!shouldRetryWithRefresh(path, error, attemptedRefresh)) {
+      throw error
+    }
+
+    try {
+      await performRefresh()
+    } catch {
+      throw error
+    }
+
+    return performApiRequest<T>(path, options, raw, true)
+  }
+}
+
 export function useApi<T>(
   path: string,
   options: Parameters<typeof $fetch<T>>[1] = {},
 ) {
-  const request = buildApiRequestOptions(path, options)
-
-  return $fetch<T>(request.url, request.options)
+  return performApiRequest<T>(path, options, false) as Promise<T>
 }
 
 export async function useApiRaw<T>(
   path: string,
   options: Parameters<typeof $fetch<T>>[1] = {},
 ) {
-  const request = buildApiRequestOptions(path, options)
-  const response = await $fetch.raw<T>(request.url, request.options)
-
-  forwardSetCookieHeaders(response)
-
-  return response
+  return performApiRequest<T>(path, options, true) as Promise<Awaited<ReturnType<typeof $fetch.raw<T>>>>
 }
 
 export async function useApiWithForwardedCookies<T>(

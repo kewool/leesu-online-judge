@@ -47,7 +47,7 @@ const isOwnPublishedProblem = computed(
     !!user.value &&
     !!problem.value &&
     problem.value.visibility === 'PUBLIC' &&
-    problem.value.createdBy?.id === user.value.sub,
+    problem.value.createdBy?.id === user.value.id,
 )
 
 const languageKey = ref(DEFAULT_LANGUAGE_KEY)

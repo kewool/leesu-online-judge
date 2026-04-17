@@ -195,6 +195,22 @@ export function getDifficultyVoteLimit(score?: number | null) {
   };
 }
 
+export function getProblemTierMeta(index: number) {
+  const normalizedIndex = Math.max(
+    0,
+    Math.min(Math.trunc(index), problemTierDefinitions.length - 1),
+  );
+  return problemTierDefinitions[normalizedIndex];
+}
+
+export function getProblemTierScale() {
+  return problemTierDefinitions.map((tier, index) => ({
+    index,
+    family: tier.family,
+    label: tier.label,
+  }));
+}
+
 export function buildProblemScoreCase(columnExpression: string) {
   const cases = [...problemTierDefinitions]
     .reverse()

@@ -67,6 +67,8 @@ import {
   buildProblemScoreCase,
   getDifficultyVoteLimit,
   getProblemScoring,
+  getProblemTierMeta,
+  getProblemTierScale,
 } from './scoring';
 
 type ProblemExampleInput = {
@@ -1655,6 +1657,73 @@ export class ProblemsService {
     };
   }
 
+  async getDifficultyVoteOverview(
+    problemNumber: number,
+    user: AuthenticatedUser | undefined,
+    query: Record<string, string | undefined>,
+  ) {
+    const problem = await this.getAccessibleProblem(problemNumber, user);
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(20, Math.max(1, Number(query.pageSize ?? '10')));
+    const skip = (page - 1) * pageSize;
+
+    const [distributionRows, total, votes] = await Promise.all([
+      this.prisma.problemDifficultyVote.groupBy({
+        by: ['tierIndex'],
+        where: { problemId: problem.id },
+        _count: { _all: true },
+      }),
+      this.prisma.problemDifficultyVote.count({
+        where: { problemId: problem.id },
+      }),
+      this.prisma.problemDifficultyVote.findMany({
+        where: { problemId: problem.id },
+        orderBy: [{ updatedAt: 'desc' }, { userId: 'asc' }],
+        skip,
+        take: pageSize,
+        select: {
+          tierIndex: true,
+          updatedAt: true,
+          user: {
+            select: {
+              handle: true,
+              displayName: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const scale = getProblemTierScale();
+    const distributionMap = new Map(
+      distributionRows.map((row) => [row.tierIndex, row._count._all]),
+    );
+
+    return {
+      distribution: scale.map((tier) => ({
+        tierIndex: tier.index,
+        label: tier.label,
+        family: tier.family,
+        count: distributionMap.get(tier.index) ?? 0,
+      })),
+      items: votes.map((vote) => {
+        const tier = getProblemTierMeta(vote.tierIndex);
+        return {
+          user: vote.user,
+          tierIndex: vote.tierIndex,
+          tierLabel: tier.label,
+          tierFamily: tier.family,
+          updatedAt: vote.updatedAt,
+        };
+      }),
+      pagination: {
+        page,
+        pageSize,
+        total,
+      },
+    };
+  }
+
   private async getUserProblemRankingScore(userId: string) {
     const problemScoreCase = buildProblemScoreCase('p."difficulty"');
     const [result] = await this.prisma.$queryRaw<Array<{ score: number }>>(
@@ -2287,6 +2356,20 @@ export class ProblemsController {
       parseProblemNumber(numberParam),
       user,
       dto,
+    );
+  }
+
+  @Public()
+  @Get('problems/:number/difficulty-votes')
+  async getDifficultyVoteOverview(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Query() query: Record<string, string | undefined>,
+  ) {
+    return this.problemsService.getDifficultyVoteOverview(
+      parseProblemNumber(numberParam),
+      user,
+      query,
     );
   }
 
