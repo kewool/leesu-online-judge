@@ -221,6 +221,12 @@ class UpdateProblemDto {
   tags?: string[];
 }
 
+class CreateProblemTagDto {
+  @IsString()
+  @MaxLength(50)
+  name!: string;
+}
+
 class UpsertProblemNoteDto {
   @IsString()
   contentMd!: string;
@@ -240,9 +246,10 @@ class UpsertProblemJudgeCaseDto {
   @IsString()
   output!: string;
 
+  @IsOptional()
   @IsInt()
   @Min(1)
-  score!: number;
+  score?: number;
 
   @IsOptional()
   @IsInt()
@@ -624,6 +631,55 @@ export class ProblemsService {
     };
   }
 
+  async createTag(
+    actor: AuthenticatedUser | undefined,
+    dto: CreateProblemTagDto,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    if (actor.role !== UserRole.ADMIN) {
+      throw new ForbiddenException(
+        'Only administrators can create problem tags.',
+      );
+    }
+
+    const name = dto.name.trim();
+    if (!name) {
+      throw new BadRequestException('Tag name is required.');
+    }
+
+    const slug = slugifyTag(name);
+
+    const existing = await this.prisma.problemTag.findFirst({
+      where: {
+        OR: [
+          { slug },
+          {
+            name: {
+              equals: name,
+              mode: 'insensitive',
+            },
+          },
+        ],
+      },
+    });
+
+    if (existing) {
+      return { tag: existing };
+    }
+
+    const tag = await this.prisma.problemTag.create({
+      data: {
+        slug,
+        name,
+      },
+    });
+
+    return { tag };
+  }
+
   async create(actor: AuthenticatedUser | undefined, dto: UpsertProblemDto) {
     if (!actor) {
       throw new UnauthorizedException('Authentication is required.');
@@ -635,6 +691,7 @@ export class ProblemsService {
     await this.acquireProblemCreateLock(lockKey, lockToken);
 
     try {
+      const resolvedTags = await this.resolveProblemTags(dto.tags);
       const latest = await this.prisma.problem.findFirst({
         orderBy: {
           number: 'desc',
@@ -687,14 +744,10 @@ export class ProblemsService {
             assetPrefix: storage.assetPrefix,
             createdById: actor.sub,
             tags: {
-              create: dto.tags.map((tag) => ({
+              create: resolvedTags.map((tag) => ({
                 tag: {
-                  connectOrCreate: {
-                    where: { slug: slugifyTag(tag) },
-                    create: {
-                      slug: slugifyTag(tag),
-                      name: tag,
-                    },
+                  connect: {
+                    id: tag.id,
                   },
                 },
               })),
@@ -829,14 +882,10 @@ export class ProblemsService {
         ? undefined
         : {
             deleteMany: {},
-            create: dto.tags.map((tag) => ({
+            create: (await this.resolveProblemTags(dto.tags)).map((tag) => ({
               tag: {
-                connectOrCreate: {
-                  where: { slug: slugifyTag(tag) },
-                  create: {
-                    slug: slugifyTag(tag),
-                    name: tag,
-                  },
+                connect: {
+                  id: tag.id,
                 },
               },
             })),
@@ -939,13 +988,18 @@ export class ProblemsService {
       );
     }
 
-    const cases = normalizeJudgeCases(problem.number, dto.cases);
+    const normalizedCases = normalizeJudgeCases(
+      problem.number,
+      dto.cases,
+      problem.timeLimitMs,
+      problem.memoryLimitKb,
+    );
     const manifest = buildStoredProblemManifest(
       problem.number,
       problem.judgeStrategy,
-      cases,
+      normalizedCases,
     );
-    const bundle = await buildProblemBundle(manifest, cases);
+    const bundle = await buildProblemBundle(manifest, normalizedCases);
 
     await Promise.all([
       this.storage.putProblemText(
@@ -958,7 +1012,7 @@ export class ProblemsService {
         bundle,
         'application/zip',
       ),
-      ...cases.flatMap((testcase) => [
+      ...normalizedCases.flatMap((testcase) => [
         this.storage.putProblemText(
           testcase.inputKey,
           testcase.input,
@@ -1003,9 +1057,39 @@ export class ProblemsService {
         status: ProblemJudgeDataStatus.READY,
         strategy: problem.judgeStrategy,
         duelEligible: updated.duelEligible,
-        cases: cases.map(({ inputKey: _inputKey, outputKey: _outputKey, ...rest }) => rest),
+        cases: normalizedCases.map(
+          ({ inputKey: _inputKey, outputKey: _outputKey, ...rest }) => rest,
+        ),
       },
     };
+  }
+
+  private async resolveProblemTags(inputs: string[]) {
+    const normalized = [...new Set(inputs.map((tag) => tag.trim()).filter(Boolean))];
+
+    if (normalized.length === 0) {
+      return [];
+    }
+
+    const slugs = normalized.map((tag) => slugifyTag(tag));
+    const tags = await this.prisma.problemTag.findMany({
+      where: {
+        slug: {
+          in: slugs,
+        },
+      },
+    });
+
+    const bySlug = new Map(tags.map((tag) => [tag.slug, tag]));
+    const missing = normalized.filter((tag) => !bySlug.has(slugifyTag(tag)));
+
+    if (missing.length > 0) {
+      throw new BadRequestException(
+        `Unknown problem tags: ${missing.join(', ')}`,
+      );
+    }
+
+    return slugs.map((slug) => bySlug.get(slug)!);
   }
 
   async uploadAsset(
@@ -1774,6 +1858,8 @@ export class ProblemsService {
         judgeDataStatus: true,
         verificationStatus: true,
         judgeStrategy: true,
+        timeLimitMs: true,
+        memoryLimitKb: true,
         bundleManifestKey: true,
         testcaseBundleKey: true,
       },
@@ -2215,6 +2301,15 @@ export class ProblemsController {
     return this.problemsService.listTags(query);
   }
 
+  @Roles('ADMIN')
+  @Post('problem-tags')
+  async createTag(
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: CreateProblemTagDto,
+  ) {
+    return this.problemsService.createTag(user, dto);
+  }
+
   @Post('problems')
   async create(
     @CurrentUser() user: AuthenticatedUser | undefined,
@@ -2654,17 +2749,38 @@ type StoredJudgeCase = JudgeEditorCase & {
 function normalizeJudgeCases(
   problemNumber: number,
   cases: UpsertProblemJudgeCaseDto[],
+  defaultTimeLimitMs: number,
+  defaultMemoryLimitKb: number,
 ): StoredJudgeCase[] {
+  const explicitScores = cases.every(
+    (testcase) =>
+      typeof testcase.score === 'number' &&
+      Number.isInteger(testcase.score) &&
+      testcase.score >= 1,
+  )
+    ? cases.map((testcase) => testcase.score!)
+    : buildDefaultJudgeCaseScores(cases.length);
+
   return cases.map((testcase, index) => ({
     index: index + 1,
     input: testcase.input ?? '',
     output: testcase.output ?? '',
-    score: testcase.score,
-    timeLimitMs: testcase.timeLimitMs,
-    memoryLimitKb: testcase.memoryLimitKb,
+    score: explicitScores[index]!,
+    timeLimitMs: testcase.timeLimitMs ?? defaultTimeLimitMs,
+    memoryLimitKb: testcase.memoryLimitKb ?? defaultMemoryLimitKb,
     inputKey: `problems/${problemNumber}/cases/${index + 1}.in`,
     outputKey: `problems/${problemNumber}/cases/${index + 1}.out`,
   }));
+}
+
+function buildDefaultJudgeCaseScores(count: number) {
+  const base = Math.floor(100 / count);
+  const remainder = 100 % count;
+
+  return Array.from(
+    { length: count },
+    (_, index) => base + (index < remainder ? 1 : 0),
+  );
 }
 
 function buildStoredProblemManifest(

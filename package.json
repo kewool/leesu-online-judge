@@ -37,7 +37,8 @@
     "deploy:cleanup:web": "node scripts/deploy/cleanup-inactive-slot.mjs --service web",
     "deploy:cleanup:api": "node scripts/deploy/cleanup-inactive-slot.mjs --service api",
     "deploy:cleanup:orchestrator": "node scripts/deploy/cleanup-inactive-slot.mjs --service orchestrator",
-    "deploy:ecs:migrate": "node scripts/deploy/run-ecs-migrate.mjs"
+    "deploy:ecs:migrate": "node scripts/deploy/run-ecs-migrate.mjs",
+    "deploy:ecs": "node scripts/deploy/deploy-ecs.mjs"
   },
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.901.0",

@@ -7,7 +7,7 @@ definePageMeta({
 type JudgeCase = {
   input: string
   output: string
-  score: number
+  score?: number | null
   timeLimitMs?: number | null
   memoryLimitKb?: number | null
 }
@@ -46,9 +46,6 @@ const isUpdatingDuelSettings = ref(false)
 const errorMessage = ref('')
 const testcaseFileInput = ref<HTMLInputElement | null>(null)
 const testcaseTemplateHref = '/examples/problem-testcases.json'
-const cases = ref<JudgeCase[]>([
-  { input: '', output: '', score: 100, timeLimitMs: null, memoryLimitKb: null },
-])
 
 const [problemBundle, judgeDataBundle] = await Promise.all([
   useAsyncData(
@@ -77,42 +74,62 @@ if (problem.value && !problem.value.canEdit) {
   await navigateTo(`/problems/${problemNumber.value}`)
 }
 
+function buildDefaultScores(count: number) {
+  const base = Math.floor(100 / count)
+  const remainder = 100 % count
+
+  return Array.from({ length: count }, (_, index) => base + (index < remainder ? 1 : 0))
+}
+
+function getDefaultCaseLimits() {
+  return {
+    timeLimitMs: problem.value?.timeLimitMs ?? 1000,
+    memoryLimitKb: problem.value?.memoryLimitKb ?? 262144,
+  }
+}
+
+function makeCase(overrides: Partial<JudgeCase> = {}): JudgeCase {
+  const defaults = getDefaultCaseLimits()
+  return {
+    input: '',
+    output: '',
+    score: null,
+    timeLimitMs: defaults.timeLimitMs,
+    memoryLimitKb: defaults.memoryLimitKb,
+    ...overrides,
+  }
+}
+
+const cases = ref<JudgeCase[]>([makeCase()])
+
 watch(
   () => judgeDataBundle.data.value?.judgeData?.cases,
   (value) => {
     if (Array.isArray(value) && value.length > 0) {
-      cases.value = value.map((item: any) => ({
-        input: item.input ?? '',
-        output: item.output ?? '',
-        score: Number(item.score ?? 0),
-        timeLimitMs: item.timeLimitMs ?? null,
-        memoryLimitKb: item.memoryLimitKb ?? null,
-      }))
+      cases.value = value.map((item: any) =>
+        makeCase({
+          input: item.input ?? '',
+          output: item.output ?? '',
+          score: item.score ?? null,
+          timeLimitMs: item.timeLimitMs ?? undefined,
+          memoryLimitKb: item.memoryLimitKb ?? undefined,
+        }),
+      )
       return
     }
 
-    cases.value = [{ input: '', output: '', score: 100, timeLimitMs: null, memoryLimitKb: null }]
+    cases.value = [makeCase()]
   },
   { immediate: true },
 )
 
-const totalScore = computed(() =>
-  cases.value.reduce((sum, testcase) => sum + Number(testcase.score || 0), 0),
-)
-
 function addCase() {
-  cases.value.push({
-    input: '',
-    output: '',
-    score: 1,
-    timeLimitMs: null,
-    memoryLimitKb: null,
-  })
+  cases.value.push(makeCase())
 }
 
 function removeCase(index: number) {
   if (cases.value.length === 1) {
-    cases.value[0] = { input: '', output: '', score: 100, timeLimitMs: null, memoryLimitKb: null }
+    cases.value[0] = makeCase()
     return
   }
 
@@ -120,10 +137,11 @@ function removeCase(index: number) {
 }
 
 function normalizeCases() {
-  return cases.value.map((testcase) => ({
+  const scores = buildDefaultScores(cases.value.length)
+  return cases.value.map((testcase, index) => ({
     input: testcase.input,
     output: testcase.output,
-    score: Number(testcase.score),
+    score: scores[index]!,
     timeLimitMs: testcase.timeLimitMs ? Number(testcase.timeLimitMs) : undefined,
     memoryLimitKb: testcase.memoryLimitKb ? Number(testcase.memoryLimitKb) : undefined,
   }))
@@ -141,15 +159,6 @@ function parseRequiredText(value: unknown, label: string) {
   return value
 }
 
-function parseRequiredInt(value: unknown, label: string, min: number) {
-  const parsed = Number(value)
-  if (!Number.isInteger(parsed) || parsed < min) {
-    throw new Error(text('{label}은 {min} 이상의 정수여야 합니다.', '{label} must be an integer greater than or equal to {min}.', { label, min }))
-  }
-
-  return parsed
-}
-
 function parseOptionalInt(value: unknown, label: string, min: number) {
   if (value === undefined || value === null || value === '') {
     return null
@@ -157,21 +166,15 @@ function parseOptionalInt(value: unknown, label: string, min: number) {
 
   const parsed = Number(value)
   if (!Number.isInteger(parsed) || parsed < min) {
-    throw new Error(text('{label}은 {min} 이상의 정수여야 합니다.', '{label} must be an integer greater than or equal to {min}.', { label, min }))
+    throw new Error(
+      text('{label}은 {min} 이상의 정수여야 합니다.', '{label} must be an integer greater than or equal to {min}.', {
+        label,
+        min,
+      }),
+    )
   }
 
   return parsed
-}
-
-function buildDefaultScores(count: number) {
-  if (count > 100) {
-    return Array.from({ length: count }, () => 1)
-  }
-
-  const base = Math.floor(100 / count)
-  const remainder = 100 % count
-
-  return Array.from({ length: count }, (_, index) => base + (index < remainder ? 1 : 0))
 }
 
 function parseUploadedCases(raw: string) {
@@ -189,35 +192,30 @@ function parseUploadedCases(raw: string) {
   }
 
   if (!payload || typeof payload !== 'object' || !Array.isArray(payload.cases)) {
-    throw new Error(text('파일 형식이 올바르지 않습니다. cases 배열이 필요합니다.', 'The file format is invalid. A cases array is required.'))
+    throw new Error(
+      text('파일 형식이 올바르지 않습니다. cases 배열이 필요합니다.', 'The file format is invalid. A cases array is required.'),
+    )
   }
 
   if (payload.cases.length < 1 || payload.cases.length > 200) {
-    throw new Error(text('테스트케이스는 1개 이상 200개 이하만 업로드할 수 있습니다.', 'You can upload between 1 and 200 test cases.'))
+    throw new Error(
+      text('테스트케이스는 1개 이상 200개 이하만 업로드할 수 있습니다.', 'You can upload between 1 and 200 test cases.'),
+    )
   }
 
-  const hasAnyScore = payload.cases.some(
-    (item) => item?.score !== undefined && item?.score !== null && item?.score !== '',
+  const defaults = getDefaultCaseLimits()
+
+  return payload.cases.map((item, index) =>
+    makeCase({
+      input: parseRequiredText(item?.input, `케이스 ${index + 1} 입력`),
+      output: parseRequiredText(item?.output, `케이스 ${index + 1} 출력`),
+      timeLimitMs:
+        parseOptionalInt(item?.timeLimitMs, `케이스 ${index + 1} 시간 제한`, 100) ?? defaults.timeLimitMs,
+      memoryLimitKb:
+        parseOptionalInt(item?.memoryLimitKb, `케이스 ${index + 1} 메모리 제한`, 32768) ??
+        defaults.memoryLimitKb,
+    }),
   )
-  const hasAllScores = payload.cases.every(
-    (item) => item?.score !== undefined && item?.score !== null && item?.score !== '',
-  )
-
-  if (hasAnyScore && !hasAllScores) {
-    throw new Error(text('점수는 모든 케이스에 넣거나, 전부 비워 두어야 합니다.', 'Scores must be filled in for every case or left empty for all cases.'))
-  }
-
-  const defaultScores = hasAllScores ? [] : buildDefaultScores(payload.cases.length)
-
-  return payload.cases.map((item, index) => ({
-    input: parseRequiredText(item?.input, `케이스 ${index + 1} 입력`),
-    output: parseRequiredText(item?.output, `케이스 ${index + 1} 출력`),
-    score: hasAllScores
-      ? parseRequiredInt(item?.score, `케이스 ${index + 1} 점수`, 1)
-      : defaultScores[index],
-    timeLimitMs: parseOptionalInt(item?.timeLimitMs, `케이스 ${index + 1} 시간 제한`, 100),
-    memoryLimitKb: parseOptionalInt(item?.memoryLimitKb, `케이스 ${index + 1} 메모리 제한`, 32768),
-  }))
 }
 
 async function handleCaseFileChange(event: Event) {
@@ -232,12 +230,13 @@ async function handleCaseFileChange(event: Event) {
   errorMessage.value = ''
 
   try {
-    const uploadedCases = parseUploadedCases(await file.text())
-    cases.value = uploadedCases
+    cases.value = parseUploadedCases(await file.text())
   } catch (error: any) {
-    errorMessage.value = error?.message ?? text('테스트케이스 파일을 불러오지 못했습니다.', 'Failed to load the test case file.')
+    errorMessage.value =
+      error?.message ?? text('테스트케이스 파일을 불러오지 못했습니다.', 'Failed to load the test case file.')
   }
 }
+
 async function saveJudgeData() {
   errorMessage.value = ''
   isSaving.value = true
@@ -351,7 +350,12 @@ async function updateDuelEligible(nextValue: boolean) {
           v-if="problem.judgeDataStatus === 'READY' && problem.verificationStatus !== 'VERIFIED'"
           class="ui-alert"
         >
-          {{ text('검증 제출이 통과해야 공개할 수 있습니다.', 'You can publish this problem only after a successful verification submission.') }}
+          {{
+            text(
+              '검증 제출이 통과해야 공개할 수 있습니다.',
+              'You can publish this problem only after a successful verification submission.',
+            )
+          }}
         </div>
 
         <div v-if="isAdmin" class="ui-card">
@@ -388,7 +392,14 @@ async function updateDuelEligible(nextValue: boolean) {
         <div class="ui-card">
           <div class="ui-card-header">
             <div class="ui-card-title">{{ text('테스트케이스 편집', 'Edit test cases') }}</div>
-            <div class="ui-card-description">{{ text('총 점수 {score}', 'Total score {score}', { score: totalScore }) }}</div>
+            <div class="ui-card-description">
+              {{
+                text(
+                  '각 케이스 점수는 저장 시 총 100점 기준으로 자동 균등 배분됩니다.',
+                  'Case scores are automatically distributed evenly to a total of 100 when saved.',
+                )
+              }}
+            </div>
           </div>
 
           <div class="ui-card-content space-y-4">
@@ -399,7 +410,7 @@ async function updateDuelEligible(nextValue: boolean) {
                 accept=".json,application/json"
                 class="hidden"
                 @change="handleCaseFileChange"
-              />
+              >
               <button
                 type="button"
                 class="ui-button ui-button-outline ui-button-size-default"
@@ -424,7 +435,7 @@ async function updateDuelEligible(nextValue: boolean) {
               <div class="flex items-center justify-between">
                 <h2 class="text-base font-semibold">{{ text('케이스 {index}', 'Case {index}', { index: index + 1 }) }}</h2>
                 <button type="button" class="text-sm text-destructive" @click="removeCase(index)">
-                  {{ text('삭제', 'Remove') }}
+                  {{ text('제거', 'Remove') }}
                 </button>
               </div>
 
@@ -440,12 +451,7 @@ async function updateDuelEligible(nextValue: boolean) {
                 </div>
               </div>
 
-              <div class="grid gap-4 md:grid-cols-3">
-                <div class="space-y-2">
-                  <label class="text-sm font-medium">{{ text('점수', 'Score') }}</label>
-                  <input v-model.number="testcase.score" type="number" min="1" class="ui-input" />
-                </div>
-
+              <div class="grid gap-4 md:grid-cols-2">
                 <div class="space-y-2">
                   <label class="text-sm font-medium">{{ text('시간 제한', 'Time limit') }}</label>
                   <input v-model.number="testcase.timeLimitMs" type="number" min="100" class="ui-input" />
@@ -519,8 +525,6 @@ async function updateDuelEligible(nextValue: boolean) {
           </div>
         </div>
       </div>
-
-      <div v-else class="ui-empty">{{ text('문제 정보를 불러오지 못했습니다.', 'Failed to load the problem.') }}</div>
     </main>
   </div>
 </template>
