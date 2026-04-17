@@ -16,6 +16,44 @@ type SessionUser = {
   preferredLanguage: string
 }
 
+const TRANSIENT_SESSION_STATUSES = new Set([502, 503, 504])
+
+function isTransientSessionError(error: any) {
+  const status = error?.response?.status
+  if (typeof status === 'number') {
+    return TRANSIENT_SESSION_STATUSES.has(status)
+  }
+
+  return true
+}
+
+function delay(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function retrySessionRequest<T>(
+  action: () => Promise<T>,
+  attempts = 3,
+) {
+  let lastError: unknown
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await action()
+    } catch (error) {
+      lastError = error
+
+      if (!isTransientSessionError(error) || attempt === attempts) {
+        throw error
+      }
+
+      await delay(250 * attempt)
+    }
+  }
+
+  throw lastError
+}
+
 export function useSession() {
   const user = useState<SessionUser | null>('session-user', () => null)
   const loading = useState<boolean>('session-loading', () => false)
@@ -30,14 +68,18 @@ export function useSession() {
     refreshing.value = true
 
     try {
-      const response = await useApiRaw<{ user: SessionUser }>('/auth/refresh', {
-        method: 'POST',
-      })
+      const response = await retrySessionRequest(() =>
+        useApiRaw<{ user: SessionUser }>('/auth/refresh', {
+          method: 'POST',
+        }),
+      )
       user.value = response._data.user
       setLocale(response._data.user.locale)
       return true
-    } catch {
-      user.value = null
+    } catch (error: any) {
+      if (!isTransientSessionError(error)) {
+        user.value = null
+      }
       return false
     } finally {
       refreshing.value = false
@@ -48,7 +90,9 @@ export function useSession() {
     if (loading.value) return
     loading.value = true
     try {
-      const response = await useApi<{ user: SessionUser }>('/auth/me')
+      const response = await retrySessionRequest(() =>
+        useApi<{ user: SessionUser }>('/auth/me'),
+      )
       user.value = response.user
       setLocale(response.user.locale)
     } catch (error: any) {
@@ -58,7 +102,10 @@ export function useSession() {
           return
         }
       }
-      user.value = null
+
+      if (!isTransientSessionError(error)) {
+        user.value = null
+      }
     } finally {
       loading.value = false
     }
