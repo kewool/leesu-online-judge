@@ -9,7 +9,7 @@ const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { formatDate } = useUi()
 
-await fetchMe()
+void fetchMe()
 
 const sortOptions = computed(() => [
   { value: 'updated', label: text('최근 수정순', 'Recently updated') },
@@ -109,7 +109,7 @@ if (import.meta.client) {
   )
 }
 
-const { data, refresh } = await useAsyncData(
+const { data, pending, refresh } = useLazyAsyncData(
   () => `workbooks-page-${queryString.value}`,
   () => useApi<any>(`/workbooks?${queryString.value}`),
   { watch: [queryString, () => user.value?.id ?? 'guest'] },
@@ -117,6 +117,7 @@ const { data, refresh } = await useAsyncData(
 
 const workbooks = computed(() => data.value?.items ?? [])
 const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
+const workbooksLoading = computed(() => pending.value && !data.value)
 const activeFilterCount = computed(() => {
   let count = 0
   if (search.value.trim()) count += 1
@@ -224,7 +225,9 @@ async function toggleLike(workbook: any) {
         </div>
       </div>
 
-      <div v-if="workbooks.length === 0" class="ui-empty">{{ text('조건에 맞는 문제집이 없습니다.', 'No workbooks match your filters.') }}</div>
+      <div v-if="workbooksLoading" class="ui-empty">{{ text('문제집을 불러오는 중입니다.', 'Loading workbooks...') }}</div>
+
+      <div v-else-if="workbooks.length === 0" class="ui-empty">{{ text('조건에 맞는 문제집이 없습니다.', 'No workbooks match your filters.') }}</div>
 
       <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <div

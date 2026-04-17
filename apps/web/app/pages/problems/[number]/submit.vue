@@ -1,8 +1,14 @@
 ﻿<script setup lang="ts">
 import { Play } from 'lucide-vue-next'
-import CodeEditor from '~/components/CodeEditor.client.vue'
-import TurnstileWidget from '~/components/TurnstileWidget.client.vue'
+import { defineAsyncComponent } from 'vue'
 import { DEFAULT_LANGUAGE_KEY, getLanguageTemplate } from '~/composables/useLanguageCatalog'
+
+const AsyncCodeEditor = defineAsyncComponent(
+  () => import('~/components/CodeEditor.client.vue'),
+)
+const AsyncTurnstileWidget = defineAsyncComponent(
+  () => import('~/components/TurnstileWidget.client.vue'),
+)
 
 definePageMeta({
   titleText: { ko: '코드 제출', en: 'Submit Code' },
@@ -46,7 +52,7 @@ const errorMessage = ref('')
 const captchaRequired = ref(false)
 const captchaSiteKey = ref('')
 const captchaToken = ref('')
-const turnstileWidget = ref<InstanceType<typeof TurnstileWidget> | null>(null)
+const turnstileWidget = ref<{ reset?: () => void } | null>(null)
 const isResultPending = computed(() =>
   ['QUEUED', 'RUNNING', 'PENDING'].includes(result.value?.status || result.value?.verdict || ''),
 )
@@ -172,7 +178,7 @@ async function submitCode() {
         error?.data?.message ??
         text('추가 확인이 필요합니다.', 'Additional verification is required.')
       await nextTick()
-      turnstileWidget.value?.reset()
+      turnstileWidget.value?.reset?.()
       return
     }
 
@@ -261,7 +267,7 @@ async function submitCode() {
             </div>
 
             <ClientOnly>
-              <CodeEditor
+              <AsyncCodeEditor
                 v-model="sourceCode"
                 :language-key="languageKey"
                 :placeholder="text('코드를 작성하세요...', 'Write your code...')"
@@ -292,7 +298,7 @@ async function submitCode() {
               </div>
             </div>
             <div class="ui-card-content">
-              <TurnstileWidget
+              <AsyncTurnstileWidget
                 v-if="captchaSiteKey"
                 ref="turnstileWidget"
                 v-model:token="captchaToken"

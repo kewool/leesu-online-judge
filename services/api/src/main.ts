@@ -16,7 +16,11 @@ async function bootstrap() {
 
   app.use(helmet());
   app.use(cookieParser());
-  app.use(compression());
+  app.use(
+    compression({
+      threshold: 4096,
+    }),
+  );
   app.enableCors({
     origin: apiConfig.urls.app,
     credentials: true,

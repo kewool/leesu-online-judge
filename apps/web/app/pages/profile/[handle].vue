@@ -27,7 +27,7 @@ const {
   formatSourceLength,
 } = useUi()
 
-await fetchMe()
+void fetchMe()
 
 const handle = computed(() => String(route.params.handle))
 

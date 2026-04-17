@@ -7,7 +7,7 @@ const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
 
-await fetchMe()
+void fetchMe()
 
 const sortOptions = computed(() => [
   { value: 'number_asc', label: text('번호 오름차순', 'Number ascending') },
@@ -141,18 +141,20 @@ if (import.meta.client) {
   )
 }
 
-const [{ data, refresh }, { data: tagsData }] = await Promise.all([
-  useAsyncData(
-    () => `problems-page-${queryString.value}`,
-    () => useApi<any>(`/problems?${queryString.value}`),
-    { watch: [queryString, () => user.value?.id ?? 'guest'] },
-  ),
-  useAsyncData('problems-popular-tags', () => useApi<any>('/problem-tags?page=1&pageSize=12&sort=popular')),
-])
+const { data, pending, refresh } = useLazyAsyncData(
+  () => `problems-page-${queryString.value}`,
+  () => useApi<any>(`/problems?${queryString.value}`),
+  { watch: [queryString, () => user.value?.id ?? 'guest'] },
+)
+const { data: tagsData, pending: tagsPending } = useLazyAsyncData(
+  'problems-popular-tags',
+  () => useApi<any>('/problem-tags?page=1&pageSize=12&sort=popular'),
+)
 
 const problems = computed(() => data.value?.items ?? [])
 const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
 const tags = computed(() => tagsData.value?.items ?? [])
+const problemsLoading = computed(() => pending.value && !data.value)
 const activeFilterCount = computed(() => {
   let count = 0
   if (search.value.trim()) count += 1
@@ -274,7 +276,10 @@ function getTierLabel(index: string) {
               {{ text('전체 카테고리 보기', 'View all categories') }}
             </NuxtLink>
           </div>
-          <div class="flex flex-wrap gap-2">
+          <div v-if="tagsPending && tags.length === 0" class="text-sm text-muted-foreground">
+            {{ text('태그를 불러오는 중입니다.', 'Loading tags...') }}
+          </div>
+          <div v-else class="flex flex-wrap gap-2">
             <button
               v-for="tag in tags"
               :key="tag.slug"
@@ -319,7 +324,11 @@ function getTierLabel(index: string) {
         </div>
       </div>
 
-      <div class="overflow-x-auto border border-border">
+      <div v-if="problemsLoading" class="border border-border py-12 text-center text-muted-foreground">
+        {{ text('문제를 불러오는 중입니다.', 'Loading problems...') }}
+      </div>
+
+      <div v-else class="overflow-x-auto border border-border">
         <table class="w-full caption-bottom text-sm">
           <thead>
             <tr class="border-b">

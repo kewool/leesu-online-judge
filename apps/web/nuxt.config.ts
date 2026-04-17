@@ -7,6 +7,44 @@ export default defineNuxtConfig({
   css: ['~/assets/styles/main.css'],
   vite: {
     plugins: [tailwindcss()],
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) {
+              return
+            }
+
+            if (
+              id.includes('codemirror') ||
+              id.includes('@codemirror') ||
+              id.includes('@lezer') ||
+              id.includes('/crelt/') ||
+              id.includes('/style-mod/') ||
+              id.includes('/w3c-keyname/')
+            ) {
+              return 'editor'
+            }
+
+            if (id.includes('marked') || id.includes('dompurify')) {
+              return 'markdown'
+            }
+
+            if (
+              id.includes('socket.io-client') ||
+              id.includes('engine.io-client') ||
+              id.includes('socket.io-parser')
+            ) {
+              return 'realtime'
+            }
+
+            if (id.includes('lucide-vue-next')) {
+              return 'icons'
+            }
+          },
+        },
+      },
+    },
   },
   runtimeConfig: {
     apiInternalBaseUrl:

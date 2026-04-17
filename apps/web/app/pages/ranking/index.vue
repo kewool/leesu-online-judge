@@ -7,7 +7,7 @@ const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { getTierClass } = useUi()
 
-await fetchMe()
+void fetchMe()
 
 const rankingMode = ref<'problem' | 'duel'>('problem')
 const search = ref('')
@@ -38,33 +38,87 @@ function buildQueryString(mode: 'problem' | 'duel') {
 const problemQuery = computed(() => buildQueryString('problem'))
 const duelQuery = computed(() => buildQueryString('duel'))
 
-const [{ data: problemRankingData, refresh: refreshProblem }, { data: duelRankingData, refresh: refreshDuel }] =
-  await Promise.all([
-    useAsyncData(
-      () => `ranking-page-problems-${problemQuery.value}`,
-      () => useApi<any>(`/rankings/users?${problemQuery.value}`),
-      { watch: [problemQuery] },
-    ),
-    useAsyncData(
-      () => `ranking-page-duels-${duelQuery.value}`,
-      () => useApi<any>(`/rankings/duels?${duelQuery.value}`),
-      { watch: [duelQuery] },
-    ),
-  ])
+const emptyPagination = { page: 1, pageSize, total: 0 }
+const problemRankingData = ref<any | null>(null)
+const duelRankingData = ref<any | null>(null)
+const problemPending = ref(false)
+const duelPending = ref(false)
+
+async function loadProblemRankings() {
+  problemPending.value = true
+
+  try {
+    problemRankingData.value = await useApi<any>(`/rankings/users?${problemQuery.value}`)
+  } finally {
+    problemPending.value = false
+  }
+}
+
+async function loadDuelRankings() {
+  duelPending.value = true
+
+  try {
+    duelRankingData.value = await useApi<any>(`/rankings/duels?${duelQuery.value}`)
+  } finally {
+    duelPending.value = false
+  }
+}
+
+async function ensureRankingData(mode: 'problem' | 'duel') {
+  if (mode === 'problem') {
+    if (!problemRankingData.value) {
+      await loadProblemRankings()
+    }
+    return
+  }
+
+  if (!duelRankingData.value) {
+    await loadDuelRankings()
+  }
+}
+
+watch(
+  problemQuery,
+  async () => {
+    if (rankingMode.value === 'problem' || problemRankingData.value) {
+      await loadProblemRankings()
+    }
+  },
+)
+
+watch(
+  duelQuery,
+  async () => {
+    if (rankingMode.value === 'duel' || duelRankingData.value) {
+      await loadDuelRankings()
+    }
+  },
+)
+
+watch(
+  rankingMode,
+  async (mode) => {
+    await ensureRankingData(mode)
+  },
+  { immediate: true },
+)
 
 const activeData = computed(() =>
   rankingMode.value === 'problem' ? problemRankingData.value : duelRankingData.value,
 )
 const rankings = computed(() => activeData.value?.items ?? [])
-const pagination = computed(() => activeData.value?.pagination ?? { page: 1, pageSize, total: 0 })
+const pagination = computed(() => activeData.value?.pagination ?? emptyPagination)
 const currentUserRank = computed(() => activeData.value?.current ?? null)
+const activePending = computed(() =>
+  rankingMode.value === 'problem' ? problemPending.value : duelPending.value,
+)
 
 function refreshCurrent() {
   if (rankingMode.value === 'problem') {
-    return refreshProblem()
+    return loadProblemRankings()
   }
 
-  return refreshDuel()
+  return loadDuelRankings()
 }
 </script>
 
@@ -141,7 +195,11 @@ function refreshCurrent() {
         </button>
       </div>
 
-      <div class="overflow-x-auto border border-border">
+      <div v-if="activePending && rankings.length === 0" class="border border-border py-12 text-center text-muted-foreground">
+        {{ text('랭킹을 불러오는 중입니다.', 'Loading rankings...') }}
+      </div>
+
+      <div v-else class="overflow-x-auto border border-border">
         <table class="w-full caption-bottom text-sm">
           <thead>
             <tr class="border-b">

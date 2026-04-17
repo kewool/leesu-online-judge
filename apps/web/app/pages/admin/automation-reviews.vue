@@ -1,5 +1,9 @@
 ﻿<script setup lang="ts">
-import CodeEditor from '~/components/CodeEditor.client.vue'
+import { defineAsyncComponent } from 'vue'
+
+const AsyncCodeEditor = defineAsyncComponent(
+  () => import('~/components/CodeEditor.client.vue'),
+)
 
 definePageMeta({ titleText: { ko: '자동화 검토', en: 'Automation Review' } })
 
@@ -378,7 +382,7 @@ async function updateReview(status: 'PENDING' | 'CONFIRMED' | 'DISMISSED') {
             </div>
             <div class="ui-card-content">
               <ClientOnly>
-                <CodeEditor
+                <AsyncCodeEditor
                   :model-value="selectedReview.submission.sourceCode"
                   :language-key="selectedReview.submission.languageKey"
                   :readonly="true"

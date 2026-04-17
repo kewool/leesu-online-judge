@@ -188,7 +188,7 @@ function formatMemory(memoryKb?: number | null) {
         <div class="ui-card-content">
           <div v-if="status === 'pending' && recentMatches.length === 0" class="flex items-center gap-2 text-sm text-muted-foreground">
             <LoaderCircle class="h-4 w-4 animate-spin" />
-            {{ text('???湲곕줉??遺덈윭?ㅻ뒗 以묒엯?덈떎.', 'Loading match history.') }}
+            {{ text('대전 기록을 불러오는 중입니다.', 'Loading match history.') }}
           </div>
           <div v-else-if="recentMatches.length === 0" class="text-sm text-muted-foreground">
             {{ text('아직 완료된 대전 기록이 없습니다.', 'There are no completed matches yet.') }}

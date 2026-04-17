@@ -7,7 +7,7 @@ const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { formatRelativeDate } = useUi()
 
-await fetchMe()
+void fetchMe()
 
 const activeTab = ref<'all' | 'general' | 'problem' | 'qna' | 'notice' | 'tips'>('all')
 const search = ref('')
@@ -35,7 +35,7 @@ const queryString = computed(() => {
   return params.toString()
 })
 
-const { data, refresh } = await useAsyncData(
+const { data, pending, refresh } = useLazyAsyncData(
   () => `board-page-posts-${queryString.value}`,
   () => useApi<any>(`/posts?${queryString.value}`),
   { watch: [queryString] },
@@ -64,6 +64,7 @@ const posts = computed(() =>
   })),
 )
 const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
+const postsLoading = computed(() => pending.value && !data.value)
 
 const tabs = computed(() => [
   { key: 'all', label: text('전체', 'All') },
@@ -121,7 +122,11 @@ const tabs = computed(() => [
         </div>
       </div>
 
-      <div v-if="posts.length === 0" class="border border-border py-12 text-center text-muted-foreground">
+      <div v-if="postsLoading" class="border border-border py-12 text-center text-muted-foreground">
+        {{ text('게시글을 불러오는 중입니다.', 'Loading posts...') }}
+      </div>
+
+      <div v-else-if="posts.length === 0" class="border border-border py-12 text-center text-muted-foreground">
         {{ text('게시글이 없습니다.', 'There are no posts.') }}
       </div>
 

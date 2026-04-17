@@ -195,7 +195,7 @@ useHead(() => ({
             </div>
             <div class="divide-y divide-border border border-border">
               <div v-if="rankingsLoading && rankings.length === 0" class="p-4 text-sm text-muted-foreground">
-                {{ text('??궧??遺덈윭?ㅻ뒗 以묒엯?덈떎.', 'Loading rankings.') }}
+                {{ text('랭킹을 불러오는 중입니다.', 'Loading rankings.') }}
               </div>
               <NuxtLink
                 v-for="entry in rankings"
@@ -239,7 +239,7 @@ useHead(() => ({
             </div>
             <div class="space-y-4">
               <div v-if="workbooksLoading && workbooks.length === 0" class="ui-card p-4 text-sm text-muted-foreground">
-                {{ text('臾몄젣吏묒쓣 遺덈윭?ㅻ뒗 以묒엯?덈떎.', 'Loading workbooks.') }}
+                {{ text('문제집을 불러오는 중입니다.', 'Loading workbooks.') }}
               </div>
               <NuxtLink v-for="workbook in workbooks" :key="workbook.id" :to="`/workbooks/${workbook.id}`">
                 <div class="ui-card transition-colors hover:border-foreground/20">
@@ -273,7 +273,7 @@ useHead(() => ({
             </div>
             <div class="divide-y divide-border border border-border">
               <div v-if="postsLoading && posts.length === 0" class="p-4 text-sm text-muted-foreground">
-                {{ text('寃뚯떆湲??遺덈윭?ㅻ뒗 以묒엯?덈떎.', 'Loading posts.') }}
+                {{ text('게시글을 불러오는 중입니다.', 'Loading posts.') }}
               </div>
               <NuxtLink
                 v-for="post in posts"

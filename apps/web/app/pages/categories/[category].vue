@@ -7,7 +7,7 @@ const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
 
-await fetchMe()
+void fetchMe()
 
 const sortOptions = computed(() => [
   { value: 'number_asc', label: text('번호 오름차순', 'Number ascending') },

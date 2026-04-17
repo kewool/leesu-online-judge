@@ -373,7 +373,7 @@ function getSubmissionHistorySummaryLabel(matchId: string) {
       <section v-if="status === 'pending' && !profile" class="ui-card">
         <div class="ui-card-content flex items-center gap-2 py-6 text-sm text-muted-foreground">
           <LoaderCircle class="h-4 w-4 animate-spin" />
-          {{ text('1vs1 ?곹깭瑜?遺덈윭?ㅻ뒗 以묒엯?덈떎.', 'Loading 1vs1 status.') }}
+          {{ text('1vs1 상태를 불러오는 중입니다.', 'Loading 1vs1 status.') }}
         </div>
       </section>
 

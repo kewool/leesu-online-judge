@@ -1,7 +1,11 @@
 <script setup lang="ts">
 definePageMeta({ titleText: { ko: '제출 상세', en: 'Submission Detail' } })
 
-import CodeEditor from '~/components/CodeEditor.client.vue'
+import { defineAsyncComponent } from 'vue'
+
+const AsyncCodeEditor = defineAsyncComponent(
+  () => import('~/components/CodeEditor.client.vue'),
+)
 
 const route = useRoute()
 const { user, fetchMe } = useSession()
@@ -14,7 +18,7 @@ const {
   getVerdictLabel,
 } = useUi()
 
-await fetchMe()
+void fetchMe()
 
 const submissionId = computed(() => String(route.params.id ?? ''))
 
@@ -224,7 +228,7 @@ onBeforeUnmount(() => {
             </div>
 
             <ClientOnly>
-              <CodeEditor
+              <AsyncCodeEditor
                 :model-value="submission.sourceCode"
                 :language-key="submission.languageKey"
                 readonly

@@ -64,9 +64,26 @@ export class AccessTokenGuard implements CanActivate {
       throw new UnauthorizedException('Access token is missing.');
     }
 
-    const payload = (await this.jwtService.verifyAsync(token, {
-      secret: apiConfig.jwt.accessSecret,
-    })) as AuthenticatedUser;
+    let payload: AuthenticatedUser;
+    try {
+      payload = (await this.jwtService.verifyAsync(token, {
+        secret: apiConfig.jwt.accessSecret,
+      })) as AuthenticatedUser;
+    } catch (error) {
+      if (isPublic) {
+        return true;
+      }
+      throw error;
+    }
+
+    if (isPublic) {
+      request.user = {
+        sub: payload.sub,
+        handle: payload.handle,
+        role: payload.role,
+      };
+      return true;
+    }
 
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
