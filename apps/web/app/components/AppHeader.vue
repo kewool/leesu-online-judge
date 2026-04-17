@@ -22,6 +22,7 @@ const currentHandle = computed(() => user.value?.handle ?? '')
 const currentLabel = computed(() => user.value?.displayName || user.value?.handle || '')
 const currentAvatarUrl = computed(() => user.value?.avatarUrl ?? null)
 const isStaff = computed(() => user.value?.role === 'ADMIN' || user.value?.role === 'MODERATOR')
+const isAdmin = computed(() => user.value?.role === 'ADMIN')
 
 function closeMenus() {
   mobileMenuOpen.value = false
@@ -41,7 +42,9 @@ function handleDocumentClick(event: MouseEvent) {
 }
 
 onMounted(async () => {
-  await fetchMe()
+  if (!user.value) {
+    void fetchMe()
+  }
   document.addEventListener('click', handleDocumentClick)
 })
 
@@ -79,81 +82,89 @@ watch(
             to="/admin/users"
             class="px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
           >
-            {{ text('운영', 'Admin') }}
+            {{ text('관리', 'Admin') }}
           </NuxtLink>
         </nav>
 
         <div class="hidden items-center gap-2 md:flex">
           <template v-if="user">
             <div class="relative">
-            <button
-              type="button"
-              class="ui-button ui-button-ghost ui-button-size-sm gap-2"
-              @click.stop="userMenuOpen = !userMenuOpen"
-            >
-              <UserAvatar
-                :name="currentLabel"
-                :avatar-url="currentAvatarUrl"
-                size-class="size-6"
-                text-class="text-xs"
-              />
-              <span class="text-sm">{{ currentLabel }}</span>
-              <ChevronDown class="h-3 w-3" />
-            </button>
-
-            <div
-              v-if="userMenuOpen"
-              class="absolute right-0 top-full z-50 mt-2 w-52 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
-            >
-              <NuxtLink
-                :to="`/profile/${currentHandle}`"
-                class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
-              >
-                <User class="h-4 w-4" />
-                {{ text('프로필', 'Profile') }}
-              </NuxtLink>
-              <NuxtLink
-                to="/settings"
-                class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
-              >
-                <Settings class="h-4 w-4" />
-                {{ text('설정', 'Settings') }}
-              </NuxtLink>
-              <NuxtLink
-                v-if="isStaff"
-                to="/admin/users"
-                class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
-              >
-                <Shield class="h-4 w-4" />
-                {{ text('사용자 관리', 'User management') }}
-              </NuxtLink>
-              <NuxtLink
-                v-if="isStaff"
-                to="/admin/code-similarity"
-                class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
-              >
-                <Shield class="h-4 w-4" />
-                {{ text('유사도 검토', 'Similarity review') }}
-              </NuxtLink>
-              <NuxtLink
-                v-if="isStaff"
-                to="/admin/automation-reviews"
-                class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
-              >
-                <Shield class="h-4 w-4" />
-                {{ text('자동화 검토', 'Automation review') }}
-              </NuxtLink>
-              <div class="my-1 h-px bg-border" />
               <button
                 type="button"
-                class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-destructive outline-none transition-colors hover:bg-accent"
-                @click="handleLogout"
+                class="ui-button ui-button-ghost ui-button-size-sm gap-2"
+                @click.stop="userMenuOpen = !userMenuOpen"
               >
-                <LogOut class="h-4 w-4" />
-                {{ text('로그아웃', 'Log out') }}
+                <UserAvatar
+                  :name="currentLabel"
+                  :avatar-url="currentAvatarUrl"
+                  size-class="size-6"
+                  text-class="text-xs"
+                />
+                <span class="text-sm">{{ currentLabel }}</span>
+                <ChevronDown class="h-3 w-3" />
               </button>
+
+              <div
+                v-if="userMenuOpen"
+                class="absolute right-0 top-full z-50 mt-2 w-56 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+              >
+                <NuxtLink
+                  :to="`/profile/${currentHandle}`"
+                  class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
+                >
+                  <User class="h-4 w-4" />
+                  {{ text('프로필', 'Profile') }}
+                </NuxtLink>
+                <NuxtLink
+                  to="/settings"
+                  class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
+                >
+                  <Settings class="h-4 w-4" />
+                  {{ text('설정', 'Settings') }}
+                </NuxtLink>
+                <NuxtLink
+                  v-if="isStaff"
+                  to="/admin/users"
+                  class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
+                >
+                  <Shield class="h-4 w-4" />
+                  {{ text('사용자 관리', 'User management') }}
+                </NuxtLink>
+                <NuxtLink
+                  v-if="isAdmin"
+                  to="/admin/categories"
+                  class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
+                >
+                  <Shield class="h-4 w-4" />
+                  {{ text('카테고리 관리', 'Category management') }}
+                </NuxtLink>
+                <NuxtLink
+                  v-if="isStaff"
+                  to="/admin/code-similarity"
+                  class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
+                >
+                  <Shield class="h-4 w-4" />
+                  {{ text('유사도 검토', 'Similarity review') }}
+                </NuxtLink>
+                <NuxtLink
+                  v-if="isStaff"
+                  to="/admin/automation-reviews"
+                  class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
+                >
+                  <Shield class="h-4 w-4" />
+                  {{ text('자동화 검토', 'Automation review') }}
+                </NuxtLink>
+                <div class="my-1 h-px bg-border" />
+                <button
+                  type="button"
+                  class="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-destructive outline-none transition-colors hover:bg-accent"
+                  @click="handleLogout"
+                >
+                  <LogOut class="h-4 w-4" />
+                  {{ text('로그아웃', 'Log out') }}
+                </button>
+              </div>
             </div>
-          </div>
           </template>
 
           <template v-else>
@@ -194,7 +205,7 @@ watch(
             to="/admin/users"
             class="px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
           >
-            {{ text('운영', 'Admin') }}
+            {{ text('관리', 'Admin') }}
           </NuxtLink>
         </nav>
 
@@ -203,6 +214,7 @@ watch(
             <NuxtLink :to="`/profile/${currentHandle}`" class="py-2 text-sm">{{ text('프로필', 'Profile') }}</NuxtLink>
             <NuxtLink to="/settings" class="py-2 text-sm">{{ text('설정', 'Settings') }}</NuxtLink>
             <NuxtLink v-if="isStaff" to="/admin/users" class="py-2 text-sm">{{ text('사용자 관리', 'User management') }}</NuxtLink>
+            <NuxtLink v-if="isAdmin" to="/admin/categories" class="py-2 text-sm">{{ text('카테고리 관리', 'Category management') }}</NuxtLink>
             <NuxtLink v-if="isStaff" to="/admin/code-similarity" class="py-2 text-sm">{{ text('유사도 검토', 'Similarity review') }}</NuxtLink>
             <NuxtLink v-if="isStaff" to="/admin/automation-reviews" class="py-2 text-sm">{{ text('자동화 검토', 'Automation review') }}</NuxtLink>
             <button type="button" class="py-2 text-left text-sm text-destructive" @click="handleLogout">

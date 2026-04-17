@@ -2,7 +2,6 @@
 import MarkdownEditorField from '~/components/MarkdownEditorField.vue'
 
 const { text } = useLocale()
-const { user } = useSession()
 
 type ProblemExample = {
   input: string
@@ -43,14 +42,6 @@ const emit = defineEmits<{
   submit: [payload: Record<string, unknown>]
 }>()
 
-const isCreatingTag = ref(false)
-const tagErrorMessage = ref('')
-
-const { data: tagsData, refresh: refreshTags } = await useAsyncData(
-  'problem-editor-tags',
-  () => useApi<{ items: ProblemTagOption[] }>('/problem-tags?page=1&pageSize=200&sort=popular'),
-)
-
 const form = reactive({
   title: '',
   summary: '',
@@ -66,28 +57,42 @@ const form = reactive({
   constraintsText: '',
   selectedTagSlugs: [] as string[],
   tagSearch: '',
-  newTagName: '',
   examples: [{ input: '', output: '', explanation: '' }] as Array<ProblemExample>,
 })
 
-const isAdmin = computed(() => user.value?.role === 'ADMIN')
-const tagOptions = computed(() => tagsData.value?.items ?? [])
-const filteredTagOptions = computed(() => {
-  const search = form.tagSearch.trim().toLowerCase()
-  if (!search) {
-    return tagOptions.value
+const tagQuery = computed(() => {
+  const params = new URLSearchParams({
+    page: '1',
+    pageSize: form.tagSearch.trim() ? '20' : '12',
+    sort: 'popular',
+  })
+
+  if (form.tagSearch.trim()) {
+    params.set('search', form.tagSearch.trim())
   }
 
-  return tagOptions.value.filter((tag) => {
-    const name = tag.name.toLowerCase()
-    const slug = tag.slug.toLowerCase()
-    return name.includes(search) || slug.includes(search)
-  })
+  return params.toString()
 })
-const selectedTags = computed(() => {
-  const selected = new Set(form.selectedTagSlugs)
-  return tagOptions.value.filter((tag) => selected.has(tag.slug))
-})
+
+const { data: tagsData } = await useAsyncData(
+  () => `problem-editor-tags-${tagQuery.value}`,
+  () => useApi<{ items: ProblemTagOption[] }>(`/problem-tags?${tagQuery.value}`),
+  {
+    watch: [tagQuery],
+  },
+)
+
+const tagCatalog = ref<ProblemTagOption[]>([])
+const hasTagSearch = computed(() => form.tagSearch.trim().length > 0)
+const tagMap = computed(() => new Map(tagCatalog.value.map((tag) => [tag.slug, tag])))
+const selectedTags = computed(() =>
+  form.selectedTagSlugs
+    .map((slug) => tagMap.value.get(slug))
+    .filter((tag): tag is ProblemTagOption => Boolean(tag)),
+)
+const searchResults = computed(() =>
+  (tagsData.value?.items ?? []).filter((tag) => !form.selectedTagSlugs.includes(tag.slug)),
+)
 
 function makeEmptyExample(): ProblemExample {
   return { input: '', output: '', explanation: '' }
@@ -97,11 +102,53 @@ function slugifyTag(value: string) {
   return value
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/[^a-z0-9가-힣]+/g, '-')
     .replace(/^-+|-+$/g, '')
 }
 
+function rememberTags(tags: Array<Partial<ProblemTagOption> & { slug?: string; name?: string }> | undefined) {
+  if (!tags?.length) {
+    return
+  }
+
+  const next = new Map(tagCatalog.value.map((tag) => [tag.slug, tag]))
+  for (const tag of tags) {
+    const slug = slugifyTag(tag.slug ?? tag.name ?? '')
+    if (!slug) {
+      continue
+    }
+
+    next.set(slug, {
+      id: tag.id ?? slug,
+      slug,
+      name: tag.name?.trim() || slug,
+      color: tag.color ?? '#265CFF',
+      problemCount: tag.problemCount ?? next.get(slug)?.problemCount,
+    })
+  }
+
+  tagCatalog.value = [...next.values()].sort((left, right) =>
+    left.name.localeCompare(right.name, 'ko'),
+  )
+}
+
+watch(
+  () => tagsData.value?.items,
+  (items) => {
+    rememberTags(items ?? [])
+  },
+  { immediate: true },
+)
+
 function applyProblem(problem: any | null | undefined) {
+  const initialTags = Array.isArray(problem?.tags)
+    ? problem.tags
+    : Array.isArray(problem?.categories)
+      ? problem.categories.map((tag: string) => ({ name: tag, slug: tag }))
+      : []
+
+  rememberTags(initialTags)
+
   form.title = problem?.title ?? ''
   form.summary = problem?.summary ?? ''
   form.statementMd = problem?.statementMd ?? problem?.description ?? ''
@@ -121,6 +168,7 @@ function applyProblem(problem: any | null | undefined) {
     : Array.isArray(problem?.categories)
       ? problem.categories.map((tag: string) => slugifyTag(tag)).filter(Boolean)
       : []
+  form.tagSearch = ''
   form.examples =
     Array.isArray(problem?.examples) && problem.examples.length > 0
       ? problem.examples.map((example: any) => ({
@@ -167,41 +215,13 @@ function toggleTag(slug: string) {
   }
 
   form.selectedTagSlugs.push(slug)
+  form.tagSearch = ''
 }
 
 function removeSelectedTag(slug: string) {
   const index = form.selectedTagSlugs.indexOf(slug)
   if (index >= 0) {
     form.selectedTagSlugs.splice(index, 1)
-  }
-}
-
-async function createTag() {
-  const name = form.newTagName.trim()
-  if (!isAdmin.value || !name || isCreatingTag.value) {
-    return
-  }
-
-  tagErrorMessage.value = ''
-  isCreatingTag.value = true
-
-  try {
-    const response = await useApi<{ tag: ProblemTagOption }>('/problem-tags', {
-      method: 'POST',
-      body: { name },
-    })
-
-    await refreshTags()
-    if (!form.selectedTagSlugs.includes(response.tag.slug)) {
-      form.selectedTagSlugs.push(response.tag.slug)
-    }
-    form.newTagName = ''
-  } catch (error: any) {
-    tagErrorMessage.value =
-      error?.data?.message ??
-      text('태그를 추가하지 못했습니다.', 'Failed to create the tag.')
-  } finally {
-    isCreatingTag.value = false
   }
 }
 
@@ -404,15 +424,20 @@ function handleSubmit() {
         <section>
           <div class="space-y-4">
             <div class="space-y-2">
-              <label for="problem-tag-search" class="text-sm font-medium">{{ text('태그', 'Tags') }}</label>
+              <label for="problem-tag-search" class="text-sm font-medium">{{ text('카테고리', 'Categories') }}</label>
               <input
                 id="problem-tag-search"
                 v-model="form.tagSearch"
                 class="ui-input"
-                :placeholder="text('기존 태그를 검색하세요.', 'Search existing tags.')"
+                :placeholder="text('카테고리 이름을 검색하세요.', 'Search category names.')"
               />
               <p class="text-xs text-muted-foreground">
-                {{ text('문제 태그는 기존 목록에서 선택합니다.', 'Problem tags are selected from the existing list.') }}
+                {{
+                  text(
+                    '문제를 출제할 때는 기존 카테고리만 검색해서 선택할 수 있습니다.',
+                    'When authoring a problem, you can only search and select from existing categories.',
+                  )
+                }}
               </p>
             </div>
 
@@ -424,47 +449,35 @@ function handleSubmit() {
                 class="ui-badge ui-badge-secondary"
                 @click="removeSelectedTag(tag.slug)"
               >
-                {{ tag.name }} ×
+                {{ tag.name }} 횞
               </button>
             </div>
 
-            <div class="flex flex-wrap gap-2">
+            <div v-if="hasTagSearch && searchResults.length > 0" class="space-y-2">
               <button
-                v-for="tag in filteredTagOptions"
+                v-for="tag in searchResults"
                 :key="tag.id"
                 type="button"
-                :class="[
-                  'ui-badge border px-3 py-1 text-xs transition-colors',
-                  form.selectedTagSlugs.includes(tag.slug)
-                    ? 'border-foreground bg-foreground text-background'
-                    : 'border-border bg-background text-foreground hover:border-foreground/30',
-                ]"
+                class="flex w-full items-center justify-between rounded-md border border-border bg-background px-3 py-2 text-left text-sm transition-colors hover:border-foreground/30 hover:bg-muted/40"
                 @click="toggleTag(tag.slug)"
               >
-                {{ tag.name }}
+                <span>{{ tag.name }}</span>
+                <span class="text-xs text-muted-foreground">{{ text('{count}문제', '{count} problems', { count: tag.problemCount ?? 0 }) }}</span>
               </button>
             </div>
 
-            <div v-if="isAdmin" class="space-y-2 rounded-lg border border-border p-4">
-              <div class="text-sm font-medium">{{ text('새 태그 추가', 'Add a new tag') }}</div>
-              <div class="flex flex-col gap-3 sm:flex-row">
-                <input
-                  v-model="form.newTagName"
-                  class="ui-input"
-                  :placeholder="text('새 태그 이름', 'New tag name')"
-                />
-                <button
-                  type="button"
-                  class="ui-button ui-button-outline ui-button-size-default whitespace-nowrap"
-                  :disabled="isCreatingTag || !form.newTagName.trim()"
-                  @click="createTag"
-                >
-                  {{ isCreatingTag ? text('추가 중...', 'Adding...') : text('태그 추가', 'Add tag') }}
-                </button>
-              </div>
-              <div v-if="tagErrorMessage" class="ui-alert ui-alert-destructive">
-                {{ tagErrorMessage }}
-              </div>
+            <div
+              v-else
+              class="rounded-lg border border-dashed border-border px-4 py-3 text-sm text-muted-foreground"
+            >
+              {{
+                hasTagSearch
+                  ? text('검색 결과가 없습니다.', 'No categories matched your search.')
+                  : text(
+                      '카테고리 이름을 검색해 추가하세요. 새 카테고리는 관리자 페이지에서만 관리할 수 있습니다.',
+                      'Search for a category name to add it. New categories can only be managed from the admin page.',
+                    )
+              }}
             </div>
           </div>
         </section>

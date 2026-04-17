@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   ForbiddenException,
@@ -223,6 +224,12 @@ class UpdateProblemDto {
 }
 
 class CreateProblemTagDto {
+  @IsString()
+  @MaxLength(50)
+  name!: string;
+}
+
+class UpdateProblemTagDto {
   @IsString()
   @MaxLength(50)
   name!: string;
@@ -685,6 +692,109 @@ export class ProblemsService {
     });
 
     return { tag };
+  }
+
+  async updateTag(
+    actor: AuthenticatedUser | undefined,
+    tagId: string,
+    dto: UpdateProblemTagDto,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    if (actor.role !== UserRole.ADMIN) {
+      throw new ForbiddenException(
+        'Only administrators can manage problem tags.',
+      );
+    }
+
+    const current = await this.prisma.problemTag.findUnique({
+      where: { id: tagId },
+    });
+
+    if (!current) {
+      throw new NotFoundException('Problem tag not found.');
+    }
+
+    const name = dto.name.trim();
+    if (!name) {
+      throw new BadRequestException('Tag name is required.');
+    }
+
+    const slug = slugifyTag(name);
+    if (!slug) {
+      throw new BadRequestException('Tag name must contain valid characters.');
+    }
+
+    const conflict = await this.prisma.problemTag.findFirst({
+      where: {
+        NOT: {
+          id: tagId,
+        },
+        OR: [
+          { slug },
+          {
+            name: {
+              equals: name,
+              mode: 'insensitive',
+            },
+          },
+        ],
+      },
+    });
+
+    if (conflict) {
+      throw new ConflictException('Problem tag already exists.');
+    }
+
+    const tag = await this.prisma.problemTag.update({
+      where: { id: tagId },
+      data: {
+        slug,
+        name,
+      },
+      include: {
+        _count: {
+          select: {
+            problems: true,
+          },
+        },
+      },
+    });
+
+    return {
+      tag: {
+        ...tag,
+        problemCount: tag._count.problems,
+      },
+    };
+  }
+
+  async deleteTag(actor: AuthenticatedUser | undefined, tagId: string) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    if (actor.role !== UserRole.ADMIN) {
+      throw new ForbiddenException(
+        'Only administrators can manage problem tags.',
+      );
+    }
+
+    const current = await this.prisma.problemTag.findUnique({
+      where: { id: tagId },
+    });
+
+    if (!current) {
+      throw new NotFoundException('Problem tag not found.');
+    }
+
+    await this.prisma.problemTag.delete({
+      where: { id: tagId },
+    });
+
+    return { ok: true };
   }
 
   async create(actor: AuthenticatedUser | undefined, dto: UpsertProblemDto) {
@@ -2323,6 +2433,25 @@ export class ProblemsController {
     @Body() dto: CreateProblemTagDto,
   ) {
     return this.problemsService.createTag(user, dto);
+  }
+
+  @Roles('ADMIN')
+  @Patch('problem-tags/:id')
+  async updateTag(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateProblemTagDto,
+  ) {
+    return this.problemsService.updateTag(user, id, dto);
+  }
+
+  @Roles('ADMIN')
+  @Delete('problem-tags/:id')
+  async deleteTag(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.deleteTag(user, id);
   }
 
   @Post('problems')
