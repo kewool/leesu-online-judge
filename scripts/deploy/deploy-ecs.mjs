@@ -6,10 +6,11 @@ import { fileURLToPath } from 'node:url'
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 const DEFAULT_REGION = process.env.AWS_REGION ?? 'ap-northeast-2'
-const DEFAULT_CLUSTER = process.env.ECS_CLUSTER ?? 'loj-prod-app-cluster'
+const DEFAULT_APP_CLUSTER = process.env.ECS_CLUSTER ?? process.env.ECS_APP_CLUSTER ?? 'loj-prod-app-cluster'
+const DEFAULT_JUDGE_CLUSTER = process.env.ECS_JUDGE_CLUSTER ?? 'loj-prod-judge-cluster'
 const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
-const DEPLOY_ORDER = ['orchestrator', 'api', 'web']
+const DEPLOY_ORDER = ['orchestrator', 'api', 'web', 'judge0-server', 'judge0-worker']
 
 const SERVICE_CONFIG = {
   orchestrator: {
@@ -18,6 +19,7 @@ const SERVICE_CONFIG = {
     taskDefinition: 'loj-prod-orchestrator-task',
     container: 'orchestrator',
     service: 'orchestrator',
+    clusterKey: 'app',
   },
   api: {
     dockerfile: 'services/api/Dockerfile',
@@ -25,6 +27,7 @@ const SERVICE_CONFIG = {
     taskDefinition: 'loj-prod-api-task',
     container: 'api',
     service: 'api',
+    clusterKey: 'app',
   },
   web: {
     dockerfile: 'apps/web/Dockerfile',
@@ -32,7 +35,28 @@ const SERVICE_CONFIG = {
     taskDefinition: 'loj-prod-web-task',
     container: 'web',
     service: 'web',
+    clusterKey: 'app',
   },
+  'judge0-server': {
+    dockerfile: 'infra/judge0/Dockerfile',
+    repository: 'loj/judge0-server',
+    taskDefinition: 'loj-prod-judge0-server-task',
+    container: 'judge0-server',
+    service: 'judge0-server',
+    clusterKey: 'judge',
+  },
+  'judge0-worker': {
+    dockerfile: 'infra/judge0/Dockerfile',
+    repository: 'loj/judge0-worker',
+    taskDefinition: 'loj-prod-judge0-worker-task',
+    container: 'judge0-worker',
+    service: 'judge0-worker',
+    clusterKey: 'judge',
+  },
+}
+
+function normalizeEnvKey(value) {
+  return value.toUpperCase().replace(/[^A-Z0-9]/g, '_')
 }
 
 function readArg(flag, fallback = undefined) {
@@ -41,11 +65,27 @@ function readArg(flag, fallback = undefined) {
     return process.argv[index + 1]
   }
 
+  const npmConfigKey = `npm_config_${flag.replace(/^-+/, '').replace(/-/g, '_')}`
+  const npmConfigValue = process.env[npmConfigKey]
+  if (npmConfigValue !== undefined && npmConfigValue !== '') {
+    return npmConfigValue
+  }
+
   return fallback
 }
 
 function hasFlag(flag) {
-  return process.argv.includes(flag)
+  if (process.argv.includes(flag)) {
+    return true
+  }
+
+  const npmConfigKey = `npm_config_${flag.replace(/^-+/, '').replace(/-/g, '_')}`
+  const npmConfigValue = process.env[npmConfigKey]
+  if (npmConfigValue === undefined) {
+    return false
+  }
+
+  return !['', '0', 'false', 'no'].includes(String(npmConfigValue).toLowerCase())
 }
 
 function parseList(value) {
@@ -56,9 +96,9 @@ function parseList(value) {
 }
 
 function parseServices(value) {
-  const normalized = (value ?? 'all').trim()
-  if (!normalized || normalized === 'all') {
-    return [...DEPLOY_ORDER]
+  const normalized = (value ?? '').trim()
+  if (!normalized) {
+    throw new Error('Missing --services. Pass a comma-separated list like --services orchestrator,api or --services judge0-server,judge0-worker.')
   }
 
   const requested = parseList(normalized)
@@ -307,7 +347,7 @@ function resolveServiceName(region, cluster, service) {
     return cliOverride
   }
 
-  const envOverride = process.env[`ECS_SERVICE_${service.toUpperCase()}`]
+  const envOverride = process.env[`ECS_SERVICE_${normalizeEnvKey(service)}`]
   if (envOverride) {
     return envOverride
   }
@@ -440,29 +480,48 @@ function collectServiceNames(region, cluster, services) {
   )
 }
 
-function printResolvedServices(serviceNames) {
+function printResolvedServices(serviceNames, clusterNames) {
   console.log('Resolved ECS service names:')
   for (const [service, name] of Object.entries(serviceNames)) {
-    console.log(`  ${service}: ${name}`)
+    console.log(`  ${service}: ${name} (${clusterNames[service]})`)
   }
+}
+
+function groupServicesByCluster(services, clusterNames, serviceNames) {
+  const grouped = new Map()
+
+  for (const service of services) {
+    const clusterName = clusterNames[service]
+    if (!grouped.has(clusterName)) {
+      grouped.set(clusterName, [])
+    }
+
+    grouped.get(clusterName).push(serviceNames[service])
+  }
+
+  return grouped
 }
 
 if (hasFlag('--help')) {
   console.log(`Build, push, migrate, and roll out the current ECS app plane.
 
 Usage:
-  npm run deploy:ecs -- --tag 20260417-2
+  npm run deploy:ecs -- -- --services orchestrator,api --tag 20260417-2
+  npm run deploy:ecs -- -- --services judge0-server,judge0-worker --tag 20260417-2
 
 Options:
   --tag                 Docker/ECR image tag (default: UTC timestamp)
   --region              AWS region (default: ap-northeast-2)
-  --cluster             ECS cluster name (default: loj-prod-app-cluster)
-  --services            all or comma-separated subset: orchestrator,api,web
+  --cluster             App ECS cluster name (default: loj-prod-app-cluster)
+  --judge-cluster       Judge ECS cluster name (default: loj-prod-judge-cluster)
+  --services            Required comma-separated subset: orchestrator,api,web,judge0-server,judge0-worker
   --subnets             Optional comma-separated migrate subnet ids
   --security-groups     Optional comma-separated migrate security group ids
   --orchestrator-service Override ECS service name for orchestrator
   --api-service         Override ECS service name for api
   --web-service         Override ECS service name for web
+  --judge0-server-service Override ECS service name for judge0-server
+  --judge0-worker-service Override ECS service name for judge0-worker
   --skip-build          Skip docker build/push
   --skip-migrate        Skip ECS migration task
   --no-wait             Do not wait for services to become stable
@@ -471,9 +530,10 @@ Options:
 }
 
 const region = readArg('--region', DEFAULT_REGION)
-const cluster = readArg('--cluster', DEFAULT_CLUSTER)
+const appCluster = readArg('--app-cluster', readArg('--cluster', DEFAULT_APP_CLUSTER))
+const judgeCluster = readArg('--judge-cluster', DEFAULT_JUDGE_CLUSTER)
 const tag = readArg('--tag', process.env.IMAGE_TAG ?? defaultTag())
-const services = parseServices(readArg('--services', 'all'))
+const services = parseServices(readArg('--services', process.env.ECS_DEPLOY_SERVICES))
 const shouldBuild = !hasFlag('--skip-build')
 const shouldMigrate = !hasFlag('--skip-migrate')
 const shouldWait = !hasFlag('--no-wait')
@@ -482,8 +542,19 @@ const explicitSecurityGroups = parseList(
   readArg('--security-groups', process.env.ECS_MIGRATE_SECURITY_GROUPS),
 )
 
-const serviceNames = collectServiceNames(region, cluster, services)
-printResolvedServices(serviceNames)
+const clusterNames = Object.fromEntries(
+  services.map((service) => [
+    service,
+    SERVICE_CONFIG[service].clusterKey === 'judge' ? judgeCluster : appCluster,
+  ]),
+)
+const serviceNames = Object.fromEntries(
+  services.map((service) => [
+    service,
+    resolveServiceName(region, clusterNames[service], service),
+  ]),
+)
+printResolvedServices(serviceNames, clusterNames)
 
 const accountId = awsText(region, ['sts', 'get-caller-identity', '--query', 'Account', '--output', 'text'])
 const images = {}
@@ -505,7 +576,7 @@ if (shouldMigrate && (services.includes('orchestrator') || services.includes('ap
   const securityGroups = discoverSecurityGroups(region, explicitSecurityGroups)
   runMigrations(
     region,
-    cluster,
+    appCluster,
     taskDefinitions.orchestrator ?? SERVICE_CONFIG.orchestrator.taskDefinition,
     subnets,
     securityGroups,
@@ -513,15 +584,14 @@ if (shouldMigrate && (services.includes('orchestrator') || services.includes('ap
 }
 
 for (const service of services) {
-  updateService(region, cluster, serviceNames[service], taskDefinitions[service])
+  updateService(region, clusterNames[service], serviceNames[service], taskDefinitions[service])
 }
 
 if (shouldWait) {
-  waitForServices(
-    region,
-    cluster,
-    services.map((service) => serviceNames[service]),
-  )
+  const groupedServices = groupServicesByCluster(services, clusterNames, serviceNames)
+  for (const [clusterName, names] of groupedServices.entries()) {
+    waitForServices(region, clusterName, names)
+  }
 }
 
 console.log(`Deployment completed with tag ${tag}.`)

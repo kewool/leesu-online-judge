@@ -7,6 +7,12 @@ function readArg(flag, fallback = undefined) {
     return process.argv[index + 1]
   }
 
+  const npmConfigKey = `npm_config_${flag.replace(/^-+/, '').replace(/-/g, '_')}`
+  const npmConfigValue = process.env[npmConfigKey]
+  if (npmConfigValue !== undefined && npmConfigValue !== '') {
+    return npmConfigValue
+  }
+
   return fallback
 }
 

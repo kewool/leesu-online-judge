@@ -15,3 +15,7 @@ Internal NestJS service that owns judging workflow execution.
 - `src/judge`: orchestration endpoints and core workflow
 - `src/common`: config, Prisma clients, Redis, S3, Judge0 client
 - `src/infra`: shared providers exported application-wide
+
+## Further reading
+
+- Judging stack and metric semantics: `docs/judging-infra.md`

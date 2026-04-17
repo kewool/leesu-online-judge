@@ -5,10 +5,10 @@ ADD COLUMN "kind" "SubmissionKind" NOT NULL DEFAULT 'NORMAL';
 
 UPDATE "Submission" s
 SET "kind" = 'VERIFICATION'
-FROM "Problem" p
-INNER JOIN "User" u
-  ON u."id" = s."userId"
+FROM "Problem" p,
+     "User" u
 WHERE p."id" = s."problemId"
+  AND u."id" = s."userId"
   AND p."visibility" <> 'PUBLIC'
   AND (
     s."userId" = p."createdById"

@@ -1,72 +1,34 @@
-# AWS Infra Bootstrap
+# AWS 인프라 정리
 
-현재 운영 인프라의 실제 구성을 기준으로 정리한 문서다.  
-리전은 `ap-northeast-2`, 도메인은 `loj.kr`, `www.loj.kr`, `api.loj.kr`를 사용한다.
+현재 운영 인프라를 기준으로 정리한 문서다.
+
+- 리전: `ap-northeast-2`
+- 도메인: `loj.kr`, `www.loj.kr`, `api.loj.kr`
+- VPC: `loj-prod-vpc`
 
 ## 전체 구조
 
 ```text
 Cloudflare
-  -> AWS ALB (public)
-    -> ECS Fargate / web
-    -> ECS Fargate / api
+  -> ACM + ALB (loj-prod-alb)
+    -> web  (ECS Fargate)
+    -> api  (ECS Fargate)
 
-ECS Fargate / api
-  -> ECS Fargate / orchestrator (Service Connect: orchestrator:4010)
+api
+  -> orchestrator (ECS Fargate, Service Connect: http://orchestrator:4010)
 
-ECS Fargate / orchestrator
-  -> ECS EC2 / judge0-server (Service Connect: judge0-server:2358)
-  -> Valkey / judge queue
-  -> PostgreSQL / oj_main, oj_judge
-  -> S3 / problems, submissions
+orchestrator
+  -> Judge0 server (ECS on EC2, Service Connect: http://judge0-server:2358)
+  -> oj_main / oj_judge (RDS PostgreSQL)
+  -> app redis / judge redis (ElastiCache Valkey)
+  -> S3 (problems, submissions)
 
-ECS EC2 / judge0-server
-  -> PostgreSQL / judge0
-  -> Valkey / judge0 redis
-
-ECS EC2 / judge0-worker
-  -> PostgreSQL / judge0
-  -> Valkey / judge0 redis
+Judge0 server / worker
+  -> judge0 DB (RDS PostgreSQL)
+  -> judge0 redis (ElastiCache Valkey)
 ```
 
-## 도메인 / 엣지
-
-- DNS / 프록시: `Cloudflare`
-- TLS 인증서: `ACM`
-- ALB:
-  - 이름: `loj-prod-alb`
-  - 스키마: `internet-facing`
-  - 서브넷:
-    - `loj-prod-public-a`
-    - `loj-prod-public-b`
-  - 보안 그룹: `loj-prod-sg-alb`
-
-### ALB 리스너 / 규칙
-
-- `HTTP : 80`
-  - 전부 `HTTPS : 443`으로 `301` 리디렉션
-- `HTTPS : 443`
-  - 기본 대상 그룹: `loj-prod-tg-web`
-  - 우선순위 규칙:
-    - `host = api.loj.kr` -> `loj-prod-tg-api`
-
-### 대상 그룹
-
-- `loj-prod-tg-web`
-  - 타입: `IP`
-  - 포트: `3000`
-  - 헬스체크: `/`
-- `loj-prod-tg-api`
-  - 타입: `IP`
-  - 포트: `4000`
-  - 헬스체크: `/health`
-
 ## 네트워크
-
-### VPC
-
-- `loj-prod-vpc`
-- CIDR: `10.0.0.0/16`
 
 ### 서브넷
 
@@ -86,11 +48,52 @@ ECS EC2 / judge0-worker
 ### 라우팅
 
 - public subnet
-  - Internet Gateway 경유
+  - Internet Gateway 직접 연결
 - app / judge subnet
   - NAT Gateway 경유 아웃바운드
 - data subnet
   - 외부 직접 노출 없음
+
+## 도메인 / 엣지
+
+### Cloudflare
+
+- `@` -> ALB DNS
+- `www` -> ALB DNS
+- `api` -> ALB DNS
+
+### ACM
+
+- ALB 443 리스너에 TLS 인증서 연결
+
+## ALB
+
+- 이름: `loj-prod-alb`
+- 스킴: `internet-facing`
+- 보안 그룹: `loj-prod-sg-alb`
+- 서브넷:
+  - `loj-prod-public-a`
+  - `loj-prod-public-b`
+
+### 리스너
+
+- `HTTP : 80`
+  - `HTTPS : 443`으로 리다이렉트
+- `HTTPS : 443`
+  - 기본 대상 그룹: `loj-prod-tg-web`
+  - 호스트 규칙:
+    - `api.loj.kr` -> `loj-prod-tg-api`
+
+### 대상 그룹
+
+- `loj-prod-tg-web`
+  - target type: `ip`
+  - port: `3000`
+  - health check: `/`
+- `loj-prod-tg-api`
+  - target type: `ip`
+  - port: `4000`
+  - health check: `/health`
 
 ## 애플리케이션 플레인
 
@@ -101,43 +104,78 @@ ECS EC2 / judge0-worker
 
 ### app cluster 서비스
 
-- `web`
-  - 실행: ECS Fargate
+- web
+  - ECS 실행 형태: Fargate
+  - task definition family: `loj-prod-web-task`
+  - 실제 ECS 서비스 이름: `loj-prod-web-task-service-6n9bwkm3`
   - 컨테이너 포트: `3000`
-  - 공개: ALB 뒤
   - 보안 그룹: `loj-prod-sg-web`
-- `api`
-  - 실행: ECS Fargate
+  - 외부 공개: ALB 뒤
+  - Service Connect: 사용 안 함
+
+- api
+  - ECS 실행 형태: Fargate
+  - task definition family: `loj-prod-api-task`
+  - 실제 ECS 서비스 이름: `api`
   - 컨테이너 포트: `4000`
-  - 공개: ALB 뒤
   - 보안 그룹: `loj-prod-sg-api`
-- `orchestrator`
-  - 실행: ECS Fargate
+  - 외부 공개: ALB 뒤
+  - 내부 호출 대상:
+    - `ORCHESTRATOR_BASE_URL=http://orchestrator:4010`
+
+- orchestrator
+  - ECS 실행 형태: Fargate
+  - task definition family: `loj-prod-orchestrator-task`
+  - 실제 ECS 서비스 이름: `loj-prod-orchestrator-task-service-z6joq556`
   - 컨테이너 포트: `4010`
-  - 비공개 내부 서비스
   - 보안 그룹: `loj-prod-sg-orchestrator`
+  - 외부 공개: 안 함
   - Service Connect:
     - namespace: `loj-internal`
-    - DNS: `orchestrator`
-    - endpoint: `http://orchestrator:4010`
+    - discovery name: `orchestrator`
+    - client alias: `orchestrator:4010`
+
+## Judge 플레인
 
 ### judge cluster 서비스
 
 - `judge0-server`
-  - 실행: ECS on EC2
+  - ECS 실행 형태: ECS on EC2
+  - task definition family: `loj-prod-judge0-server-task`
   - privileged container
-  - 포트: `2358`
-  - 비공개 내부 서비스
+  - 컨테이너 포트: `2358`
   - 보안 그룹: `loj-prod-sg-judge`
   - Service Connect:
     - namespace: `loj-internal`
-    - DNS: `judge0-server`
-    - endpoint: `http://judge0-server:2358`
+    - discovery name: `judge0-server`
+    - client alias: `judge0-server:2358`
+
 - `judge0-worker`
-  - 실행: ECS on EC2
+  - ECS 실행 형태: ECS on EC2
+  - task definition family: `loj-prod-judge0-worker-task`
   - privileged container
-  - 포트 노출 없음
+  - command override: `./scripts/workers`
   - 보안 그룹: `loj-prod-sg-judge`
+  - Service Connect: 사용 안 함
+
+### Judge EC2 주의사항
+
+Judge0 1.13.1 + isolate 조합은 현재 `Amazon Linux 2023`보다 `ECS-optimized Amazon Linux 2`에서 안정적으로 동작한다.
+
+이유:
+- AL2023는 `cgroup v2`
+- 현재 Judge0/isolate는 사실상 `cgroup v1` 전제를 깔고 있음
+- AL2023에서 `/box` 및 cgroup 관련 오류가 실제로 발생했음
+
+따라서 judge cluster EC2는 아래 기준으로 유지한다.
+
+- AMI: `Amazon ECS-optimized Amazon Linux 2 (AL2) x86_64`
+- Launch template user data:
+
+```bash
+#!/bin/bash
+echo ECS_CLUSTER=loj-prod-judge-cluster >> /etc/ecs/ecs.config
+```
 
 ## 데이터 플레인
 
@@ -146,7 +184,7 @@ ECS EC2 / judge0-worker
 - 인스턴스: `loj-prod-rds`
 - 엔진: `PostgreSQL 17`
 - 보안 그룹: `loj-prod-sg-rds`
-- 현재 사용 DB:
+- 사용 DB:
   - `oj_main`
   - `oj_judge`
   - `judge0`
@@ -154,22 +192,40 @@ ECS EC2 / judge0-worker
 ### ElastiCache Valkey
 
 - app redis: `loj-prod-redis-app`
-  - 용도: API/app 캐시
+  - 용도: web/api 공용 Redis
   - 보안 그룹: `loj-prod-sg-redis-app`
+
 - judge redis: `loj-prod-redis-judge`
-  - 용도: orchestrator queue / lock / judge orchestration
+  - 용도: orchestrator queue / lock / metrics
   - 보안 그룹: `loj-prod-sg-redis-judge`
+
 - judge0 redis: `loj-prod-redis-judge0`
-  - 용도: Judge0 server/worker 내부 큐
+  - 용도: Judge0 server / worker 내부 Redis
+  - 보안 그룹: `loj-prod-sg-redis-judge0`
+  - primary endpoint:
+    - `loj-prod-redis-judge0.nglygw.ng.0001.apn2.cache.amazonaws.com:6379`
+  - reader endpoint:
+    - `loj-prod-redis-judge0-ro.nglygw.ng.0001.apn2.cache.amazonaws.com:6379`
+
+### Judge0 Redis 주의사항
+
+Judge0 이미지는 현재 구성상 Redis TLS와 AUTH token을 제대로 쓰지 않는다.
+
+따라서 `loj-prod-redis-judge0`는 아래 조건을 유지해야 한다.
+
+- 전송 중 암호화: 끔
+- AUTH token: 끔
+- `REDIS_HOST`는 반드시 primary endpoint 사용
+- `REDIS_PASSWORD`는 Judge0 task definition에 매핑하지 않음
 
 ### S3
 
-- `loj-prod-problems-404740456631-ap-northeast-2-an`
-  - 문제 자산, 테스트케이스 번들
-- `loj-prod-submissions-404740456631-ap-northeast-2-an`
-  - 제출 원문 / 산출물
+- problems bucket:
+  - `loj-prod-problems-404740456631-ap-northeast-2-an`
+- submissions bucket:
+  - `loj-prod-submissions-404740456631-ap-northeast-2-an`
 
-### ECR
+## ECR
 
 - `loj/web`
 - `loj/api`
@@ -177,32 +233,31 @@ ECS EC2 / judge0-worker
 - `loj/judge0-server`
 - `loj/judge0-worker`
 
-## 내부 서비스 연결 규칙
+## 내부 연결 규칙
 
 - web -> api
-  - 공개 도메인 사용
   - `https://api.loj.kr`
 - api -> orchestrator
-  - Service Connect 사용
   - `http://orchestrator:4010`
+  - `INTERNAL_SERVICE_TOKEN` 일치 필요
 - orchestrator -> judge0-server
-  - Service Connect 사용
   - `http://judge0-server:2358`
+  - `JUDGE0_AUTH_TOKEN == judge0 AUTHN_TOKEN`
 
-## IAM / 시크릿
+## IAM / Secrets
 
-### IAM 역할
+### 주요 IAM 역할
 
 - `loj-prod-ecs-task-execution-role`
   - ECR pull
   - CloudWatch Logs
   - Secrets Manager 읽기
 - `loj-prod-api-task-role`
-  - app S3 접근
+  - API용 S3 접근
 - `loj-prod-orchestrator-task-role`
-  - app S3 접근
+  - Orchestrator용 S3 접근
 - `loj-prod-judge-ec2-role`
-  - judge EC2 인스턴스 역할
+  - judge cluster EC2 instance profile
 
 ### Secrets Manager
 
@@ -210,6 +265,24 @@ ECS EC2 / judge0-worker
 - `loj-prod-api-env`
 - `loj-prod-orchestrator-env`
 - `loj-prod-judge0-env`
+
+### 핵심 환경값
+
+- `loj-prod-api-env`
+  - `ORCHESTRATOR_BASE_URL=http://orchestrator:4010`
+  - `INTERNAL_SERVICE_TOKEN=<orchestrator와 동일>`
+
+- `loj-prod-orchestrator-env`
+  - `JUDGE0_BASE_URL=http://judge0-server:2358`
+  - `JUDGE0_AUTH_TOKEN=<judge0 AUTHN_TOKEN과 동일>`
+  - `INTERNAL_SERVICE_TOKEN=<api와 동일>`
+
+- `loj-prod-judge0-env`
+  - `REDIS_HOST=<judge0 redis primary endpoint>`
+  - `POSTGRES_HOST=loj-prod-rds.cva8awcc83nu.ap-northeast-2.rds.amazonaws.com`
+  - `POSTGRES_DB=judge0`
+  - `POSTGRES_PASSWORD=<원문 비밀번호>`
+  - `PGSSLMODE=require`
 
 ## CloudWatch 로그 그룹
 
@@ -219,39 +292,71 @@ ECS EC2 / judge0-worker
 - `/ecs/loj-prod-judge0-server`
 - `/ecs/loj-prod-judge0-worker`
 
-## 현재 배포 방식
+## 배포
 
-### ECS 앱 배포
+### ECS 배포
 
-앱 플레인 배포는 로컬에서 아래 스크립트로 수행한다.
+현재 운영 배포는 로컬에서 아래 스크립트로 수행한다.
 
 ```bash
 npm run deploy:ecs -- --tag <image-tag>
 ```
 
-이 스크립트는 아래를 자동으로 수행한다.
+이 스크립트가 하는 일:
 
-1. `web`, `api`, `orchestrator` Docker build
+1. `web`, `api`, `orchestrator` 이미지 build
 2. ECR push
-3. ECS task definition 새 revision 등록
-4. one-off ECS migration task 실행
-5. `orchestrator -> api -> web` 순서로 서비스 업데이트
-6. 안정화 대기
+3. task definition revision 등록
+4. one-off ECS migrate task 실행
+5. 서비스 업데이트
 
 관련 문서:
 
 - [aws-ecs-deploy.md](./aws-ecs-deploy.md)
 - [aws-ecs-migrate.md](./aws-ecs-migrate.md)
 
-### 주의
+### 현재 배포 방식의 성격
 
-- 현재 `deploy:ecs`는 **ECS 자동 롤링 배포**다.
-- CodeDeploy 기반의 진짜 ECS 블루그린 배포는 아직 아니다.
+- 현재 `deploy:ecs`는 ECS 롤링 배포다
+- CodeDeploy 기반의 정식 ECS 블루그린은 아직 아님
 
 ## 운영 메모
 
-- 문제 태그는 기존 태그 선택 방식으로 관리한다.
-- 새 태그 생성은 관리자만 가능하다.
-- 문제 judge data의 테스트케이스 기본 시간/메모리 제한은 문제 기본 제한값을 사용한다.
-- 테스트케이스 점수 입력 UI는 숨겨져 있고, 저장 시 총점 100 기준으로 자동 분배된다.
-- 운영 DB 스키마는 Prisma migration 기준으로 관리하며, 배포 시 one-off migrate task가 먼저 수행되어야 한다.
+### 문제 공개 정책
+
+- 문제는 기본 `DRAFT`
+- 검증 제출 Accepted 후에만 `PUBLIC` 가능
+- 공개된 문제의 채점 데이터가 바뀌면 다시 `DRAFT`로 내려감
+
+### 검증 제출 처리
+
+- 검증 제출은 일반 제출과 분리해서 `Submission.kind = VERIFICATION`
+- 일반 제출 목록, 통계, 랭킹 집계에서 제외
+
+### Judge0 초기화
+
+Judge0 DB를 새로 만들거나 비웠다면 아래 순서가 필요하다.
+
+1. `judge0-server` 서비스 `desired = 0`
+2. standalone task 1회 실행
+
+```text
+bash,-c,source ./scripts/load-config && exec rails db:create db:migrate db:seed
+```
+
+3. `judge0-server` 서비스 다시 `desired = 1`
+
+### 장애 시 우선 확인 순서
+
+1. `/ecs/loj-prod-api`
+2. `/ecs/loj-prod-orchestrator`
+3. `/ecs/loj-prod-judge0-server`
+4. `/ecs/loj-prod-judge0-worker`
+
+특히 아래를 먼저 본다.
+
+- `INTERNAL_SERVICE_TOKEN` 불일치
+- `ORCHESTRATOR_BASE_URL` 오설정
+- Judge0 Redis가 reader endpoint를 보고 있는지 여부
+- Judge0 Redis에 TLS / AUTH가 켜져 있는지 여부
+- judge cluster EC2가 AL2023로 떠 있는지 여부

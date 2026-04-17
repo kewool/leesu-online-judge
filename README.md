@@ -79,3 +79,4 @@ npm test
 - Zero-downtime switch is handled by `npm run deploy:blue-green`.
 - Automatic rollout blocks risky contract migrations by default.
 - Details: `docs/deployment.md`
+- Judge stack details and metric caveats: `docs/judging-infra.md`
