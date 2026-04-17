@@ -28,10 +28,11 @@ const saved = ref(false)
 const error = ref('')
 const avatarError = ref('')
 const avatarInput = ref<HTMLInputElement | null>(null)
-const selectedAvatarFile = ref<File | null>(null)
 const avatarPreviewUrl = ref<string | null>(null)
 
-const currentAvatarUrl = computed(() => avatarPreviewUrl.value || data.value?.user?.avatarUrl || null)
+const currentAvatarUrl = computed(
+  () => avatarPreviewUrl.value || data.value?.user?.avatarUrl || null,
+)
 
 watchEffect(() => {
   const current = data.value?.user
@@ -49,7 +50,7 @@ onBeforeUnmount(() => {
   }
 })
 
-function handleAvatarChange(event: Event) {
+async function handleAvatarChange(event: Event) {
   const target = event.target as HTMLInputElement
   const file = target.files?.[0] ?? null
   avatarError.value = ''
@@ -59,27 +60,17 @@ function handleAvatarChange(event: Event) {
     avatarPreviewUrl.value = null
   }
 
-  selectedAvatarFile.value = file
-
   if (!file) {
     return
   }
 
-  avatarPreviewUrl.value = URL.createObjectURL(file)
-}
-
-async function handleAvatarUpload() {
-  if (!selectedAvatarFile.value) {
-    avatarError.value = text('업로드할 이미지를 먼저 선택하세요.', 'Choose an image to upload first.')
-    return
-  }
-
-  avatarError.value = ''
+  const previewUrl = URL.createObjectURL(file)
+  avatarPreviewUrl.value = previewUrl
   isUploadingAvatar.value = true
 
   try {
     const body = new FormData()
-    body.append('file', selectedAvatarFile.value)
+    body.append('file', file)
 
     const response = await useApi<any>('/users/me/avatar', {
       method: 'POST',
@@ -92,17 +83,29 @@ async function handleAvatarUpload() {
         ...response.user,
       },
     }
-    selectedAvatarFile.value = null
+
     if (avatarInput.value) {
       avatarInput.value.value = ''
     }
-    if (avatarPreviewUrl.value?.startsWith('blob:')) {
-      URL.revokeObjectURL(avatarPreviewUrl.value)
+
+    if (previewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(previewUrl)
     }
+
     avatarPreviewUrl.value = null
     await fetchMe()
   } catch (caught: any) {
-    avatarError.value = caught?.data?.message ?? text('프로필 이미지를 업로드하지 못했습니다.', 'Failed to upload the profile image.')
+    if (previewUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(previewUrl)
+    }
+
+    avatarPreviewUrl.value = null
+    avatarError.value =
+      caught?.data?.message ??
+      text(
+        '프로필 이미지를 업로드하지 못했습니다.',
+        'Failed to upload the profile image.',
+      )
   } finally {
     isUploadingAvatar.value = false
   }
@@ -123,17 +126,24 @@ async function handleAvatarDelete() {
         ...response.user,
       },
     }
-    selectedAvatarFile.value = null
+
     if (avatarInput.value) {
       avatarInput.value.value = ''
     }
+
     if (avatarPreviewUrl.value?.startsWith('blob:')) {
       URL.revokeObjectURL(avatarPreviewUrl.value)
     }
+
     avatarPreviewUrl.value = null
     await fetchMe()
   } catch (caught: any) {
-    avatarError.value = caught?.data?.message ?? text('프로필 이미지를 삭제하지 못했습니다.', 'Failed to delete the profile image.')
+    avatarError.value =
+      caught?.data?.message ??
+      text(
+        '프로필 이미지를 삭제하지 못했습니다.',
+        'Failed to delete the profile image.',
+      )
   } finally {
     isRemovingAvatar.value = false
   }
@@ -154,16 +164,20 @@ async function handleSubmit() {
         countryCode: form.countryCode || undefined,
       },
     })
+
     data.value = {
       user: {
         ...data.value?.user,
         ...response.user,
       },
     }
+
     await fetchMe()
     saved.value = true
   } catch (caught: any) {
-    error.value = caught?.data?.message ?? text('프로필을 저장하지 못했습니다.', 'Failed to save the profile.')
+    error.value =
+      caught?.data?.message ??
+      text('프로필을 저장하지 못했습니다.', 'Failed to save the profile.')
   } finally {
     isSaving.value = false
   }
@@ -189,7 +203,10 @@ async function handleSubmit() {
         </div>
         <div class="ui-card-content">
           <form class="space-y-6" @submit.prevent="handleSubmit">
-            <div v-if="saved" class="ui-alert border-green-500/20 bg-green-500/10 text-green-600">
+            <div
+              v-if="saved"
+              class="ui-alert border-green-500/20 bg-green-500/10 text-green-600"
+            >
               {{ text('저장했습니다.', 'Saved.') }}
             </div>
             <div v-if="error" class="ui-alert ui-alert-destructive">
@@ -206,36 +223,40 @@ async function handleSubmit() {
                 />
                 <div class="flex-1 space-y-3">
                   <div class="space-y-2">
-                    <label for="avatar" class="text-sm font-medium">{{ text('프로필 이미지', 'Profile image') }}</label>
+                    <label for="avatar" class="text-sm font-medium">
+                      {{ text('프로필 이미지', 'Profile image') }}
+                    </label>
                     <input
                       id="avatar"
                       ref="avatarInput"
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
                       class="ui-input py-1"
+                      :disabled="isUploadingAvatar"
                       @change="handleAvatarChange"
                     />
-                    <p class="text-xs text-muted-foreground">{{ text('JPG, PNG, WEBP · 5MB 이하', 'JPG, PNG, WEBP · up to 5MB') }}</p>
+                    <p class="text-xs text-muted-foreground">
+                      {{ text('JPG, PNG, WEBP · 최대 5MB', 'JPG, PNG, WEBP · up to 5MB') }}
+                    </p>
                   </div>
                   <div v-if="avatarError" class="ui-alert ui-alert-destructive">
                     {{ avatarError }}
                   </div>
-                  <div class="flex flex-col gap-3 sm:flex-row">
-                    <button
-                      type="button"
-                      class="ui-button ui-button-default ui-button-size-default"
-                      :disabled="isUploadingAvatar || !selectedAvatarFile"
-                      @click="handleAvatarUpload"
-                    >
-                      {{ isUploadingAvatar ? text('업로드 중...', 'Uploading...') : text('이미지 변경', 'Change image') }}
-                    </button>
+                  <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <div v-if="isUploadingAvatar" class="text-sm text-muted-foreground">
+                      {{ text('업로드 중...', 'Uploading...') }}
+                    </div>
                     <button
                       type="button"
                       class="ui-button ui-button-outline ui-button-size-default"
                       :disabled="isRemovingAvatar || !data?.user?.avatarUrl"
                       @click="handleAvatarDelete"
                     >
-                      {{ isRemovingAvatar ? text('삭제 중...', 'Deleting...') : text('이미지 삭제', 'Delete image') }}
+                      {{
+                        isRemovingAvatar
+                          ? text('삭제 중...', 'Deleting...')
+                          : text('이미지 삭제', 'Delete image')
+                      }}
                     </button>
                   </div>
                 </div>
@@ -254,34 +275,60 @@ async function handleSubmit() {
             </div>
 
             <div class="space-y-2">
-              <label for="displayName" class="text-sm font-medium">{{ text('닉네임', 'Nickname') }}</label>
+              <label for="displayName" class="text-sm font-medium">
+                {{ text('닉네임', 'Nickname') }}
+              </label>
               <input id="displayName" v-model="form.displayName" class="ui-input" required />
             </div>
 
             <div class="space-y-2">
-              <label for="bio" class="text-sm font-medium">{{ text('내 소개', 'Bio') }}</label>
+              <label for="bio" class="text-sm font-medium">{{ text('자기소개', 'Bio') }}</label>
               <textarea
                 id="bio"
                 v-model="form.bio"
-                :placeholder="text('나를 짧게 소개해 보세요.', 'Introduce yourself briefly.')"
+                :placeholder="
+                  text(
+                    '한두 문장으로 자신을 소개해 보세요.',
+                    'Introduce yourself in a sentence or two.',
+                  )
+                "
                 class="ui-textarea min-h-[140px]"
               />
             </div>
 
             <div class="grid gap-4 sm:grid-cols-2">
               <div class="space-y-2">
-                <label for="school" class="text-sm font-medium">{{ text('소속', 'Affiliation') }}</label>
-                <input id="school" v-model="form.school" class="ui-input" :placeholder="text('학교 또는 회사', 'School or company')" />
+                <label for="school" class="text-sm font-medium">
+                  {{ text('소속', 'Affiliation') }}
+                </label>
+                <input
+                  id="school"
+                  v-model="form.school"
+                  class="ui-input"
+                  :placeholder="text('학교 또는 회사', 'School or company')"
+                />
               </div>
 
               <div class="space-y-2">
-                <label for="countryCode" class="text-sm font-medium">{{ text('국가 코드', 'Country code') }}</label>
-                <input id="countryCode" v-model="form.countryCode" class="ui-input" placeholder="KR" maxlength="2" />
+                <label for="countryCode" class="text-sm font-medium">
+                  {{ text('국가 코드', 'Country code') }}
+                </label>
+                <input
+                  id="countryCode"
+                  v-model="form.countryCode"
+                  class="ui-input"
+                  placeholder="KR"
+                  maxlength="2"
+                />
               </div>
             </div>
 
             <div class="flex flex-col gap-3 sm:flex-row sm:gap-4">
-              <button type="submit" class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto" :disabled="isSaving">
+              <button
+                type="submit"
+                class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
+                :disabled="isSaving"
+              >
                 {{ isSaving ? text('저장 중...', 'Saving...') : text('저장', 'Save') }}
               </button>
               <NuxtLink

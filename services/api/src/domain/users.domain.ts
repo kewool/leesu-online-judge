@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   ForbiddenException,
@@ -24,12 +25,14 @@ import {
   UserRole,
 } from '@prisma/client';
 import {
+  IsEmail,
   IsBoolean,
   IsEnum,
   IsIn,
   IsInt,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -100,6 +103,41 @@ class UpdateSettingsDto {
 class UpdateUserRoleDto {
   @IsEnum(UserRole)
   role!: UserRole;
+}
+
+class UpdateAdminUserDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^[a-z0-9_]{3,20}$/)
+  handle?: string;
+
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(50)
+  displayName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  bio?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  school?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2)
+  countryCode?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  excludeFromRanking?: boolean;
 }
 
 class UpdateUserRestrictionDto {
@@ -192,9 +230,21 @@ export class UsersService {
           }),
     };
 
-    const [verdictGroups, contributionRows, total] = await Promise.all([
+    const acceptedWhere: Prisma.SubmissionWhereInput = {
+      ...submissionWhere,
+      verdict: SubmissionVerdict.ACCEPTED,
+    };
+
+    const [verdictGroups, languageGroups, contributionRows, total, distinctSolved, distinctAttempted, latestSubmission] = await Promise.all([
       this.prisma.submission.groupBy({
         by: ['verdict'],
+        where: submissionWhere,
+        _count: {
+          _all: true,
+        },
+      }),
+      this.prisma.submission.groupBy({
+        by: ['languageKey'],
         where: submissionWhere,
         _count: {
           _all: true,
@@ -221,22 +271,84 @@ export class UsersService {
       this.prisma.submission.count({
         where: submissionWhere,
       }),
+      this.prisma.submission.findMany({
+        where: acceptedWhere,
+        distinct: ['problemId'],
+        select: {
+          problemId: true,
+        },
+      }),
+      this.prisma.submission.findMany({
+        where: submissionWhere,
+        distinct: ['problemId'],
+        select: {
+          problemId: true,
+        },
+      }),
+      this.prisma.submission.findFirst({
+        where: submissionWhere,
+        orderBy: {
+          submittedAt: 'desc',
+        },
+        select: {
+          submittedAt: true,
+        },
+      }),
     ]);
 
     const verdictCounts = new Map(
       verdictGroups.map((entry) => [entry.verdict, entry._count._all]),
     );
+    const accepted = verdictCounts.get(SubmissionVerdict.ACCEPTED) ?? 0;
+    const acceptanceRate = total > 0 ? Math.round((accepted / total) * 1000) / 10 : 0;
+
+    const acceptedLanguageGroups = await this.prisma.submission.groupBy({
+      by: ['languageKey'],
+      where: acceptedWhere,
+      _count: {
+        _all: true,
+      },
+    });
+    const acceptedByLanguage = new Map(
+      acceptedLanguageGroups.map((entry) => [entry.languageKey, entry._count._all]),
+    );
+
+    const languages = languageGroups
+      .map((entry) => ({
+        languageKey: entry.languageKey,
+        total: entry._count._all,
+        accepted: acceptedByLanguage.get(entry.languageKey) ?? 0,
+      }))
+      .sort((left, right) => {
+        if (right.total !== left.total) {
+          return right.total - left.total;
+        }
+
+        if (right.accepted !== left.accepted) {
+          return right.accepted - left.accepted;
+        }
+
+        return left.languageKey.localeCompare(right.languageKey);
+      });
 
     return {
       stats: {
         total,
-        accepted: verdictCounts.get(SubmissionVerdict.ACCEPTED) ?? 0,
+        accepted,
         wrong: verdictCounts.get('WRONG_ANSWER') ?? 0,
         timeLimitExceeded: verdictCounts.get('TIME_LIMIT_EXCEEDED') ?? 0,
         memoryLimitExceeded: verdictCounts.get('MEMORY_LIMIT_EXCEEDED') ?? 0,
         outputLimitExceeded: verdictCounts.get('OUTPUT_LIMIT_EXCEEDED') ?? 0,
         runtimeError: verdictCounts.get('RUNTIME_ERROR') ?? 0,
         compileError: verdictCounts.get('COMPILATION_ERROR') ?? 0,
+        presentationError: verdictCounts.get('PRESENTATION_ERROR') ?? 0,
+        systemError: verdictCounts.get('SYSTEM_ERROR') ?? 0,
+        partial: verdictCounts.get('PARTIAL') ?? 0,
+        distinctSolved: distinctSolved.length,
+        distinctAttempted: distinctAttempted.length,
+        acceptanceRate,
+        latestSubmissionAt: latestSubmission?.submittedAt ?? null,
+        languages,
         contributions: contributionRows.map((row) => ({
           date: new Date(row.date).toISOString().split('T')[0],
           count: Number(row.count),
@@ -614,6 +726,146 @@ export class UsersService {
     };
   }
 
+  async updateAdminUser(
+    id: string,
+    actor: AuthenticatedUser | undefined,
+    dto: UpdateAdminUserDto,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    if (actor.role !== UserRole.ADMIN && actor.role !== UserRole.MODERATOR) {
+      throw new ForbiddenException(
+        'You do not have permission to manage users.',
+      );
+    }
+
+    const target = await this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        handle: true,
+        email: true,
+        role: true,
+        displayName: true,
+        bio: true,
+        school: true,
+        countryCode: true,
+        excludeFromRanking: true,
+      },
+    });
+
+    if (!target) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    if (actor.role === UserRole.MODERATOR && target.role !== UserRole.USER) {
+      throw new ForbiddenException(
+        'Moderators can only edit regular user profiles.',
+      );
+    }
+
+    const data: Prisma.UserUpdateInput = {};
+    const nextPayload: Record<string, Prisma.InputJsonValue | null> = {};
+
+    if (dto.handle !== undefined) {
+      const handle = dto.handle.trim();
+      data.handle = handle;
+      nextPayload.handle = handle;
+    }
+
+    if (dto.email !== undefined) {
+      const email = dto.email.trim().toLowerCase();
+      data.email = email;
+      nextPayload.email = email;
+    }
+
+    if (dto.displayName !== undefined) {
+      const displayName = dto.displayName.trim();
+      if (!displayName) {
+        throw new BadRequestException('Display name is required.');
+      }
+      data.displayName = displayName;
+      nextPayload.displayName = displayName;
+    }
+
+    if (dto.bio !== undefined) {
+      const bio = dto.bio?.trim() ? dto.bio.trim() : null;
+      data.bio = bio;
+      nextPayload.bio = bio;
+    }
+
+    if (dto.school !== undefined) {
+      const school = dto.school?.trim() ? dto.school.trim() : null;
+      data.school = school;
+      nextPayload.school = school;
+    }
+
+    if (dto.countryCode !== undefined) {
+      const countryCode = dto.countryCode?.trim()
+        ? dto.countryCode.trim().toUpperCase()
+        : null;
+      data.countryCode = countryCode;
+      nextPayload.countryCode = countryCode;
+    }
+
+    if (dto.excludeFromRanking !== undefined) {
+      data.excludeFromRanking = dto.excludeFromRanking;
+      nextPayload.excludeFromRanking = dto.excludeFromRanking;
+    }
+
+    if (Object.keys(data).length === 0) {
+      throw new BadRequestException('No user fields were provided.');
+    }
+
+    const previousPayload: Prisma.InputJsonObject = {
+      handle: target.handle,
+      email: target.email,
+      displayName: target.displayName,
+      bio: target.bio,
+      school: target.school,
+      countryCode: target.countryCode,
+      excludeFromRanking: target.excludeFromRanking,
+    };
+    const auditPayload: Prisma.InputJsonObject = {
+      previous: previousPayload,
+      next: nextPayload as Prisma.InputJsonObject,
+    };
+
+    try {
+      const user = await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.user.update({
+          where: { id },
+          data,
+          select: adminUserListSelect,
+        });
+
+        await tx.auditLog.create({
+          data: {
+            actorId: actor.sub,
+            action: 'user.profile.updated',
+            targetType: 'user',
+            targetId: target.id,
+            payload: auditPayload,
+          },
+        });
+
+        return updated;
+      });
+
+      return { user: serializeAdminUser(user) };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Handle or email is already in use.');
+      }
+      throw error;
+    }
+  }
+
   async updateUserRole(
     id: string,
     actor: AuthenticatedUser | undefined,
@@ -890,6 +1142,16 @@ export class UsersController {
     return this.usersService.getAdminUser(id, user);
   }
 
+  @Roles('ADMIN', 'MODERATOR')
+  @Patch('admin/users/:id')
+  async updateAdminUser(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateAdminUserDto,
+  ) {
+    return this.usersService.updateAdminUser(id, user, dto);
+  }
+
   @Roles('ADMIN')
   @Patch('admin/users/:id/role')
   async updateUserRole(
@@ -963,6 +1225,7 @@ const adminUserListSelect = {
   solvedCount: true,
   acceptedCount: true,
   submissionCount: true,
+  excludeFromRanking: true,
   lastActiveAt: true,
   createdAt: true,
   accountBlocked: true,
@@ -1001,6 +1264,7 @@ function serializeAdminUser(
     solvedCount: number;
     acceptedCount: number;
     submissionCount: number;
+    excludeFromRanking: boolean;
     lastActiveAt: Date | null;
     createdAt: Date;
     bio?: string | null;
@@ -1053,6 +1317,7 @@ function serializeAdminUser(
     solvedCount: user.solvedCount,
     acceptedCount: user.acceptedCount,
     submissionCount: user.submissionCount,
+    excludeFromRanking: user.excludeFromRanking,
     bio: user.bio ?? null,
     school: user.school ?? null,
     countryCode: user.countryCode ?? null,

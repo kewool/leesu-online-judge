@@ -6,6 +6,7 @@ import {
   Clock,
   Database,
   GraduationCap,
+  Languages,
   Target,
   Trophy,
   XCircle,
@@ -48,16 +49,29 @@ const profileBundle = await useAsyncData(
   () =>
     `profile-page-${handle.value}-${solvedPage.value}-${attemptedPage.value}-${submissionsPage.value}-${workbooksPage.value}-${postsPage.value}`,
   async () => {
-    const [profile, stats, ranking, solved, attempted, submissions, workbooks, posts] = await Promise.all([
-      useApi<any>(`/users/profile/${handle.value}`),
-      useApi<any>(`/users/profile/${handle.value}/stats`),
-      useApi<any>(`/rankings/users?page=1&pageSize=1&currentHandle=${encodeURIComponent(handle.value)}`),
-      useApi<any>(`/problems?solvedByHandle=${encodeURIComponent(handle.value)}&page=${solvedPage.value}&pageSize=24`),
-      useApi<any>(`/problems?attemptedByHandle=${encodeURIComponent(handle.value)}&page=${attemptedPage.value}&pageSize=24`),
-      useApi<any>(`/submissions?handle=${encodeURIComponent(handle.value)}&page=${submissionsPage.value}&pageSize=10`),
-      useApi<any>(`/workbooks?ownerHandle=${encodeURIComponent(handle.value)}&page=${workbooksPage.value}&pageSize=6`),
-      useApi<any>(`/posts?authorHandle=${encodeURIComponent(handle.value)}&page=${postsPage.value}&pageSize=10`),
-    ])
+    const [profile, stats, ranking, solved, attempted, submissions, workbooks, posts] =
+      await Promise.all([
+        useApi<any>(`/users/profile/${handle.value}`),
+        useApi<any>(`/users/profile/${handle.value}/stats`),
+        useApi<any>(
+          `/rankings/users?page=1&pageSize=1&currentHandle=${encodeURIComponent(handle.value)}`,
+        ),
+        useApi<any>(
+          `/problems?solvedByHandle=${encodeURIComponent(handle.value)}&page=${solvedPage.value}&pageSize=24`,
+        ),
+        useApi<any>(
+          `/problems?attemptedByHandle=${encodeURIComponent(handle.value)}&page=${attemptedPage.value}&pageSize=24`,
+        ),
+        useApi<any>(
+          `/submissions?handle=${encodeURIComponent(handle.value)}&page=${submissionsPage.value}&pageSize=10`,
+        ),
+        useApi<any>(
+          `/workbooks?ownerHandle=${encodeURIComponent(handle.value)}&page=${workbooksPage.value}&pageSize=6`,
+        ),
+        useApi<any>(
+          `/posts?authorHandle=${encodeURIComponent(handle.value)}&page=${postsPage.value}&pageSize=10`,
+        ),
+      ])
 
     return {
       user: profile.user,
@@ -88,10 +102,19 @@ const submissionStats = computed(
       outputLimitExceeded: 0,
       runtimeError: 0,
       compileError: 0,
+      presentationError: 0,
+      systemError: 0,
+      partial: 0,
+      distinctSolved: 0,
+      distinctAttempted: 0,
+      acceptanceRate: 0,
+      latestSubmissionAt: null,
+      languages: [],
       contributions: [],
     },
 )
 
+const topLanguages = computed(() => submissionStats.value.languages?.slice(0, 6) ?? [])
 const solvedProblems = computed(() => profileBundle.data.value?.solved?.items ?? [])
 const attemptedProblems = computed(() => profileBundle.data.value?.attempted?.items ?? [])
 const userSubmissions = computed(() => profileBundle.data.value?.submissions?.items ?? [])
@@ -105,7 +128,8 @@ const attemptedPagination = computed(
   () => profileBundle.data.value?.attempted?.pagination ?? { page: 1, pageSize: 24, total: 0 },
 )
 const submissionsPagination = computed(
-  () => profileBundle.data.value?.submissions?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+  () =>
+    profileBundle.data.value?.submissions?.pagination ?? { page: 1, pageSize: 10, total: 0 },
 )
 const workbooksPagination = computed(
   () => profileBundle.data.value?.workbooks?.pagination ?? { page: 1, pageSize: 6, total: 0 },
@@ -136,11 +160,26 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             <div>
               <h1 class="mb-2 text-2xl font-bold">{{ profileUser.displayName }}</h1>
               <div class="flex flex-wrap items-center gap-2">
-                <span :class="['ui-badge ui-badge-outline', getTierClass(rankedEntry?.userTier ?? 'Bronze 5')]">
+                <span
+                  v-if="rankedEntry"
+                  :class="['ui-badge ui-badge-outline', getTierClass(rankedEntry.userTier)]"
+                >
                   <Trophy class="mr-1 h-3 w-3" />
-                  {{ rankedEntry?.userTier ?? 'Bronze 5' }}
+                  {{ rankedEntry.userTier }}
                 </span>
-                <span class="text-muted-foreground">{{ text('점수 {score}', 'Score {score}', { score: rankedEntry?.score ?? 0 }) }}</span>
+                <span
+                  v-else
+                  class="ui-badge ui-badge-outline border-yellow-500/20 bg-yellow-500/10 text-yellow-700"
+                >
+                  {{ text('랭킹 제외', 'Hidden from rankings') }}
+                </span>
+                <span class="text-muted-foreground">
+                  {{
+                    rankedEntry
+                      ? text('점수 {score}', 'Score {score}', { score: rankedEntry.score })
+                      : text('랭킹 비공개', 'Ranking hidden')
+                  }}
+                </span>
               </div>
             </div>
             <NuxtLink
@@ -157,7 +196,9 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             <p v-if="profileUser.bio" class="whitespace-pre-line text-sm text-muted-foreground">
               {{ profileUser.bio }}
             </p>
-            <p v-else class="text-sm text-muted-foreground">{{ text('아직 작성한 소개가 없습니다.', 'No bio has been written yet.') }}</p>
+            <p v-else class="text-sm text-muted-foreground">
+              {{ text('아직 작성한 소개가 없습니다.', 'No bio has been written yet.') }}
+            </p>
           </div>
 
           <div class="flex flex-wrap gap-x-4 gap-y-2 text-sm text-muted-foreground">
@@ -181,7 +222,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
         <ContributionGraph :contributions="submissionStats.contributions" />
       </div>
 
-      <div class="mb-8 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-6">
+      <div class="mb-8 grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
         <div class="ui-card">
           <div class="ui-card-header p-4 pb-2">
             <div class="ui-card-description text-xs">{{ text('순위', 'Rank') }}</div>
@@ -202,19 +243,19 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
         </div>
         <div class="ui-card">
           <div class="ui-card-header p-4 pb-2">
+            <div class="ui-card-description text-xs">{{ text('시도 문제', 'Attempted') }}</div>
+            <div class="ui-card-title text-xl">{{ submissionStats.distinctAttempted }}</div>
+          </div>
+        </div>
+        <div class="ui-card">
+          <div class="ui-card-header p-4 pb-2">
             <div class="ui-card-description text-xs">{{ text('총 제출', 'Submissions') }}</div>
             <div class="ui-card-title text-xl">{{ submissionStats.total }}</div>
           </div>
         </div>
         <div class="ui-card">
           <div class="ui-card-header p-4 pb-2">
-            <div class="ui-card-description text-xs">{{ text('문제집', 'Workbooks') }}</div>
-            <div class="ui-card-title text-xl">{{ workbooksPagination.total }}</div>
-          </div>
-        </div>
-        <div class="ui-card">
-          <div class="ui-card-header p-4 pb-2">
-            <div class="ui-card-description text-xs">{{ text('정답 제출', 'Accepted') }}</div>
+            <div class="ui-card-description text-xs">{{ text('정답 수', 'Accepted') }}</div>
             <div class="ui-card-title flex items-center gap-1 text-xl">
               <CheckCircle class="h-4 w-4 text-green-500" />
               {{ submissionStats.accepted }}
@@ -223,55 +264,140 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
         </div>
         <div class="ui-card">
           <div class="ui-card-header p-4 pb-2">
-            <div class="ui-card-description text-xs">{{ text('오답 제출', 'Non-accepted') }}</div>
-            <div class="ui-card-title flex items-center gap-1 text-xl">
-              <XCircle class="h-4 w-4 text-red-500" />
-              {{ submissionStats.total - submissionStats.accepted }}
-            </div>
+            <div class="ui-card-description text-xs">{{ text('정답률', 'Acceptance rate') }}</div>
+            <div class="ui-card-title text-xl">{{ submissionStats.acceptanceRate }}%</div>
           </div>
         </div>
       </div>
 
-      <div class="ui-card mb-8">
-        <div class="ui-card-header pb-2">
-          <div class="ui-card-title text-base">{{ text('오류 유형별 통계', 'Result breakdown') }}</div>
+      <div class="mb-8 grid gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <div class="ui-card">
+          <div class="ui-card-header pb-2">
+            <div class="ui-card-title text-base">{{ text('판정 분포', 'Verdict breakdown') }}</div>
+          </div>
+          <div class="ui-card-content">
+            <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
+              <div class="flex items-center gap-2">
+                <CheckCircle class="h-4 w-4 text-green-500" />
+                <div>
+                  <div class="text-xs text-muted-foreground">{{ text('정답', 'Accepted') }}</div>
+                  <div class="font-semibold">{{ submissionStats.accepted }}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <XCircle class="h-4 w-4 text-red-500" />
+                <div>
+                  <div class="text-xs text-muted-foreground">{{ text('오답', 'Wrong answer') }}</div>
+                  <div class="font-semibold">{{ submissionStats.wrong }}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <Clock class="h-4 w-4 text-orange-500" />
+                <div>
+                  <div class="text-xs text-muted-foreground">{{ text('시간 초과', 'Time limit') }}</div>
+                  <div class="font-semibold">{{ submissionStats.timeLimitExceeded }}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <Database class="h-4 w-4 text-purple-500" />
+                <div>
+                  <div class="text-xs text-muted-foreground">{{ text('메모리 초과', 'Memory limit') }}</div>
+                  <div class="font-semibold">{{ submissionStats.memoryLimitExceeded }}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <XCircle class="h-4 w-4 text-yellow-500" />
+                <div>
+                  <div class="text-xs text-muted-foreground">{{ text('출력 초과', 'Output limit') }}</div>
+                  <div class="font-semibold">{{ submissionStats.outputLimitExceeded }}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <XCircle class="h-4 w-4 text-red-500" />
+                <div>
+                  <div class="text-xs text-muted-foreground">{{ text('런타임 에러', 'Runtime error') }}</div>
+                  <div class="font-semibold">{{ submissionStats.runtimeError }}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <XCircle class="h-4 w-4 text-gray-500" />
+                <div>
+                  <div class="text-xs text-muted-foreground">{{ text('컴파일 에러', 'Compile error') }}</div>
+                  <div class="font-semibold">{{ submissionStats.compileError }}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <XCircle class="h-4 w-4 text-blue-500" />
+                <div>
+                  <div class="text-xs text-muted-foreground">
+                    {{ text('표현 오류', 'Presentation error') }}
+                  </div>
+                  <div class="font-semibold">{{ submissionStats.presentationError }}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <XCircle class="h-4 w-4 text-rose-500" />
+                <div>
+                  <div class="text-xs text-muted-foreground">{{ text('시스템 에러', 'System error') }}</div>
+                  <div class="font-semibold">{{ submissionStats.systemError }}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <Target class="h-4 w-4 text-cyan-500" />
+                <div>
+                  <div class="text-xs text-muted-foreground">{{ text('부분 점수', 'Partial') }}</div>
+                  <div class="font-semibold">{{ submissionStats.partial }}</div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="ui-card-content">
-          <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-5">
-            <div class="flex items-center gap-2">
-              <Clock class="h-4 w-4 text-orange-500" />
-              <div>
-                <div class="text-xs text-muted-foreground">{{ text('시간 초과', 'Time limit') }}</div>
-                <div class="font-semibold">{{ submissionStats.timeLimitExceeded }}</div>
+
+        <div class="ui-card">
+          <div class="ui-card-header pb-2">
+            <div class="ui-card-title flex items-center gap-2 text-base">
+              <Languages class="h-4 w-4" />
+              {{ text('언어 사용 분포', 'Language usage') }}
+            </div>
+          </div>
+          <div class="ui-card-content">
+            <div v-if="topLanguages.length === 0" class="text-sm text-muted-foreground">
+              {{ text('아직 제출 기록이 없습니다.', 'There are no submissions yet.') }}
+            </div>
+            <div v-else class="space-y-3">
+              <div
+                v-for="language in topLanguages"
+                :key="language.languageKey"
+                class="flex items-center justify-between gap-3 rounded-lg border border-border p-3"
+              >
+                <div>
+                  <div class="font-medium">{{ getLanguageLabel(language.languageKey) }}</div>
+                  <div class="text-xs text-muted-foreground">
+                    {{
+                      text('정답 {accepted} / 제출 {total}', 'Accepted {accepted} / Submitted {total}', {
+                        accepted: language.accepted,
+                        total: language.total,
+                      })
+                    }}
+                  </div>
+                </div>
+                <div class="text-sm font-semibold">
+                  {{
+                    language.total > 0
+                      ? `${((language.accepted / language.total) * 100).toFixed(1)}%`
+                      : '0.0%'
+                  }}
+                </div>
               </div>
             </div>
-            <div class="flex items-center gap-2">
-              <Database class="h-4 w-4 text-purple-500" />
-              <div>
-                <div class="text-xs text-muted-foreground">{{ text('메모리 초과', 'Memory limit') }}</div>
-                <div class="font-semibold">{{ submissionStats.memoryLimitExceeded }}</div>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <XCircle class="h-4 w-4 text-yellow-500" />
-              <div>
-                <div class="text-xs text-muted-foreground">{{ text('출력 초과', 'Output limit') }}</div>
-                <div class="font-semibold">{{ submissionStats.outputLimitExceeded }}</div>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <XCircle class="h-4 w-4 text-red-500" />
-              <div>
-                <div class="text-xs text-muted-foreground">{{ text('런타임 에러', 'Runtime error') }}</div>
-                <div class="font-semibold">{{ submissionStats.runtimeError }}</div>
-              </div>
-            </div>
-            <div class="flex items-center gap-2">
-              <XCircle class="h-4 w-4 text-gray-500" />
-              <div>
-                <div class="text-xs text-muted-foreground">{{ text('컴파일 에러', 'Compile error') }}</div>
-                <div class="font-semibold">{{ submissionStats.compileError }}</div>
-              </div>
+            <div class="mt-4 text-sm text-muted-foreground">
+              {{
+                submissionStats.latestSubmissionAt
+                  ? text('최근 제출 {date}', 'Latest submission {date}', {
+                      date: formatDateTime(submissionStats.latestSubmissionAt),
+                    })
+                  : text('최근 제출 기록이 없습니다.', 'No recent submissions.')
+              }}
             </div>
           </div>
         </div>
@@ -282,11 +408,17 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
           <div class="ui-card-header pb-2">
             <div class="ui-card-title flex items-center gap-2 text-base">
               <CheckCircle class="h-4 w-4 text-green-500" />
-              {{ text('해결한 문제 ({count})', 'Solved problems ({count})', { count: solvedPagination.total }) }}
+              {{
+                text('해결한 문제 ({count})', 'Solved problems ({count})', {
+                  count: solvedPagination.total,
+                })
+              }}
             </div>
           </div>
           <div class="ui-card-content">
-            <p v-if="solvedProblems.length === 0" class="text-sm text-muted-foreground">{{ text('아직 해결한 문제가 없습니다.', 'No solved problems yet.') }}</p>
+            <p v-if="solvedProblems.length === 0" class="text-sm text-muted-foreground">
+              {{ text('아직 해결한 문제가 없습니다.', 'No solved problems yet.') }}
+            </p>
             <div v-else class="flex flex-wrap gap-1">
               <NuxtLink
                 v-for="problem in solvedProblems"
@@ -309,11 +441,17 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
           <div class="ui-card-header pb-2">
             <div class="ui-card-title flex items-center gap-2 text-base">
               <XCircle class="h-4 w-4 text-red-500" />
-              {{ text('시도했지만 못 푼 문제 ({count})', 'Attempted but unsolved ({count})', { count: attemptedPagination.total }) }}
+              {{
+                text('시도했지만 못 푼 문제 ({count})', 'Attempted but unsolved ({count})', {
+                  count: attemptedPagination.total,
+                })
+              }}
             </div>
           </div>
           <div class="ui-card-content">
-            <p v-if="attemptedProblems.length === 0" class="text-sm text-muted-foreground">{{ text('해당 문제가 없습니다.', 'There are no problems in this list.') }}</p>
+            <p v-if="attemptedProblems.length === 0" class="text-sm text-muted-foreground">
+              {{ text('해당 목록의 문제가 없습니다.', 'There are no problems in this list.') }}
+            </p>
             <div v-else class="flex flex-wrap gap-1">
               <NuxtLink
                 v-for="problem in attemptedProblems"
@@ -340,7 +478,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             :class="['ui-tabs-trigger', activeTab === 'submissions' ? 'ui-tabs-trigger-active' : '']"
             @click="activeTab = 'submissions'"
           >
-            {{ text('제출 현황', 'Submissions') }}
+            {{ text('제출 내역', 'Submissions') }}
           </button>
           <button
             type="button"
@@ -360,7 +498,9 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
       </div>
 
       <div v-if="activeTab === 'submissions'">
-        <div v-if="userSubmissions.length === 0" class="ui-empty">{{ text('아직 제출 기록이 없습니다.', 'There are no submissions yet.') }}</div>
+        <div v-if="userSubmissions.length === 0" class="ui-empty">
+          {{ text('아직 제출 기록이 없습니다.', 'There are no submissions yet.') }}
+        </div>
         <div v-else class="divide-y divide-border border border-border">
           <div
             v-for="submission in userSubmissions"
@@ -394,7 +534,9 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
       </div>
 
       <div v-else-if="activeTab === 'workbooks'">
-        <div v-if="userWorkbooks.length === 0" class="ui-empty">{{ text('생성한 문제집이 없습니다.', 'There are no workbooks yet.') }}</div>
+        <div v-if="userWorkbooks.length === 0" class="ui-empty">
+          {{ text('생성한 문제집이 없습니다.', 'There are no workbooks yet.') }}
+        </div>
         <div v-else class="grid gap-4 sm:grid-cols-2">
           <NuxtLink v-for="workbook in userWorkbooks" :key="workbook.id" :to="`/workbooks/${workbook.id}`">
             <div class="ui-card h-full transition-colors hover:border-foreground/20">
@@ -405,7 +547,9 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
                 </div>
               </div>
               <div class="ui-card-content">
-                <div class="text-sm text-muted-foreground">{{ text('{count}문제', '{count} problems', { count: workbook.problemCount }) }}</div>
+                <div class="text-sm text-muted-foreground">
+                  {{ text('{count}문제', '{count} problems', { count: workbook.problemCount }) }}
+                </div>
               </div>
             </div>
           </NuxtLink>
@@ -418,7 +562,9 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
       </div>
 
       <div v-else>
-        <div v-if="userPosts.length === 0" class="ui-empty">{{ text('작성한 게시글이 없습니다.', 'There are no posts yet.') }}</div>
+        <div v-if="userPosts.length === 0" class="ui-empty">
+          {{ text('작성한 게시글이 없습니다.', 'There are no posts yet.') }}
+        </div>
         <div v-else class="divide-y divide-border border border-border">
           <NuxtLink
             v-for="post in userPosts"
@@ -428,7 +574,9 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
           >
             <h4 class="mb-1 font-medium">{{ post.title }}</h4>
             <div class="text-sm text-muted-foreground">
-              {{ formatDate(post.createdAt) }} · {{ text('조회 {count}', 'Views {count}', { count: post.viewCount }) }} · {{ text('댓글 {count}', 'Comments {count}', { count: post.commentCount }) }}
+              {{ formatDate(post.createdAt) }} ·
+              {{ text('조회 {count}', 'Views {count}', { count: post.viewCount }) }} ·
+              {{ text('댓글 {count}', 'Comments {count}', { count: post.commentCount }) }}
             </div>
           </NuxtLink>
         </div>

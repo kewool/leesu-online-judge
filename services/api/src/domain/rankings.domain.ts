@@ -122,6 +122,7 @@ export class RankingsService {
       LEFT JOIN latest_submissions ON latest_submissions."userId" = u."id"
       LEFT JOIN scores ON scores."userId" = u."id"
       WHERE u."role" NOT IN ('ADMIN', 'MODERATOR')
+        AND u."excludeFromRanking" = false
       ORDER BY
         COALESCE(scores."score", 0) DESC,
         COALESCE(public_solved_counts."solvedCount", 0) DESC,
@@ -288,6 +289,7 @@ export class RankingsService {
       LEFT JOIN highest_difficulties ON highest_difficulties."userId" = u."id"
       LEFT JOIN highest_tier_counts ON highest_tier_counts."userId" = u."id"
       WHERE u."role" = 'USER'
+        AND u."excludeFromRanking" = false
       ORDER BY
         u."duelRating" DESC,
         u."duelWins" DESC,

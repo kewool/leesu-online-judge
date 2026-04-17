@@ -113,6 +113,10 @@ function run(command, args, options = {}) {
     stdio: options.stdio ?? 'inherit',
     encoding: options.encoding ?? 'utf8',
     input: options.input,
+    env: {
+      ...process.env,
+      AWS_PAGER: '',
+    },
   })
 }
 
@@ -120,6 +124,10 @@ function awsJson(region, args) {
   const stdout = execFileSync(resolveAwsCli(), ['--region', region, ...args], {
     encoding: 'utf8',
     stdio: ['inherit', 'pipe', 'inherit'],
+    env: {
+      ...process.env,
+      AWS_PAGER: '',
+    },
   })
 
   return JSON.parse(stdout)
@@ -129,6 +137,10 @@ function awsText(region, args) {
   return execFileSync(resolveAwsCli(), ['--region', region, ...args], {
     encoding: 'utf8',
     stdio: ['inherit', 'pipe', 'inherit'],
+    env: {
+      ...process.env,
+      AWS_PAGER: '',
+    },
   }).trim()
 }
 
@@ -249,6 +261,65 @@ function discoverSecurityGroups(region, explicitSecurityGroups) {
   return ids
 }
 
+function tryAwsJson(region, args) {
+  try {
+    return awsJson(region, args)
+  } catch (error) {
+    return null
+  }
+}
+
+function parseServiceNameFromArn(serviceArn) {
+  return serviceArn.split('/').at(-1) ?? serviceArn
+}
+
+function discoverServiceName(region, cluster, service) {
+  const config = SERVICE_CONFIG[service]
+  const listed = tryAwsJson(region, ['ecs', 'list-services', '--cluster', cluster])
+  if (!listed?.serviceArns?.length) {
+    return null
+  }
+
+  const serviceNames = listed.serviceArns.map(parseServiceNameFromArn)
+  const exact = serviceNames.find((name) => name === config.service)
+  if (exact) {
+    return exact
+  }
+
+  const familyPrefix = `${config.taskDefinition}-service-`
+  const familyMatch = serviceNames.find((name) => name.startsWith(familyPrefix))
+  if (familyMatch) {
+    return familyMatch
+  }
+
+  const containerPrefix = `${config.container}-service-`
+  const containerMatch = serviceNames.find((name) => name.startsWith(containerPrefix))
+  if (containerMatch) {
+    return containerMatch
+  }
+
+  return null
+}
+
+function resolveServiceName(region, cluster, service) {
+  const cliOverride = readArg(`--${service}-service`)
+  if (cliOverride) {
+    return cliOverride
+  }
+
+  const envOverride = process.env[`ECS_SERVICE_${service.toUpperCase()}`]
+  if (envOverride) {
+    return envOverride
+  }
+
+  const discovered = discoverServiceName(region, cluster, service)
+  if (discovered) {
+    return discovered
+  }
+
+  return SERVICE_CONFIG[service].service
+}
+
 function runMigrations(region, cluster, orchestratorTaskDefinition, subnets, securityGroups) {
   run('node', [
     'scripts/deploy/run-ecs-migrate.mjs',
@@ -265,9 +336,8 @@ function runMigrations(region, cluster, orchestratorTaskDefinition, subnets, sec
   ])
 }
 
-function updateService(region, cluster, service, taskDefinitionArn) {
-  const config = SERVICE_CONFIG[service]
-  console.log(`Updating service ${config.service} -> ${taskDefinitionArn}`)
+function updateService(region, cluster, serviceName, taskDefinitionArn) {
+  console.log(`Updating service ${serviceName} -> ${taskDefinitionArn}`)
   run(resolveAwsCli(), [
     '--region',
     region,
@@ -276,26 +346,105 @@ function updateService(region, cluster, service, taskDefinitionArn) {
     '--cluster',
     cluster,
     '--service',
-    config.service,
+    serviceName,
     '--task-definition',
     taskDefinitionArn,
+    '--query',
+    'service.serviceName',
+    '--output',
+    'text',
   ])
 }
 
-function waitForService(region, cluster, service) {
-  const config = SERVICE_CONFIG[service]
-  console.log(`Waiting for ${config.service} to reach a steady state...`)
-  run(resolveAwsCli(), [
-    '--region',
-    region,
-    'ecs',
-    'wait',
-    'services-stable',
-    '--cluster',
-    cluster,
-    '--services',
-    config.service,
-  ])
+function sleep(milliseconds) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
+}
+
+function waitForServices(region, cluster, serviceNames) {
+  console.log(`Waiting for primary deployments to become ready...`)
+  const startedAt = Date.now()
+  const timeoutMs = 15 * 60 * 1000
+  const pending = new Set(serviceNames)
+  const printedReady = new Set()
+
+  while (pending.size > 0 && Date.now() - startedAt < timeoutMs) {
+    const described = awsJson(region, [
+      'ecs',
+      'describe-services',
+      '--cluster',
+      cluster,
+      '--services',
+      ...serviceNames,
+    ])
+
+    for (const serviceName of serviceNames) {
+      if (!pending.has(serviceName)) {
+        continue
+      }
+
+      const service = described.services?.find((item) => item.serviceName === serviceName)
+      if (!service) {
+        throw new Error(`Service ${serviceName} was not found while waiting for deployment.`)
+      }
+
+      const primary = service.deployments?.find((deployment) => deployment.status === 'PRIMARY')
+      if (!primary) {
+        throw new Error(`Service ${serviceName} has no PRIMARY deployment.`)
+      }
+
+      const runningCount = Number(service.runningCount ?? 0)
+      const desiredCount = Number(service.desiredCount ?? 0)
+      const pendingCount = Number(service.pendingCount ?? 0)
+      const primaryRunningCount = Number(primary.runningCount ?? 0)
+      const primaryDesiredCount = Number(primary.desiredCount ?? 0)
+      const rolloutState = primary.rolloutState ?? 'UNKNOWN'
+
+      console.log(
+        `  ${serviceName}: rollout=${rolloutState} primaryRunning=${primaryRunningCount}/${primaryDesiredCount} serviceRunning=${runningCount}/${desiredCount} pending=${pendingCount}`,
+      )
+
+      if (rolloutState === 'FAILED') {
+        throw new Error(
+          `Service ${serviceName} deployment failed: ${primary.rolloutStateReason ?? 'unknown reason'}`,
+        )
+      }
+
+      if (primaryDesiredCount > 0 && primaryRunningCount >= primaryDesiredCount && pendingCount === 0) {
+        pending.delete(serviceName)
+
+        if (!printedReady.has(serviceName)) {
+          console.log(`  ${serviceName}: primary deployment ready`)
+          printedReady.add(serviceName)
+        }
+      }
+    }
+
+    if (pending.size === 0) {
+      return
+    }
+
+    sleep(5000)
+  }
+
+  throw new Error(
+    `Timed out waiting for services: ${Array.from(pending).join(', ')}`,
+  )
+}
+
+function collectServiceNames(region, cluster, services) {
+  return Object.fromEntries(
+    services.map((service) => {
+      const resolved = resolveServiceName(region, cluster, service)
+      return [service, resolved]
+    }),
+  )
+}
+
+function printResolvedServices(serviceNames) {
+  console.log('Resolved ECS service names:')
+  for (const [service, name] of Object.entries(serviceNames)) {
+    console.log(`  ${service}: ${name}`)
+  }
 }
 
 if (hasFlag('--help')) {
@@ -305,15 +454,18 @@ Usage:
   npm run deploy:ecs -- --tag 20260417-2
 
 Options:
-  --tag               Docker/ECR image tag (default: UTC timestamp)
-  --region            AWS region (default: ap-northeast-2)
-  --cluster           ECS cluster name (default: loj-prod-app-cluster)
-  --services          all or comma-separated subset: orchestrator,api,web
-  --subnets           Optional comma-separated migrate subnet ids
-  --security-groups   Optional comma-separated migrate security group ids
-  --skip-build        Skip docker build/push
-  --skip-migrate      Skip ECS migration task
-  --no-wait           Do not wait for services to become stable
+  --tag                 Docker/ECR image tag (default: UTC timestamp)
+  --region              AWS region (default: ap-northeast-2)
+  --cluster             ECS cluster name (default: loj-prod-app-cluster)
+  --services            all or comma-separated subset: orchestrator,api,web
+  --subnets             Optional comma-separated migrate subnet ids
+  --security-groups     Optional comma-separated migrate security group ids
+  --orchestrator-service Override ECS service name for orchestrator
+  --api-service         Override ECS service name for api
+  --web-service         Override ECS service name for web
+  --skip-build          Skip docker build/push
+  --skip-migrate        Skip ECS migration task
+  --no-wait             Do not wait for services to become stable
 `)
   process.exit(0)
 }
@@ -329,6 +481,9 @@ const explicitSubnets = parseList(readArg('--subnets', process.env.ECS_MIGRATE_S
 const explicitSecurityGroups = parseList(
   readArg('--security-groups', process.env.ECS_MIGRATE_SECURITY_GROUPS),
 )
+
+const serviceNames = collectServiceNames(region, cluster, services)
+printResolvedServices(serviceNames)
 
 const accountId = awsText(region, ['sts', 'get-caller-identity', '--query', 'Account', '--output', 'text'])
 const images = {}
@@ -358,10 +513,15 @@ if (shouldMigrate && (services.includes('orchestrator') || services.includes('ap
 }
 
 for (const service of services) {
-  updateService(region, cluster, service, taskDefinitions[service])
-  if (shouldWait) {
-    waitForService(region, cluster, service)
-  }
+  updateService(region, cluster, serviceNames[service], taskDefinitions[service])
+}
+
+if (shouldWait) {
+  waitForServices(
+    region,
+    cluster,
+    services.map((service) => serviceNames[service]),
+  )
 }
 
 console.log(`Deployment completed with tag ${tag}.`)

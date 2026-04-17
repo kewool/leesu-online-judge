@@ -23,6 +23,7 @@ import {
   BoardKind,
   BoardScope,
   ContestVisibility,
+  PostReportStatus,
   GroupVisibility,
   Prisma,
   ProblemVisibility,
@@ -111,6 +112,22 @@ class CreateCommentDto {
   contentMd!: string;
 }
 
+class CreatePostReportDto {
+  @IsString()
+  @MaxLength(1000)
+  reason!: string;
+}
+
+class UpdatePostReportDto {
+  @IsEnum(PostReportStatus)
+  status!: PostReportStatus;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  reviewNote?: string;
+}
+
 type UploadedImageFile = {
   buffer: Buffer;
   mimetype: string;
@@ -145,6 +162,70 @@ const DEFAULT_GLOBAL_BOARDS: Array<{
     slug: 'tips',
     title: '팁',
     description: '학습 팁과 풀이 아이디어를 공유하는 게시판입니다.',
+    kind: BoardKind.TIPS,
+  },
+  {
+    slug: 'announcements',
+    title: '공지사항',
+    description: '서비스 공지와 운영 소식을 안내합니다.',
+    kind: BoardKind.NOTICE,
+  },
+];
+
+const DEFAULT_GLOBAL_BOARDS_CLEAN: Array<{
+  slug: string;
+  title: string;
+  description: string;
+  kind: BoardKind;
+}> = [
+  {
+    slug: 'general',
+    title: '자유게시판',
+    description: '자유롭게 이야기를 나누는 게시판입니다.',
+    kind: BoardKind.GENERAL,
+  },
+  {
+    slug: 'qna',
+    title: '질문게시판',
+    description: '문제와 사이트 사용법 질문을 남길 수 있습니다.',
+    kind: BoardKind.QNA,
+  },
+  {
+    slug: 'tips',
+    title: '팁 게시판',
+    description: '학습 성과와 풀이 아이디어를 공유하는 게시판입니다.',
+    kind: BoardKind.TIPS,
+  },
+  {
+    slug: 'announcements',
+    title: '공지사항',
+    description: '서비스 공지와 운영 소식을 안내합니다.',
+    kind: BoardKind.NOTICE,
+  },
+];
+
+const DEFAULT_GLOBAL_BOARDS_SEED: Array<{
+  slug: string;
+  title: string;
+  description: string;
+  kind: BoardKind;
+}> = [
+  {
+    slug: 'general',
+    title: '자유게시판',
+    description: '자유롭게 이야기를 나누는 게시판입니다.',
+    kind: BoardKind.GENERAL,
+  },
+  {
+    slug: 'qna',
+    title: '질문게시판',
+    description: '문제와 사이트 사용법 질문을 남길 수 있습니다.',
+    kind: BoardKind.QNA,
+  },
+  {
+    slug: 'tips',
+    title: '팁 게시판',
+    description: '학습 성과와 풀이 아이디어를 공유하는 게시판입니다.',
     kind: BoardKind.TIPS,
   },
   {
@@ -734,6 +815,18 @@ export class BoardsService {
             },
           },
         },
+        reports: user
+          ? {
+              where: {
+                reporterId: user.sub,
+              },
+              select: {
+                status: true,
+                createdAt: true,
+              },
+              take: 1,
+            }
+          : false,
         _count: {
           select: {
             comments: true,
@@ -742,12 +835,14 @@ export class BoardsService {
       },
     });
 
-    return {
-      post: serializePost(post, {
-        comments: post.comments.map((comment) => serializeComment(comment)),
-      }, user),
-    };
-  }
+      return {
+        post: serializePost(post, {
+          comments: post.comments.map((comment) => serializeComment(comment)),
+          viewerReportStatus: post.reports?.[0]?.status ?? null,
+          viewerReportedAt: post.reports?.[0]?.createdAt ?? null,
+        }, user),
+      };
+    }
 
   async createComment(
     postId: string,
@@ -792,7 +887,399 @@ export class BoardsService {
       },
     });
 
-    return { comment: serializeComment(comment) };
+      return { comment: serializeComment(comment) };
+    }
+
+  async createPostReport(
+    postId: string,
+    actor: AuthenticatedUser | undefined,
+    dto: CreatePostReportDto,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const reason = dto.reason.trim();
+    if (!reason) {
+      throw new BadRequestException('Report reason is required.');
+    }
+
+    const post = await this.prisma.post.findFirst({
+      where: {
+        id: postId,
+        board: buildBoardReadWhere(actor),
+      },
+      select: {
+        id: true,
+        title: true,
+        authorId: true,
+      },
+    });
+
+    if (!post) {
+      throw new NotFoundException('Post does not exist.');
+    }
+
+    if (post.authorId === actor.sub) {
+      throw new ForbiddenException('You cannot report your own post.');
+    }
+
+    const report = await this.prisma.postReport.upsert({
+      where: {
+        postId_reporterId: {
+          postId,
+          reporterId: actor.sub,
+        },
+      },
+      update: {
+        reason,
+        status: PostReportStatus.PENDING,
+        reviewNote: null,
+        reviewedById: null,
+        reviewedAt: null,
+      },
+      create: {
+        postId,
+        reporterId: actor.sub,
+        reason,
+      },
+      include: {
+        reporter: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+        reviewedBy: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+      },
+    });
+
+    return { report: serializePostReport(report) };
+  }
+
+  async listAdminPostReports(
+    query: Record<string, string | undefined>,
+    actor: AuthenticatedUser | undefined,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
+    const search = query.search?.trim();
+    const status = parsePostReportStatus(query.status);
+
+    const where: Prisma.PostReportWhereInput = {
+      status,
+      ...(search
+        ? {
+            OR: [
+              {
+                post: {
+                  title: {
+                    contains: search,
+                    mode: 'insensitive',
+                  },
+                },
+              },
+              {
+                post: {
+                  author: {
+                    handle: {
+                      contains: search,
+                      mode: 'insensitive',
+                    },
+                  },
+                },
+              },
+              {
+                post: {
+                  author: {
+                    displayName: {
+                      contains: search,
+                      mode: 'insensitive',
+                    },
+                  },
+                },
+              },
+              {
+                reporter: {
+                  handle: {
+                    contains: search,
+                    mode: 'insensitive',
+                  },
+                },
+              },
+              {
+                reporter: {
+                  displayName: {
+                    contains: search,
+                    mode: 'insensitive',
+                  },
+                },
+              },
+              {
+                reason: {
+                  contains: search,
+                  mode: 'insensitive',
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+
+    const [items, total, pending, resolved, dismissed] =
+      await this.prisma.$transaction([
+      this.prisma.postReport.findMany({
+        where,
+        include: {
+          post: {
+            select: {
+              id: true,
+              title: true,
+              board: {
+                select: {
+                  slug: true,
+                  title: true,
+                },
+              },
+              author: {
+                select: {
+                  id: true,
+                  handle: true,
+                  displayName: true,
+                },
+              },
+            },
+          },
+          reporter: {
+            select: {
+              id: true,
+              handle: true,
+              displayName: true,
+            },
+          },
+          reviewedBy: {
+            select: {
+              id: true,
+              handle: true,
+              displayName: true,
+            },
+          },
+        },
+        orderBy: [{ createdAt: 'desc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.postReport.count({ where }),
+      this.prisma.postReport.count({
+        where: {
+          ...where,
+          status: PostReportStatus.PENDING,
+        },
+      }),
+      this.prisma.postReport.count({
+        where: {
+          ...where,
+          status: PostReportStatus.RESOLVED,
+        },
+      }),
+      this.prisma.postReport.count({
+        where: {
+          ...where,
+          status: PostReportStatus.DISMISSED,
+        },
+      }),
+    ]);
+
+    return {
+      items: items.map((item) => serializePostReport(item)),
+      counts: {
+        pending,
+        resolved,
+        dismissed,
+      },
+      pagination: {
+        page,
+        pageSize,
+        total,
+      },
+    };
+  }
+
+  async getAdminPostReport(id: string, actor: AuthenticatedUser | undefined) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const report = await this.prisma.postReport.findUnique({
+      where: { id },
+      include: {
+        post: {
+          select: {
+            id: true,
+            title: true,
+            contentMd: true,
+            isPinned: true,
+            viewCount: true,
+            likeCount: true,
+            createdAt: true,
+            updatedAt: true,
+            board: {
+              select: {
+                slug: true,
+                title: true,
+                kind: true,
+              },
+            },
+            author: {
+              select: {
+                id: true,
+                handle: true,
+                displayName: true,
+              },
+            },
+            problem: {
+              select: {
+                number: true,
+                title: true,
+                visibility: true,
+                createdById: true,
+              },
+            },
+            _count: {
+              select: {
+                comments: true,
+              },
+            },
+          },
+        },
+        reporter: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+        reviewedBy: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+      },
+    });
+
+    if (!report) {
+      throw new NotFoundException('Report does not exist.');
+    }
+
+    return {
+      report: serializePostReport(report, {
+        post: serializePost(report.post, undefined, actor),
+      }),
+    };
+  }
+
+  async updateAdminPostReport(
+    id: string,
+    actor: AuthenticatedUser | undefined,
+    dto: UpdatePostReportDto,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const existing = await this.prisma.postReport.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        status: true,
+        reviewNote: true,
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundException('Report does not exist.');
+    }
+
+    const reviewNote = dto.reviewNote?.trim() ? dto.reviewNote.trim() : null;
+
+    const report = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.postReport.update({
+        where: { id },
+        data: {
+          status: dto.status,
+          reviewNote,
+          reviewedById: dto.status === PostReportStatus.PENDING ? null : actor.sub,
+          reviewedAt: dto.status === PostReportStatus.PENDING ? null : new Date(),
+        },
+        include: {
+          post: {
+            select: {
+              id: true,
+              title: true,
+              board: {
+                select: {
+                  slug: true,
+                  title: true,
+                },
+              },
+              author: {
+                select: {
+                  id: true,
+                  handle: true,
+                  displayName: true,
+                },
+              },
+            },
+          },
+          reporter: {
+            select: {
+              id: true,
+              handle: true,
+              displayName: true,
+            },
+          },
+          reviewedBy: {
+            select: {
+              id: true,
+              handle: true,
+              displayName: true,
+            },
+          },
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.sub,
+          action: 'post.report.updated',
+          targetType: 'post-report',
+          targetId: id,
+          payload: {
+            previousStatus: existing.status,
+            nextStatus: dto.status,
+            previousReviewNote: existing.reviewNote,
+            nextReviewNote: reviewNote,
+          },
+        },
+      });
+
+      return updated;
+    });
+
+    return { report: serializePostReport(report) };
   }
 
   async updatePost(
@@ -993,33 +1480,76 @@ export class BoardsService {
     const existing = await this.prisma.board.findMany({
       where: {
         slug: {
-          in: DEFAULT_GLOBAL_BOARDS.map((board) => board.slug),
+          in: DEFAULT_GLOBAL_BOARDS_SEED.map((board) => board.slug),
         },
       },
       select: {
+        id: true,
         slug: true,
+        title: true,
+        description: true,
+        kind: true,
+        scope: true,
+        groupId: true,
+        contestId: true,
       },
     });
 
-    const existingSlugs = new Set(existing.map((board) => board.slug));
-    const missingBoards = DEFAULT_GLOBAL_BOARDS.filter(
-      (board) => !existingSlugs.has(board.slug),
+    const existingBySlug = new Map(existing.map((board) => [board.slug, board]));
+    const missingBoards = DEFAULT_GLOBAL_BOARDS_SEED.filter(
+      (board) => !existingBySlug.has(board.slug),
     );
+    const boardsToUpdate = DEFAULT_GLOBAL_BOARDS_SEED.filter((board) => {
+      const existingBoard = existingBySlug.get(board.slug);
+      if (!existingBoard) {
+        return false;
+      }
 
-    if (missingBoards.length === 0) {
+      return (
+        existingBoard.title !== board.title ||
+        existingBoard.description !== board.description ||
+        existingBoard.kind !== board.kind ||
+        existingBoard.scope !== BoardScope.GLOBAL ||
+        existingBoard.groupId !== null ||
+        existingBoard.contestId !== null
+      );
+    });
+
+    if (missingBoards.length === 0 && boardsToUpdate.length === 0) {
       return;
     }
 
-    await this.prisma.board.createMany({
-      data: missingBoards.map((board) => ({
-        slug: board.slug,
-        title: board.title,
-        description: board.description,
-        kind: board.kind,
-        scope: BoardScope.GLOBAL,
-      })),
-      skipDuplicates: true,
-    });
+    await this.prisma.$transaction([
+      ...(missingBoards.length > 0
+        ? [
+            this.prisma.board.createMany({
+              data: missingBoards.map((board) => ({
+                slug: board.slug,
+                title: board.title,
+                description: board.description,
+                kind: board.kind,
+                scope: BoardScope.GLOBAL,
+              })),
+              skipDuplicates: true,
+            }),
+          ]
+        : []),
+      ...boardsToUpdate.map((board) =>
+        this.prisma.board.update({
+          where: {
+            id: existingBySlug.get(board.slug)!.id,
+          },
+          data: {
+            title: board.title,
+            description: board.description,
+            kind: board.kind,
+            scope: BoardScope.GLOBAL,
+            groupId: null,
+            contestId: null,
+          },
+        }),
+      ),
+    ]);
   }
 
   private async resolveProblem(
@@ -1188,6 +1718,34 @@ export class BoardsController {
   }
 
   @Roles('ADMIN', 'MODERATOR')
+  @Get('admin/post-reports')
+  async listAdminPostReports(
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.boardsService.listAdminPostReports(query, user);
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
+  @Get('admin/post-reports/:id')
+  async getAdminPostReport(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.boardsService.getAdminPostReport(id, user);
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
+  @Patch('admin/post-reports/:id')
+  async updateAdminPostReport(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdatePostReportDto,
+  ) {
+    return this.boardsService.updateAdminPostReport(id, user, dto);
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
   @Post('admin/boards')
   async createBoard(
     @CurrentUser() user: AuthenticatedUser | undefined,
@@ -1259,6 +1817,15 @@ export class BoardsController {
     return this.boardsService.createComment(id, user, dto);
   }
 
+  @Post('posts/:id/reports')
+  async createPostReport(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: CreatePostReportDto,
+  ) {
+    return this.boardsService.createPostReport(id, user, dto);
+  }
+
   @Patch('posts/:id')
   async updatePost(
     @Param('id') id: string,
@@ -1327,12 +1894,14 @@ function serializePost(
     } | null;
     _count?: { comments: number };
   },
-  extra?: {
-    comments?: Array<ReturnType<typeof serializeComment>>;
-  },
-  viewer?: AuthenticatedUser,
-) {
-  return {
+    extra?: {
+      comments?: Array<ReturnType<typeof serializeComment>>;
+      viewerReportStatus?: PostReportStatus | null;
+      viewerReportedAt?: Date | null;
+    },
+    viewer?: AuthenticatedUser,
+  ) {
+    return {
     id: post.id,
     title: post.title,
     contentMd: post.contentMd,
@@ -1343,17 +1912,20 @@ function serializePost(
     updatedAt: post.updatedAt,
     board: post.board,
     author: post.author,
-    problem:
-      post.problem && canReadLinkedProblem(post.problem, viewer)
+      problem:
+        post.problem && canReadLinkedProblem(post.problem, viewer)
         ? {
             title: post.problem.title,
             number: post.problem.number,
           }
         : null,
-    commentCount: post._count?.comments ?? 0,
-    comments: extra?.comments,
-  };
-}
+      commentCount: post._count?.comments ?? 0,
+      comments: extra?.comments,
+      viewerCanReport: !!viewer && viewer.sub !== post.author.id,
+      viewerReportStatus: extra?.viewerReportStatus ?? null,
+      viewerReportedAt: extra?.viewerReportedAt ?? null,
+    };
+  }
 
 function parseBoardKind(value: string | undefined) {
   if (!value?.trim()) {
@@ -1379,6 +1951,28 @@ function parseBoardKind(value: string | undefined) {
   }
 
   return undefined;
+}
+
+function parsePostReportStatus(value: string | undefined) {
+  if (!value?.trim()) {
+    return undefined;
+  }
+
+  const normalized = value.trim().toUpperCase();
+
+  if (normalized === PostReportStatus.PENDING) {
+    return PostReportStatus.PENDING;
+  }
+
+  if (normalized === PostReportStatus.RESOLVED) {
+    return PostReportStatus.RESOLVED;
+  }
+
+  if (normalized === PostReportStatus.DISMISSED) {
+    return PostReportStatus.DISMISSED;
+  }
+
+  throw new BadRequestException('Post report status is invalid.');
 }
 
 function parseOptionalProblemNumber(value: string | undefined) {
@@ -1598,6 +2192,45 @@ function serializeComment(comment: {
     createdAt: comment.createdAt,
     updatedAt: comment.updatedAt,
     author: comment.author,
+  };
+}
+
+function serializePostReport(
+  report: {
+    id: string;
+    status: PostReportStatus;
+    reason: string;
+    reviewNote: string | null;
+    reviewedAt: Date | null;
+    createdAt: Date;
+    updatedAt: Date;
+    post?: {
+      id: string;
+      title: string;
+      board?:
+        | { slug: string; title: string }
+        | { slug: string; title: string; kind: BoardKind }
+        | null;
+      author?: { id: string; handle: string; displayName: string } | null;
+    } | null;
+    reporter: { id: string; handle: string; displayName: string };
+    reviewedBy?: { id: string; handle: string; displayName: string } | null;
+  },
+  extra?: {
+    post?: ReturnType<typeof serializePost>;
+  },
+) {
+  return {
+    id: report.id,
+    status: report.status,
+    reason: report.reason,
+    reviewNote: report.reviewNote,
+    reviewedAt: report.reviewedAt,
+    createdAt: report.createdAt,
+    updatedAt: report.updatedAt,
+    post: extra?.post ?? report.post ?? null,
+    reporter: report.reporter,
+    reviewedBy: report.reviewedBy ?? null,
   };
 }
 

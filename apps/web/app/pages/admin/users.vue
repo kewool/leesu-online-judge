@@ -4,6 +4,7 @@ definePageMeta({ titleText: { ko: '사용자 관리', en: 'User Management' } })
 type RestrictionScope = 'account' | 'board' | 'submission'
 
 const { user: sessionUser, fetchMe } = useSession()
+const { text } = useLocale()
 const { formatDateTime } = useUi()
 
 await fetchMe()
@@ -24,13 +25,29 @@ const selectedUserId = ref('')
 const roleValue = ref<'USER' | 'MODERATOR' | 'ADMIN'>('USER')
 const errorMessage = ref('')
 const roleSaving = ref(false)
+const profileSaving = ref(false)
 
-const restrictionForms = reactive<Record<RestrictionScope, {
-  reason: string
-  durationMinutes: number
-  indefinite: boolean
-  saving: boolean
-}>>({
+const profileForm = reactive({
+  handle: '',
+  email: '',
+  displayName: '',
+  bio: '',
+  school: '',
+  countryCode: '',
+  excludeFromRanking: false,
+})
+
+const restrictionForms = reactive<
+  Record<
+    RestrictionScope,
+    {
+      reason: string
+      durationMinutes: number
+      indefinite: boolean
+      saving: boolean
+    }
+  >
+>({
   account: {
     reason: '',
     durationMinutes: 60,
@@ -98,12 +115,26 @@ const { data: userDetailData, refresh: refreshUserDetail } = await useAsyncData(
 
 const selectedUser = computed(() => userDetailData.value?.user ?? null)
 
+const canManageRole = computed(() => sessionUser.value?.role === 'ADMIN')
+const canEditSelectedUser = computed(() => {
+  if (!selectedUser.value || !sessionUser.value) return false
+  if (sessionUser.value.role === 'ADMIN') return true
+  return selectedUser.value.role === 'USER'
+})
+
 watch(
   selectedUser,
   (value) => {
     if (!value) return
 
     roleValue.value = value.role
+    profileForm.handle = value.handle ?? ''
+    profileForm.email = value.email ?? ''
+    profileForm.displayName = value.displayName ?? ''
+    profileForm.bio = value.bio ?? ''
+    profileForm.school = value.school ?? ''
+    profileForm.countryCode = value.countryCode ?? ''
+    profileForm.excludeFromRanking = !!value.excludeFromRanking
 
     for (const scope of ['account', 'board', 'submission'] as RestrictionScope[]) {
       const restriction = value.restrictions?.[scope]
@@ -118,13 +149,19 @@ watch(
 )
 
 function getRestrictionTone(active: boolean) {
-  return active ? 'bg-red-500/10 text-red-600 border-red-500/20' : 'bg-green-500/10 text-green-600 border-green-500/20'
+  return active
+    ? 'bg-red-500/10 text-red-600 border-red-500/20'
+    : 'bg-green-500/10 text-green-600 border-green-500/20'
 }
 
 function getRestrictionLabel(scope: RestrictionScope) {
-  if (scope === 'account') return '계정 정지'
-  if (scope === 'board') return '게시판 정지'
-  return '제출 정지'
+  if (scope === 'account') return text('계정 제한', 'Account restriction')
+  if (scope === 'board') return text('게시판 제한', 'Board restriction')
+  return text('제출 제한', 'Submission restriction')
+}
+
+function getRestrictionStatusText(active: boolean) {
+  return active ? text('활성', 'Active') : text('해제', 'Inactive')
 }
 
 async function reloadAdminData() {
@@ -132,7 +169,7 @@ async function reloadAdminData() {
 }
 
 async function updateRole() {
-  if (!selectedUser.value || sessionUser.value?.role !== 'ADMIN') return
+  if (!selectedUser.value || !canManageRole.value) return
 
   errorMessage.value = ''
   roleSaving.value = true
@@ -146,9 +183,40 @@ async function updateRole() {
     })
     await reloadAdminData()
   } catch (error: any) {
-    errorMessage.value = error?.data?.message ?? '권한을 변경하지 못했습니다.'
+    errorMessage.value =
+      error?.data?.message ??
+      text('권한을 변경하지 못했습니다.', 'Failed to update the user role.')
   } finally {
     roleSaving.value = false
+  }
+}
+
+async function updateProfile() {
+  if (!selectedUser.value || !canEditSelectedUser.value) return
+
+  errorMessage.value = ''
+  profileSaving.value = true
+
+  try {
+    await useApi(`/admin/users/${selectedUser.value.id}`, {
+      method: 'PATCH',
+      body: {
+        handle: profileForm.handle,
+        email: profileForm.email,
+        displayName: profileForm.displayName,
+        bio: profileForm.bio || undefined,
+        school: profileForm.school || undefined,
+        countryCode: profileForm.countryCode || undefined,
+        excludeFromRanking: profileForm.excludeFromRanking,
+      },
+    })
+    await reloadAdminData()
+  } catch (error: any) {
+    errorMessage.value =
+      error?.data?.message ??
+      text('사용자 정보를 저장하지 못했습니다.', 'Failed to save the user profile.')
+  } finally {
+    profileSaving.value = false
   }
 }
 
@@ -171,7 +239,9 @@ async function applyRestriction(scope: RestrictionScope) {
     })
     await reloadAdminData()
   } catch (error: any) {
-    errorMessage.value = error?.data?.message ?? '제재를 적용하지 못했습니다.'
+    errorMessage.value =
+      error?.data?.message ??
+      text('제재를 적용하지 못했습니다.', 'Failed to apply the restriction.')
   } finally {
     restrictionForms[scope].saving = false
   }
@@ -192,7 +262,9 @@ async function clearRestriction(scope: RestrictionScope) {
     })
     await reloadAdminData()
   } catch (error: any) {
-    errorMessage.value = error?.data?.message ?? '제재를 해제하지 못했습니다.'
+    errorMessage.value =
+      error?.data?.message ??
+      text('제재를 해제하지 못했습니다.', 'Failed to clear the restriction.')
   } finally {
     restrictionForms[scope].saving = false
   }
@@ -205,9 +277,14 @@ async function clearRestriction(scope: RestrictionScope) {
 
     <main class="page-container">
       <div class="mb-8">
-        <h1 class="mb-2 text-3xl font-bold">사용자 관리</h1>
+        <h1 class="mb-2 text-3xl font-bold">{{ text('사용자 관리', 'User management') }}</h1>
         <p class="text-muted-foreground">
-          사용자 역할과 제재 상태를 관리합니다. 관리자만 역할 변경이 가능하고, 모더레이터는 일반 사용자만 제재할 수 있습니다.
+          {{
+            text(
+              '사용자 계정, 프로필, 랭킹 노출 여부와 제재 상태를 관리합니다.',
+              'Manage user accounts, profile details, ranking visibility, and restriction status.',
+            )
+          }}
         </p>
       </div>
 
@@ -221,17 +298,17 @@ async function clearRestriction(scope: RestrictionScope) {
         <section class="space-y-4">
           <div class="ui-card">
             <div class="ui-card-header">
-              <div class="ui-card-title text-lg">사용자 목록</div>
+              <div class="ui-card-title text-lg">{{ text('사용자 목록', 'User list') }}</div>
             </div>
             <div class="ui-card-content space-y-4">
               <input
                 v-model="search"
                 type="search"
                 class="ui-input"
-                placeholder="아이디, 이름, 이메일 검색"
+                :placeholder="text('아이디, 닉네임, 이메일 검색', 'Search by handle, nickname, or email')"
               />
               <select v-model="roleFilter" class="ui-select">
-                <option value="">전체 역할</option>
+                <option value="">{{ text('전체 역할', 'All roles') }}</option>
                 <option value="USER">USER</option>
                 <option value="MODERATOR">MODERATOR</option>
                 <option value="ADMIN">ADMIN</option>
@@ -249,28 +326,36 @@ async function clearRestriction(scope: RestrictionScope) {
               @click="selectedUserId = item.id"
             >
               <div class="flex items-start justify-between gap-3">
-                <div>
-                  <div class="font-medium">{{ item.displayName }}</div>
+                <div class="min-w-0">
+                  <div class="truncate font-medium">{{ item.displayName }}</div>
                   <div class="text-sm text-muted-foreground">@{{ item.handle }}</div>
-                  <div class="mt-1 text-xs text-muted-foreground">{{ item.email }}</div>
+                  <div class="mt-1 truncate text-xs text-muted-foreground">{{ item.email }}</div>
                 </div>
-                <span class="ui-badge ui-badge-secondary">{{ item.role }}</span>
+                <div class="flex shrink-0 flex-col items-end gap-2">
+                  <span class="ui-badge ui-badge-secondary">{{ item.role }}</span>
+                  <span
+                    v-if="item.excludeFromRanking"
+                    class="ui-badge ui-badge-outline border-yellow-500/20 bg-yellow-500/10 text-yellow-700"
+                  >
+                    {{ text('랭킹 제외', 'Hidden from rankings') }}
+                  </span>
+                </div>
               </div>
               <div class="mt-3 flex flex-wrap gap-2 text-xs">
                 <span
                   :class="['ui-badge ui-badge-outline', getRestrictionTone(item.restrictions.account.active)]"
                 >
-                  계정
+                  {{ text('계정', 'Account') }}
                 </span>
                 <span
                   :class="['ui-badge ui-badge-outline', getRestrictionTone(item.restrictions.board.active)]"
                 >
-                  게시판
+                  {{ text('게시판', 'Board') }}
                 </span>
                 <span
                   :class="['ui-badge ui-badge-outline', getRestrictionTone(item.restrictions.submission.active)]"
                 >
-                  제출
+                  {{ text('제출', 'Submission') }}
                 </span>
               </div>
             </button>
@@ -287,25 +372,43 @@ async function clearRestriction(scope: RestrictionScope) {
                 @{{ selectedUser.handle }} · {{ selectedUser.email }}
               </div>
             </div>
-            <div class="ui-card-content grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <div class="ui-card-content grid gap-4 md:grid-cols-2 xl:grid-cols-5">
               <div>
-                <div class="text-xs text-muted-foreground">역할</div>
+                <div class="text-xs text-muted-foreground">{{ text('역할', 'Role') }}</div>
                 <div class="mt-1 font-semibold">{{ selectedUser.role }}</div>
               </div>
               <div>
-                <div class="text-xs text-muted-foreground">최근 활동</div>
+                <div class="text-xs text-muted-foreground">
+                  {{ text('랭킹 노출', 'Ranking visibility') }}
+                </div>
                 <div class="mt-1 font-semibold">
-                  {{ selectedUser.lastActiveAt ? formatDateTime(selectedUser.lastActiveAt) : '기록 없음' }}
+                  {{
+                    selectedUser.excludeFromRanking
+                      ? text('숨김', 'Hidden')
+                      : text('노출', 'Visible')
+                  }}
                 </div>
               </div>
               <div>
-                <div class="text-xs text-muted-foreground">가입일</div>
+                <div class="text-xs text-muted-foreground">
+                  {{ text('최근 활동', 'Last active') }}
+                </div>
+                <div class="mt-1 font-semibold">
+                  {{
+                    selectedUser.lastActiveAt
+                      ? formatDateTime(selectedUser.lastActiveAt)
+                      : text('기록 없음', 'No activity')
+                  }}
+                </div>
+              </div>
+              <div>
+                <div class="text-xs text-muted-foreground">{{ text('가입일', 'Joined') }}</div>
                 <div class="mt-1 font-semibold">{{ formatDateTime(selectedUser.createdAt) }}</div>
               </div>
               <div>
-                <div class="text-xs text-muted-foreground">풀이 통계</div>
+                <div class="text-xs text-muted-foreground">{{ text('전체 통계', 'Totals') }}</div>
                 <div class="mt-1 font-semibold">
-                  해결 {{ selectedUser.solvedCount }} / 제출 {{ selectedUser.submissionCount }}
+                  {{ text('해결 {solved} / 제출 {submitted}', 'Solved {solved} / Submitted {submitted}', { solved: selectedUser.solvedCount, submitted: selectedUser.submissionCount }) }}
                 </div>
               </div>
             </div>
@@ -313,13 +416,104 @@ async function clearRestriction(scope: RestrictionScope) {
 
           <div class="ui-card">
             <div class="ui-card-header">
-              <div class="ui-card-title text-lg">역할 변경</div>
-              <div class="ui-card-description">관리자만 사용자 역할을 바꿀 수 있습니다.</div>
+              <div class="ui-card-title text-lg">
+                {{ text('사용자 정보 수정', 'Edit user profile') }}
+              </div>
+              <div class="ui-card-description">
+                {{
+                  text(
+                    '아이디, 이메일, 닉네임, 소개와 랭킹 노출 여부를 수정합니다.',
+                    'Update profile fields and ranking visibility.',
+                  )
+                }}
+              </div>
+            </div>
+            <div class="ui-card-content space-y-4">
+              <div class="grid gap-4 md:grid-cols-2">
+                <div class="space-y-2">
+                  <label class="text-sm font-medium">{{ text('아이디', 'Handle') }}</label>
+                  <input v-model="profileForm.handle" class="ui-input" :disabled="!canEditSelectedUser || profileSaving" />
+                </div>
+                <div class="space-y-2">
+                  <label class="text-sm font-medium">{{ text('이메일', 'Email') }}</label>
+                  <input v-model="profileForm.email" type="email" class="ui-input" :disabled="!canEditSelectedUser || profileSaving" />
+                </div>
+              </div>
+
+              <div class="grid gap-4 md:grid-cols-2">
+                <div class="space-y-2">
+                  <label class="text-sm font-medium">{{ text('닉네임', 'Display name') }}</label>
+                  <input v-model="profileForm.displayName" class="ui-input" :disabled="!canEditSelectedUser || profileSaving" />
+                </div>
+                <div class="space-y-2">
+                  <label class="text-sm font-medium">{{ text('국가 코드', 'Country code') }}</label>
+                  <input
+                    v-model="profileForm.countryCode"
+                    class="ui-input"
+                    maxlength="2"
+                    placeholder="KR"
+                    :disabled="!canEditSelectedUser || profileSaving"
+                  />
+                </div>
+              </div>
+
+              <div class="space-y-2">
+                <label class="text-sm font-medium">{{ text('소속', 'Affiliation') }}</label>
+                <input v-model="profileForm.school" class="ui-input" :disabled="!canEditSelectedUser || profileSaving" />
+              </div>
+
+              <div class="space-y-2">
+                <label class="text-sm font-medium">{{ text('자기소개', 'Bio') }}</label>
+                <textarea
+                  v-model="profileForm.bio"
+                  class="ui-textarea min-h-[120px]"
+                  :disabled="!canEditSelectedUser || profileSaving"
+                />
+              </div>
+
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  v-model="profileForm.excludeFromRanking"
+                  type="checkbox"
+                  class="h-4 w-4"
+                  :disabled="!canEditSelectedUser || profileSaving"
+                />
+                {{ text('랭킹에서 제외', 'Hide this user from rankings') }}
+              </label>
+
+              <div class="flex justify-end">
+                <button
+                  type="button"
+                  class="ui-button ui-button-default ui-button-size-default"
+                  :disabled="!canEditSelectedUser || profileSaving"
+                  @click="updateProfile"
+                >
+                  {{
+                    profileSaving
+                      ? text('저장 중...', 'Saving...')
+                      : text('정보 저장', 'Save profile')
+                  }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="ui-card">
+            <div class="ui-card-header">
+              <div class="ui-card-title text-lg">{{ text('역할 변경', 'Role management') }}</div>
+              <div class="ui-card-description">
+                {{
+                  text(
+                    '관리자만 사용자 역할을 변경할 수 있습니다.',
+                    'Only administrators can change roles.',
+                  )
+                }}
+              </div>
             </div>
             <div class="ui-card-content flex flex-col gap-3 sm:flex-row sm:items-end">
               <div class="flex-1 space-y-2">
-                <label class="text-sm font-medium">새 역할</label>
-                <select v-model="roleValue" class="ui-select" :disabled="sessionUser?.role !== 'ADMIN'">
+                <label class="text-sm font-medium">{{ text('새 역할', 'New role') }}</label>
+                <select v-model="roleValue" class="ui-select" :disabled="!canManageRole || roleSaving">
                   <option value="USER">USER</option>
                   <option value="MODERATOR">MODERATOR</option>
                   <option value="ADMIN">ADMIN</option>
@@ -328,10 +522,10 @@ async function clearRestriction(scope: RestrictionScope) {
               <button
                 type="button"
                 class="ui-button ui-button-default ui-button-size-default"
-                :disabled="sessionUser?.role !== 'ADMIN' || roleSaving"
+                :disabled="!canManageRole || roleSaving"
                 @click="updateRole"
               >
-                {{ roleSaving ? '저장 중...' : '역할 저장' }}
+                {{ roleSaving ? text('저장 중...', 'Saving...') : text('역할 저장', 'Save role') }}
               </button>
             </div>
           </div>
@@ -341,33 +535,51 @@ async function clearRestriction(scope: RestrictionScope) {
               <div class="ui-card-header">
                 <div class="ui-card-title">{{ getRestrictionLabel(scope as RestrictionScope) }}</div>
                 <div class="ui-card-description">
-                  현재 상태:
-                  <span :class="selectedUser.restrictions[scope].active ? 'text-red-600' : 'text-green-600'">
-                    {{ selectedUser.restrictions[scope].active ? '활성' : '해제' }}
+                  {{ text('현재 상태', 'Current status') }}:
+                  <span
+                    :class="
+                      selectedUser.restrictions[scope].active
+                        ? 'text-red-600'
+                        : 'text-green-600'
+                    "
+                  >
+                    {{ getRestrictionStatusText(selectedUser.restrictions[scope].active) }}
                   </span>
                 </div>
               </div>
               <div class="ui-card-content space-y-4">
                 <div class="rounded-lg border border-border bg-muted/30 p-3 text-sm">
-                  <div>사유: {{ selectedUser.restrictions[scope].reason || '없음' }}</div>
+                  <div>
+                    {{ text('사유', 'Reason') }}:
+                    {{ selectedUser.restrictions[scope].reason || text('없음', 'None') }}
+                  </div>
                   <div class="mt-1">
-                    종료 시각:
-                    {{ selectedUser.restrictions[scope].until ? formatDateTime(selectedUser.restrictions[scope].until) : '무기한 또는 해제' }}
+                    {{ text('종료 시각', 'Ends at') }}:
+                    {{
+                      selectedUser.restrictions[scope].until
+                        ? formatDateTime(selectedUser.restrictions[scope].until)
+                        : text('무기한 또는 해제', 'Indefinite or cleared')
+                    }}
                   </div>
                 </div>
 
                 <div class="space-y-2">
-                  <label class="text-sm font-medium">사유</label>
-                  <textarea v-model="restrictionForms[scope].reason" class="ui-textarea min-h-[96px]" />
+                  <label class="text-sm font-medium">{{ text('사유', 'Reason') }}</label>
+                  <textarea
+                    v-model="restrictionForms[scope].reason"
+                    class="ui-textarea min-h-[96px]"
+                  />
                 </div>
 
                 <label class="flex items-center gap-2 text-sm">
                   <input v-model="restrictionForms[scope].indefinite" type="checkbox" class="h-4 w-4" />
-                  무기한 적용
+                  {{ text('무기한 적용', 'Apply indefinitely') }}
                 </label>
 
-                <div class="space-y-2" v-if="!restrictionForms[scope].indefinite">
-                  <label class="text-sm font-medium">적용 시간(분)</label>
+                <div v-if="!restrictionForms[scope].indefinite" class="space-y-2">
+                  <label class="text-sm font-medium">
+                    {{ text('적용 시간(분)', 'Duration (minutes)') }}
+                  </label>
                   <input
                     v-model.number="restrictionForms[scope].durationMinutes"
                     type="number"
@@ -383,7 +595,11 @@ async function clearRestriction(scope: RestrictionScope) {
                     :disabled="restrictionForms[scope].saving"
                     @click="applyRestriction(scope as RestrictionScope)"
                   >
-                    {{ restrictionForms[scope].saving ? '처리 중...' : '적용' }}
+                    {{
+                      restrictionForms[scope].saving
+                        ? text('처리 중...', 'Saving...')
+                        : text('적용', 'Apply')
+                    }}
                   </button>
                   <button
                     type="button"
@@ -391,7 +607,7 @@ async function clearRestriction(scope: RestrictionScope) {
                     :disabled="restrictionForms[scope].saving"
                     @click="clearRestriction(scope as RestrictionScope)"
                   >
-                    해제
+                    {{ text('해제', 'Clear') }}
                   </button>
                 </div>
               </div>
@@ -400,11 +616,16 @@ async function clearRestriction(scope: RestrictionScope) {
 
           <div class="ui-card">
             <div class="ui-card-header">
-              <div class="ui-card-title text-lg">작성 문제</div>
+              <div class="ui-card-title text-lg">
+                {{ text('작성 문제', 'Authored problems') }}
+              </div>
             </div>
             <div class="ui-card-content">
-              <div v-if="!selectedUser.authoredProblems?.length" class="text-sm text-muted-foreground">
-                작성한 문제가 없습니다.
+              <div
+                v-if="!selectedUser.authoredProblems?.length"
+                class="text-sm text-muted-foreground"
+              >
+                {{ text('작성한 문제가 없습니다.', 'No authored problems.') }}
               </div>
               <div v-else class="space-y-3">
                 <div
@@ -418,8 +639,11 @@ async function clearRestriction(scope: RestrictionScope) {
                       {{ problem.visibility }} · {{ formatDateTime(problem.updatedAt) }}
                     </div>
                   </div>
-                  <NuxtLink :to="`/problems/${problem.number}`" class="ui-button ui-button-outline ui-button-size-sm">
-                    보기
+                  <NuxtLink
+                    :to="`/problems/${problem.number}`"
+                    class="ui-button ui-button-outline ui-button-size-sm"
+                  >
+                    {{ text('보기', 'Open') }}
                   </NuxtLink>
                 </div>
               </div>
@@ -428,7 +652,7 @@ async function clearRestriction(scope: RestrictionScope) {
         </section>
 
         <section v-else class="ui-empty">
-          사용자를 선택하세요.
+          {{ text('사용자를 선택하세요.', 'Select a user.') }}
         </section>
       </div>
     </main>
