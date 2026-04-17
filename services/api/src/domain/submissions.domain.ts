@@ -100,8 +100,6 @@ type SubmissionJudgingProgress = {
   estimatedWaitMs: number | null;
 };
 
-const SERVICE_CONNECT_NAMESPACE = 'loj-internal';
-
 @Injectable()
 export class SubmissionsService {
   constructor(
@@ -817,45 +815,34 @@ export class SubmissionsService {
       });
     };
 
-    let lastError: unknown = null;
-    for (const baseUrl of buildServiceConnectBaseUrls(
-      apiConfig.urls.orchestrator,
-    )) {
-      try {
-        const response = await fetch(
-          `${baseUrl}/internal/submissions/${submissionId}/dispatch`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-internal-token': apiConfig.internalServiceToken,
-            },
+    try {
+      const response = await fetch(
+        `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/submissions/${submissionId}/dispatch`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-internal-token': apiConfig.internalServiceToken,
           },
+        },
+      );
+
+      if (!response.ok) {
+        await markDispatchFailure(
+          'Orchestrator dispatch failed before execution.',
         );
-
-        if (!response.ok) {
-          await markDispatchFailure(
-            'Orchestrator dispatch failed before execution.',
-          );
-          throw new BadGatewayException('Failed to dispatch submission.');
-        }
-
-        return;
-      } catch (error) {
-        if (error instanceof BadGatewayException) {
-          throw error;
-        }
-
-        lastError = error;
+        throw new BadGatewayException('Failed to dispatch submission.');
       }
-    }
+    } catch (error) {
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
 
-    await markDispatchFailure(
-      'Orchestrator dispatch failed before execution.',
-    );
-    throw lastError instanceof BadGatewayException
-      ? lastError
-      : new BadGatewayException('Failed to dispatch submission.');
+      await markDispatchFailure(
+        'Orchestrator dispatch failed before execution.',
+      );
+      throw new BadGatewayException('Failed to dispatch submission.');
+    }
   }
 
   private async fetchJudgingProgress(
@@ -873,39 +860,33 @@ export class SubmissionsService {
       return null;
     }
 
-    for (const baseUrl of buildServiceConnectBaseUrls(
-      apiConfig.urls.orchestrator,
-    )) {
-      try {
-        const response = await fetch(
-          `${baseUrl}/internal/submissions/${submissionId}/progress`,
-          {
-            headers: {
-              'Content-Type': 'application/json',
-              'x-internal-token': apiConfig.internalServiceToken,
-            },
+    try {
+      const response = await fetch(
+        `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/submissions/${submissionId}/progress`,
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'x-internal-token': apiConfig.internalServiceToken,
           },
-        );
+        },
+      );
 
-        if (!response.ok) {
-          return status === SubmissionStatus.QUEUED
-            ? buildQueuedProgress(status)
-            : null;
-        }
-
-        const payload = (await response.json()) as {
-          progress?: SubmissionJudgingProgress;
-        };
-
-        return payload.progress ?? null;
-      } catch {
-        continue;
+      if (!response.ok) {
+        return status === SubmissionStatus.QUEUED
+          ? buildQueuedProgress(status)
+          : null;
       }
-    }
 
-    return status === SubmissionStatus.QUEUED
-      ? buildQueuedProgress(status)
-      : null;
+      const payload = (await response.json()) as {
+        progress?: SubmissionJudgingProgress;
+      };
+
+      return payload.progress ?? null;
+    } catch {
+      return status === SubmissionStatus.QUEUED
+        ? buildQueuedProgress(status)
+        : null;
+    }
   }
 
   private async assertCanSubmit(userId: string) {
@@ -1224,26 +1205,6 @@ function buildSubmissionCaptchaPassKey(userId: string) {
 
 function buildSubmissionCreateLockKey(userId: string) {
   return `oj:submission:create:${userId}`;
-}
-
-function buildServiceConnectBaseUrls(baseUrl: string) {
-  const urls = [stripTrailingSlash(baseUrl)];
-
-  try {
-    const parsed = new URL(baseUrl);
-    if (!parsed.hostname.includes('.')) {
-      const fallback = new URL(baseUrl);
-      fallback.hostname = `${parsed.hostname}.${SERVICE_CONNECT_NAMESPACE}`;
-      const fallbackUrl = stripTrailingSlash(fallback.toString());
-      if (!urls.includes(fallbackUrl)) {
-        urls.push(fallbackUrl);
-      }
-    }
-  } catch {
-    return urls;
-  }
-
-  return urls;
 }
 
 function stripTrailingSlash(value: string) {

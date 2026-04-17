@@ -32,13 +32,11 @@ type Judge0SubmissionResult = {
   exit_signal?: number | null;
 };
 
-const SERVICE_CONNECT_NAMESPACE = 'loj-internal';
-
 @Injectable()
 export class Judge0Client {
   async submitBatch(submissions: Judge0SubmissionRequest[]) {
-    const response = await fetchWithServiceConnectFallback(
-      `/submissions/batch?base64_encoded=${orchestratorConfig.judge0.enableBase64}`,
+    const response = await fetch(
+      `${stripTrailingSlash(orchestratorConfig.judge0.baseUrl)}/submissions/batch?base64_encoded=${orchestratorConfig.judge0.enableBase64}`,
       {
         method: 'POST',
         headers: buildHeaders(),
@@ -73,8 +71,8 @@ export class Judge0Client {
         'token,status_id,status,stdout,stderr,compile_output,message,time,memory,exit_code,exit_signal',
     });
 
-    const response = await fetchWithServiceConnectFallback(
-      `/submissions/batch?${params.toString()}`,
+    const response = await fetch(
+      `${stripTrailingSlash(orchestratorConfig.judge0.baseUrl)}/submissions/batch?${params.toString()}`,
       {
         headers: buildHeaders(),
       },
@@ -137,45 +135,6 @@ function buildHeaders(): Record<string, string> {
       ? { 'X-Auth-Token': orchestratorConfig.judge0.authToken }
       : {}),
   };
-}
-
-async function fetchWithServiceConnectFallback(
-  path: string,
-  init?: RequestInit,
-) {
-  let lastError: unknown = null;
-
-  for (const baseUrl of buildServiceConnectBaseUrls(
-    orchestratorConfig.judge0.baseUrl,
-  )) {
-    try {
-      return await fetch(`${baseUrl}${path}`, init);
-    } catch (error) {
-      lastError = error;
-    }
-  }
-
-  throw lastError ?? new Error('Judge0 request failed.');
-}
-
-function buildServiceConnectBaseUrls(baseUrl: string) {
-  const urls = [stripTrailingSlash(baseUrl)];
-
-  try {
-    const parsed = new URL(baseUrl);
-    if (!parsed.hostname.includes('.')) {
-      const fallback = new URL(baseUrl);
-      fallback.hostname = `${parsed.hostname}.${SERVICE_CONNECT_NAMESPACE}`;
-      const fallbackUrl = stripTrailingSlash(fallback.toString());
-      if (!urls.includes(fallbackUrl)) {
-        urls.push(fallbackUrl);
-      }
-    }
-  } catch {
-    return urls;
-  }
-
-  return urls;
 }
 
 function stripTrailingSlash(value: string) {
