@@ -61,6 +61,13 @@ export class RankingsService {
         FROM public_solved
         GROUP BY public_solved."userId"
       ),
+      latest_submissions AS (
+        SELECT
+          s."userId",
+          MAX(s."submittedAt") AS "latestSubmissionAt"
+        FROM "Submission" s
+        GROUP BY s."userId"
+      ),
       scored_solved AS (
         SELECT DISTINCT
           s."userId",
@@ -100,23 +107,6 @@ export class RankingsService {
           COUNT(*) FILTER (WHERE ranked."problemRank" <= ${RANKED_PROBLEM_LIMIT})::int AS "scoredProblemCount"
         FROM ranked
         GROUP BY ranked."userId"
-      ),
-      highest_difficulties AS (
-        SELECT
-          scored_solved."userId",
-          MAX(scored_solved."difficulty")::int AS "highestSolvedDifficulty"
-        FROM scored_solved
-        GROUP BY scored_solved."userId"
-      ),
-      highest_tier_counts AS (
-        SELECT
-          scored_solved."userId",
-          COUNT(*)::int AS "highestTierSolvedCount"
-        FROM scored_solved
-        INNER JOIN highest_difficulties
-          ON highest_difficulties."userId" = scored_solved."userId"
-         AND highest_difficulties."highestSolvedDifficulty" = scored_solved."difficulty"
-        GROUP BY scored_solved."userId"
       )
       SELECT
         u."handle",
@@ -129,15 +119,14 @@ export class RankingsService {
         COALESCE(scores."scoredProblemCount", 0)::int AS "scoredProblemCount"
       FROM "User" u
       LEFT JOIN public_solved_counts ON public_solved_counts."userId" = u."id"
+      LEFT JOIN latest_submissions ON latest_submissions."userId" = u."id"
       LEFT JOIN scores ON scores."userId" = u."id"
-      LEFT JOIN highest_difficulties ON highest_difficulties."userId" = u."id"
-      LEFT JOIN highest_tier_counts ON highest_tier_counts."userId" = u."id"
       WHERE u."role" NOT IN ('ADMIN', 'MODERATOR')
       ORDER BY
         COALESCE(scores."score", 0) DESC,
         COALESCE(public_solved_counts."solvedCount", 0) DESC,
-        COALESCE(highest_difficulties."highestSolvedDifficulty", -1) DESC,
-        COALESCE(highest_tier_counts."highestTierSolvedCount", 0) DESC,
+        latest_submissions."latestSubmissionAt" ASC NULLS LAST,
+        u."createdAt" ASC,
         u."handle" ASC
     `);
 
