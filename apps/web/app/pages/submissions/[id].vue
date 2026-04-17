@@ -18,7 +18,7 @@ await fetchMe()
 
 const submissionId = computed(() => String(route.params.id ?? ''))
 
-const { data } = await useAsyncData(
+const { data, refresh } = await useAsyncData(
   () => `submission-detail-${submissionId.value}`,
   () => useApi<any>(`/submissions/${submissionId.value}`),
   {
@@ -29,11 +29,45 @@ const { data } = await useAsyncData(
 const submission = computed(() => data.value?.submission ?? null)
 const canViewSource = computed(() => typeof submission.value?.sourceCode === 'string')
 const testcaseResults = computed(() => submission.value?.testcaseResults ?? [])
+const judgingProgress = computed(() => submission.value?.judgingProgress ?? null)
+const isSubmissionPending = computed(() =>
+  ['QUEUED', 'RUNNING', 'PENDING'].includes(submission.value?.status || submission.value?.verdict || ''),
+)
+const judgingProgressPercent = computed(() =>
+  Math.max(0, Math.min(100, Number(judgingProgress.value?.percent ?? 0))),
+)
 const sourceLineCount = computed(() =>
   canViewSource.value
     ? Math.max(1, String(submission.value?.sourceCode ?? '').split(/\r\n|\r|\n/).length)
     : 0,
 )
+
+let refreshTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleRefresh() {
+  if (refreshTimer) {
+    clearTimeout(refreshTimer)
+  }
+
+  if (!isSubmissionPending.value) {
+    return
+  }
+
+  refreshTimer = setTimeout(async () => {
+    await refresh()
+    scheduleRefresh()
+  }, 1500)
+}
+
+watch(isSubmissionPending, () => {
+  scheduleRefresh()
+}, { immediate: true })
+
+onBeforeUnmount(() => {
+  if (refreshTimer) {
+    clearTimeout(refreshTimer)
+  }
+})
 </script>
 
 <template>
@@ -127,6 +161,48 @@ const sourceLineCount = computed(() =>
             <div class="ui-card-title text-xl font-mono">
               {{ submission.memoryKb ? `${Math.round(submission.memoryKb / 1024)}MB` : '-' }}
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="judgingProgress && isSubmissionPending" class="ui-card">
+        <div class="ui-card-header pb-2">
+          <div class="ui-card-title text-lg">{{ text('채점 진행 상황', 'Judging progress') }}</div>
+        </div>
+        <div class="ui-card-content space-y-3">
+          <div class="flex items-center justify-between gap-3 text-sm">
+            <span class="font-medium">
+              {{ getVerdictLabel(submission.status, submission.verdict) }}
+            </span>
+            <span class="font-mono text-muted-foreground">
+              {{ judgingProgressPercent }}%
+            </span>
+          </div>
+          <div class="h-2 overflow-hidden rounded-full bg-muted">
+            <div
+              class="h-full bg-primary transition-all duration-300"
+              :style="{ width: `${judgingProgressPercent}%` }"
+            />
+          </div>
+          <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+            <span v-if="judgingProgress.totalCases > 0">
+              {{
+                text('완료 {completed} / {total}', 'Completed {completed} / {total}', {
+                  completed: judgingProgress.completedCases,
+                  total: judgingProgress.totalCases,
+                })
+              }}
+            </span>
+            <span v-if="judgingProgress.currentCase">
+              {{
+                text('현재 케이스 {caseIndex}', 'Current case {caseIndex}', {
+                  caseIndex: judgingProgress.currentCase,
+                })
+              }}
+            </span>
+            <span v-if="judgingProgress.queueDepth && judgingProgress.state === 'QUEUED'">
+              {{ text('현재 대기열 {count}건', '{count} jobs in queue', { count: judgingProgress.queueDepth }) }}
+            </span>
           </div>
         </div>
       </section>

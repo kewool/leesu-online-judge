@@ -47,6 +47,51 @@ const captchaRequired = ref(false)
 const captchaSiteKey = ref('')
 const captchaToken = ref('')
 const turnstileWidget = ref<InstanceType<typeof TurnstileWidget> | null>(null)
+const isResultPending = computed(() =>
+  ['QUEUED', 'RUNNING', 'PENDING'].includes(result.value?.status || result.value?.verdict || ''),
+)
+const judgingProgress = computed(() => result.value?.judgingProgress ?? null)
+const judgingProgressPercent = computed(() =>
+  Math.max(0, Math.min(100, Number(judgingProgress.value?.percent ?? 0))),
+)
+const judgingProgressLabel = computed(() => {
+  if (!judgingProgress.value) {
+    return ''
+  }
+
+  if (judgingProgress.value.state === 'QUEUED') {
+    return text('대기 중', 'Queued')
+  }
+
+  if (judgingProgress.value.state === 'RUNNING') {
+    return text('채점 중', 'Running')
+  }
+
+  return getVerdictLabel(result.value?.status, result.value?.verdict)
+})
+const judgingProgressMeta = computed(() => {
+  if (!judgingProgress.value) {
+    return ''
+  }
+
+  const completed = Number(judgingProgress.value.completedCases ?? 0)
+  const total = Number(judgingProgress.value.totalCases ?? 0)
+
+  if (total > 0) {
+    return text('완료 {completed} / {total}', 'Completed {completed} / {total}', {
+      completed,
+      total,
+    })
+  }
+
+  if (judgingProgress.value.queueDepth) {
+    return text('현재 대기열 {count}건', '{count} jobs in queue', {
+      count: judgingProgress.value.queueDepth,
+    })
+  }
+
+  return ''
+})
 
 const editorLineCount = computed(() =>
   Math.max(1, sourceCode.value.split(/\r\n|\r|\n/).length),
@@ -82,13 +127,15 @@ async function pollSubmission(id: string) {
   for (let index = 0; index < 20; index += 1) {
     const detail = await useApi<any>(`/submissions/${id}`)
     const submission = detail.submission
-    if (!['PENDING', 'RUNNING', 'QUEUED'].includes(submission.verdict)) {
+    result.value = submission
+    if (!['PENDING', 'RUNNING', 'QUEUED'].includes(submission.status || submission.verdict)) {
       return submission
     }
     await new Promise((resolve) => setTimeout(resolve, 1500))
   }
 
   const detail = await useApi<any>(`/submissions/${id}`)
+  result.value = detail.submission
   return detail.submission
 }
 
@@ -113,6 +160,7 @@ async function submitCode() {
     captchaRequired.value = false
     captchaSiteKey.value = ''
     captchaToken.value = ''
+    result.value = response.submission
     result.value = await pollSubmission(response.submission.id)
   } catch (error: any) {
     const code = error?.data?.code
@@ -271,6 +319,42 @@ async function submitCode() {
               </div>
             </div>
             <div class="ui-card-content">
+              <div v-if="judgingProgress && isResultPending" class="mb-4 space-y-3">
+                <div class="flex items-center justify-between gap-3 text-sm">
+                  <span class="font-medium">
+                    {{ judgingProgressLabel }}
+                  </span>
+                  <span class="font-mono text-muted-foreground">
+                    {{ judgingProgressPercent }}%
+                  </span>
+                </div>
+                <div class="h-2 overflow-hidden rounded-full bg-muted">
+                  <div
+                    class="h-full bg-primary transition-all duration-300"
+                    :style="{ width: `${judgingProgressPercent}%` }"
+                  />
+                </div>
+                <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                  <span v-if="judgingProgressMeta">{{ judgingProgressMeta }}</span>
+                  <span v-if="judgingProgress.currentCase">
+                    {{
+                      text('현재 케이스 {caseIndex}', 'Current case {caseIndex}', {
+                        caseIndex: judgingProgress.currentCase,
+                      })
+                    }}
+                  </span>
+                  <span
+                    v-if="judgingProgress.estimatedWaitMs && judgingProgress.state === 'QUEUED'"
+                  >
+                    {{
+                      text('예상 대기 약 {seconds}초', 'About {seconds}s wait', {
+                        seconds: Math.max(1, Math.round(judgingProgress.estimatedWaitMs / 1000)),
+                      })
+                    }}
+                  </span>
+                </div>
+              </div>
+
               <div class="flex flex-wrap gap-4 text-sm">
                 <div>
                   <span class="text-muted-foreground">{{ text('언어:', 'Language:') }}</span>

@@ -20,6 +20,7 @@ type GlobalRankingRow = {
   countryCode: string | null;
   score: number;
   scoredProblemCount: number;
+  rank: number;
 };
 
 type DuelRankingRow = {
@@ -31,6 +32,7 @@ type DuelRankingRow = {
   duelLosses: number;
   duelDraws: number;
   countryCode: string | null;
+  rank: number;
 };
 
 @Injectable()
@@ -43,7 +45,8 @@ export class RankingsService {
     const search = query.search?.trim().toLowerCase();
     const currentHandle = query.currentHandle?.trim();
     const problemScoreCase = buildProblemScoreCase('p."difficulty"');
-    const items = await this.prisma.$queryRaw<GlobalRankingRow[]>(Prisma.sql`
+    const searchFilter = buildRankingSearchFilter('ranked_users', search);
+    const rankingCte = Prisma.sql`
       WITH public_solved AS (
         SELECT DISTINCT
           s."userId",
@@ -110,57 +113,106 @@ export class RankingsService {
           COUNT(*) FILTER (WHERE ranked."problemRank" <= ${RANKED_PROBLEM_LIMIT})::int AS "scoredProblemCount"
         FROM ranked
         GROUP BY ranked."userId"
+      ),
+      ranked_users AS (
+        SELECT
+          u."handle",
+          u."displayName",
+          u."avatarKey",
+          u."rating",
+          COALESCE(public_solved_counts."solvedCount", 0)::int AS "solvedCount",
+          u."countryCode",
+          COALESCE(scores."score", 0)::int AS "score",
+          COALESCE(scores."scoredProblemCount", 0)::int AS "scoredProblemCount",
+          ROW_NUMBER() OVER (
+            ORDER BY
+              COALESCE(scores."score", 0) DESC,
+              COALESCE(public_solved_counts."solvedCount", 0) DESC,
+              latest_submissions."latestSubmissionAt" ASC NULLS LAST,
+              u."createdAt" ASC,
+              u."handle" ASC
+          )::int AS "rank"
+        FROM "User" u
+        LEFT JOIN public_solved_counts ON public_solved_counts."userId" = u."id"
+        LEFT JOIN latest_submissions ON latest_submissions."userId" = u."id"
+        LEFT JOIN scores ON scores."userId" = u."id"
+        WHERE u."role" NOT IN ('ADMIN', 'MODERATOR')
+          AND u."excludeFromRanking" = false
       )
-      SELECT
-        u."handle",
-        u."displayName",
-        u."avatarKey",
-        u."rating",
-        COALESCE(public_solved_counts."solvedCount", 0)::int AS "solvedCount",
-        u."countryCode",
-        COALESCE(scores."score", 0)::int AS "score",
-        COALESCE(scores."scoredProblemCount", 0)::int AS "scoredProblemCount"
-      FROM "User" u
-      LEFT JOIN public_solved_counts ON public_solved_counts."userId" = u."id"
-      LEFT JOIN latest_submissions ON latest_submissions."userId" = u."id"
-      LEFT JOIN scores ON scores."userId" = u."id"
-      WHERE u."role" NOT IN ('ADMIN', 'MODERATOR')
-        AND u."excludeFromRanking" = false
-      ORDER BY
-        COALESCE(scores."score", 0) DESC,
-        COALESCE(public_solved_counts."solvedCount", 0) DESC,
-        latest_submissions."latestSubmissionAt" ASC NULLS LAST,
-        u."createdAt" ASC,
-        u."handle" ASC
-    `);
+    `;
 
-    const rankedItems = items.map((item, index) => ({
-        ...item,
-        avatarUrl: buildAvatarUrl(item.handle, item.avatarKey),
-        userTier: getUserTier(item.score),
-        rank: index + 1,
-      }));
+    const itemsPromise = this.prisma.$queryRaw<GlobalRankingRow[]>(Prisma.sql`
+        ${rankingCte}
+        SELECT
+          ranked_users."handle",
+          ranked_users."displayName",
+          ranked_users."avatarKey",
+          ranked_users."rating",
+          ranked_users."solvedCount",
+          ranked_users."countryCode",
+          ranked_users."score",
+          ranked_users."scoredProblemCount",
+          ranked_users."rank"
+        FROM ranked_users
+        WHERE 1 = 1
+          ${searchFilter}
+        ORDER BY ranked_users."rank" ASC
+        OFFSET ${(page - 1) * pageSize}
+        LIMIT ${pageSize}
+      `);
+    const totalPromise = this.prisma.$queryRaw<Array<{ total: number }>>(Prisma.sql`
+        ${rankingCte}
+        SELECT COUNT(*)::int AS "total"
+        FROM ranked_users
+        WHERE 1 = 1
+          ${searchFilter}
+      `);
+    const currentPromise = currentHandle
+      ? this.prisma.$queryRaw<GlobalRankingRow[]>(Prisma.sql`
+            ${rankingCte}
+            SELECT
+              ranked_users."handle",
+              ranked_users."displayName",
+              ranked_users."avatarKey",
+              ranked_users."rating",
+              ranked_users."solvedCount",
+              ranked_users."countryCode",
+              ranked_users."score",
+              ranked_users."scoredProblemCount",
+              ranked_users."rank"
+            FROM ranked_users
+            WHERE ranked_users."handle" = ${currentHandle}
+            LIMIT 1
+          `)
+      : Promise.resolve([] as GlobalRankingRow[]);
 
-    const filteredItems = search
-      ? rankedItems.filter((item) => {
-          const displayName = item.displayName.toLowerCase();
-          const handle = item.handle.toLowerCase();
-          return displayName.includes(search) || handle.includes(search);
-        })
-      : rankedItems;
+    const [items, totalRows, currentRows] = await Promise.all([
+      itemsPromise,
+      totalPromise,
+      currentPromise,
+    ]);
 
-    const start = (page - 1) * pageSize;
+    const rankedItems = items.map((item: GlobalRankingRow) => ({
+      ...item,
+      avatarUrl: buildAvatarUrl(item.handle, item.avatarKey),
+      userTier: getUserTier(item.score),
+    }));
+    const current = currentRows[0]
+      ? {
+          ...currentRows[0],
+          avatarUrl: buildAvatarUrl(currentRows[0].handle, currentRows[0].avatarKey),
+          userTier: getUserTier(currentRows[0].score),
+        }
+      : null;
 
     return {
-      items: filteredItems.slice(start, start + pageSize),
+      items: rankedItems,
       pagination: {
         page,
         pageSize,
-        total: filteredItems.length,
+        total: totalRows[0]?.total ?? 0,
       },
-      current: currentHandle
-        ? rankedItems.find((item) => item.handle === currentHandle) ?? null
-        : null,
+      current,
     };
   }
 
@@ -248,8 +300,8 @@ export class RankingsService {
     const pageSize = Math.min(100, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim().toLowerCase();
     const currentHandle = query.currentHandle?.trim();
-
-    const items = await this.prisma.$queryRaw<DuelRankingRow[]>(Prisma.sql`
+    const searchFilter = buildRankingSearchFilter('ranked_users', search);
+    const rankingCte = Prisma.sql`
       WITH solved AS (
         SELECT DISTINCT
           s."userId",
@@ -279,56 +331,105 @@ export class RankingsService {
           ON highest_difficulties."userId" = solved."userId"
          AND highest_difficulties."highestSolvedDifficulty" = solved."difficulty"
         GROUP BY solved."userId"
+      ),
+      ranked_users AS (
+        SELECT
+          u."handle",
+          u."displayName",
+          u."avatarKey",
+          u."duelRating",
+          u."duelWins",
+          u."duelLosses",
+          u."duelDraws",
+          u."countryCode",
+          ROW_NUMBER() OVER (
+            ORDER BY
+              u."duelRating" DESC,
+              u."duelWins" DESC,
+              COALESCE(highest_difficulties."highestSolvedDifficulty", -1) DESC,
+              COALESCE(highest_tier_counts."highestTierSolvedCount", 0) DESC,
+              u."handle" ASC
+          )::int AS "rank"
+        FROM "User" u
+        LEFT JOIN highest_difficulties ON highest_difficulties."userId" = u."id"
+        LEFT JOIN highest_tier_counts ON highest_tier_counts."userId" = u."id"
+        WHERE u."role" = 'USER'
+          AND u."excludeFromRanking" = false
       )
-      SELECT
-        u."handle",
-        u."displayName",
-        u."avatarKey",
-        u."duelRating",
-        u."duelWins",
-        u."duelLosses",
-        u."duelDraws",
-        u."countryCode"
-      FROM "User" u
-      LEFT JOIN highest_difficulties ON highest_difficulties."userId" = u."id"
-      LEFT JOIN highest_tier_counts ON highest_tier_counts."userId" = u."id"
-      WHERE u."role" = 'USER'
-        AND u."excludeFromRanking" = false
-      ORDER BY
-        u."duelRating" DESC,
-        u."duelWins" DESC,
-        COALESCE(highest_difficulties."highestSolvedDifficulty", -1) DESC,
-        COALESCE(highest_tier_counts."highestTierSolvedCount", 0) DESC,
-        u."handle" ASC
-    `);
+    `;
 
-    const rankedItems = items.map((item, index) => ({
-        ...item,
-        avatarUrl: buildAvatarUrl(item.handle, item.avatarKey),
-        duelTier: getDuelTier(item.duelRating),
-        rank: index + 1,
-      }));
+    const itemsPromise = this.prisma.$queryRaw<DuelRankingRow[]>(Prisma.sql`
+        ${rankingCte}
+        SELECT
+          ranked_users."handle",
+          ranked_users."displayName",
+          ranked_users."avatarKey",
+          ranked_users."duelRating",
+          ranked_users."duelWins",
+          ranked_users."duelLosses",
+          ranked_users."duelDraws",
+          ranked_users."countryCode",
+          ranked_users."rank"
+        FROM ranked_users
+        WHERE 1 = 1
+          ${searchFilter}
+        ORDER BY ranked_users."rank" ASC
+        OFFSET ${(page - 1) * pageSize}
+        LIMIT ${pageSize}
+      `);
+    const totalPromise = this.prisma.$queryRaw<Array<{ total: number }>>(Prisma.sql`
+        ${rankingCte}
+        SELECT COUNT(*)::int AS "total"
+        FROM ranked_users
+        WHERE 1 = 1
+          ${searchFilter}
+      `);
+    const currentPromise = currentHandle
+      ? this.prisma.$queryRaw<DuelRankingRow[]>(Prisma.sql`
+            ${rankingCte}
+            SELECT
+              ranked_users."handle",
+              ranked_users."displayName",
+              ranked_users."avatarKey",
+              ranked_users."duelRating",
+              ranked_users."duelWins",
+              ranked_users."duelLosses",
+              ranked_users."duelDraws",
+              ranked_users."countryCode",
+              ranked_users."rank"
+            FROM ranked_users
+            WHERE ranked_users."handle" = ${currentHandle}
+            LIMIT 1
+          `)
+      : Promise.resolve([] as DuelRankingRow[]);
 
-    const filteredItems = search
-      ? rankedItems.filter((item) => {
-          const displayName = item.displayName.toLowerCase();
-          const handle = item.handle.toLowerCase();
-          return displayName.includes(search) || handle.includes(search);
-        })
-      : rankedItems;
+    const [items, totalRows, currentRows] = await Promise.all([
+      itemsPromise,
+      totalPromise,
+      currentPromise,
+    ]);
 
-    const start = (page - 1) * pageSize;
+    const rankedItems = items.map((item: DuelRankingRow) => ({
+      ...item,
+      avatarUrl: buildAvatarUrl(item.handle, item.avatarKey),
+      duelTier: getDuelTier(item.duelRating),
+    }));
+    const current = currentRows[0]
+      ? {
+          ...currentRows[0],
+          avatarUrl: buildAvatarUrl(currentRows[0].handle, currentRows[0].avatarKey),
+          duelTier: getDuelTier(currentRows[0].duelRating),
+        }
+      : null;
 
     return {
-      items: filteredItems.slice(start, start + pageSize),
+      items: rankedItems,
       pagination: {
         page,
         pageSize,
-        total: filteredItems.length,
+        total: totalRows[0]?.total ?? 0,
       },
-      current: currentHandle
-        ? rankedItems.find((item) => item.handle === currentHandle) ?? null
-        : null,
+      current,
     };
   }
 }
@@ -366,4 +467,18 @@ function buildAvatarUrl(handle: string, avatarKey: string | null) {
 
   const baseUrl = apiConfig.urls.api.replace(/\/$/, '');
   return `${baseUrl}/users/profile/${handle}/avatar?v=${encodeURIComponent(avatarKey)}`;
+}
+
+function buildRankingSearchFilter(alias: string, search: string | undefined) {
+  if (!search) {
+    return Prisma.empty;
+  }
+
+  const keyword = `%${search}%`;
+  return Prisma.sql`
+    AND (
+      LOWER(${Prisma.raw(`"${alias}"."displayName"`)}) LIKE ${keyword}
+      OR LOWER(${Prisma.raw(`"${alias}"."handle"`)}) LIKE ${keyword}
+    )
+  `;
 }

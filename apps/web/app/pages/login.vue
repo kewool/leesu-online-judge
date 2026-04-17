@@ -13,6 +13,7 @@ if (user.value) {
 const form = reactive({
   handleOrEmail: '',
   password: '',
+  rememberMe: false,
 })
 
 const isLoading = ref(false)
@@ -26,7 +27,10 @@ async function handleSubmit() {
     await login(form)
     await navigateTo('/')
   } catch {
-    error.value = text('아이디 또는 이메일, 비밀번호를 확인해 주세요.', 'Check your ID or email and password.')
+    error.value = text(
+      '아이디 또는 이메일과 비밀번호를 확인해 주세요.',
+      'Check your ID or email and password.',
+    )
   } finally {
     isLoading.value = false
   }
@@ -40,7 +44,9 @@ async function handleSubmit() {
       <div class="ui-card w-full max-w-md">
         <div class="ui-card-header space-y-1">
           <div class="ui-card-title text-2xl">{{ text('로그인', 'Log in') }}</div>
-          <div class="ui-card-description">{{ text('계정에 로그인하세요', 'Sign in to your account') }}</div>
+          <div class="ui-card-description">
+            {{ text('계정에 로그인하세요', 'Sign in to your account') }}
+          </div>
         </div>
         <form @submit.prevent="handleSubmit">
           <div class="ui-card-content space-y-4">
@@ -49,7 +55,9 @@ async function handleSubmit() {
             </div>
 
             <div class="space-y-2">
-              <label for="handleOrEmail" class="text-sm font-medium">{{ text('아이디 또는 이메일', 'ID or email') }}</label>
+              <label for="handleOrEmail" class="text-sm font-medium">
+                {{ text('아이디 또는 이메일', 'ID or email') }}
+              </label>
               <input
                 id="handleOrEmail"
                 v-model="form.handleOrEmail"
@@ -61,7 +69,9 @@ async function handleSubmit() {
             </div>
 
             <div class="space-y-2">
-              <label for="password" class="text-sm font-medium">{{ text('비밀번호', 'Password') }}</label>
+              <label for="password" class="text-sm font-medium">
+                {{ text('비밀번호', 'Password') }}
+              </label>
               <input
                 id="password"
                 v-model="form.password"
@@ -71,10 +81,23 @@ async function handleSubmit() {
                 required
               />
             </div>
+
+            <label class="flex items-center gap-2 text-sm text-muted-foreground">
+              <input
+                v-model="form.rememberMe"
+                type="checkbox"
+                class="h-4 w-4"
+              />
+              {{ text('로그인 유지', 'Keep me signed in') }}
+            </label>
           </div>
 
           <div class="ui-card-footer flex-col gap-4 pt-4">
-            <button type="submit" class="ui-button ui-button-default ui-button-size-default w-full" :disabled="isLoading">
+            <button
+              type="submit"
+              class="ui-button ui-button-default ui-button-size-default w-full"
+              :disabled="isLoading"
+            >
               {{ isLoading ? text('로그인 중...', 'Signing in...') : text('로그인', 'Log in') }}
             </button>
             <p class="text-center text-sm text-muted-foreground">

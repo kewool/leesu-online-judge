@@ -58,6 +58,7 @@ export function useSession() {
   const user = useState<SessionUser | null>('session-user', () => null)
   const loading = useState<boolean>('session-loading', () => false)
   const refreshing = useState<boolean>('session-refreshing', () => false)
+  const loaded = useState<boolean>('session-loaded', () => false)
   const { setLocale } = useLocale()
 
   async function refreshSession() {
@@ -74,11 +75,13 @@ export function useSession() {
         }),
       )
       user.value = response._data.user
+      loaded.value = true
       setLocale(response._data.user.locale)
       return true
     } catch (error: any) {
       if (!isTransientSessionError(error)) {
         user.value = null
+        loaded.value = true
       }
       return false
     } finally {
@@ -86,37 +89,56 @@ export function useSession() {
     }
   }
 
-  async function fetchMe() {
-    if (loading.value) return
+  async function fetchMe(options?: { force?: boolean }) {
+    if (!options?.force && loaded.value) {
+      return user.value
+    }
+
+    if (loading.value) {
+      while (loading.value) {
+        await delay(25)
+      }
+      return user.value
+    }
+
     loading.value = true
     try {
       const response = await retrySessionRequest(() =>
         useApi<{ user: SessionUser }>('/auth/me'),
       )
       user.value = response.user
+      loaded.value = true
       setLocale(response.user.locale)
     } catch (error: any) {
       if (error?.response?.status === 401) {
         const refreshed = await refreshSession()
         if (refreshed) {
-          return
+          return user.value
         }
       }
 
       if (!isTransientSessionError(error)) {
         user.value = null
+        loaded.value = true
       }
     } finally {
       loading.value = false
     }
+
+    return user.value
   }
 
-  async function login(payload: { handleOrEmail: string; password: string }) {
+  async function login(payload: {
+    handleOrEmail: string
+    password: string
+    rememberMe?: boolean
+  }) {
     const response = await useApiWithForwardedCookies<{ user: SessionUser }>('/auth/login', {
       method: 'POST',
       body: payload,
     })
     user.value = response.user
+    loaded.value = true
     setLocale(response.user.locale)
     return response
   }
@@ -133,6 +155,7 @@ export function useSession() {
       body: payload,
     })
     user.value = response.user
+    loaded.value = true
     setLocale(response.user.locale)
     return response
   }
@@ -140,6 +163,7 @@ export function useSession() {
   async function logout() {
     await useApiWithForwardedCookies('/auth/logout', { method: 'POST' })
     user.value = null
+    loaded.value = true
     await navigateTo('/login')
   }
 
@@ -147,6 +171,7 @@ export function useSession() {
     user,
     loading,
     refreshing,
+    loaded,
     fetchMe,
     refreshSession,
     login,

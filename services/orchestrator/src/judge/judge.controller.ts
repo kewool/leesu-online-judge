@@ -1,4 +1,4 @@
-import { Controller, Param, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { InternalGuard } from '../common/internal.guard';
 import { JudgeService } from './judge.service';
 
@@ -15,5 +15,10 @@ export class JudgeController {
   @Post('rejudge/:taskId')
   async rejudge(@Param('taskId') taskId: string) {
     return this.judgeService.enqueueRejudge(taskId);
+  }
+
+  @Get('submissions/:submissionId/progress')
+  async progress(@Param('submissionId') submissionId: string) {
+    return this.judgeService.getSubmissionProgress(submissionId);
   }
 }

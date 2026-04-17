@@ -318,7 +318,8 @@ npm run deploy:ecs -- --tag <image-tag>
 ### 현재 배포 방식의 성격
 
 - 현재 `deploy:ecs`는 ECS 롤링 배포다
-- CodeDeploy 기반의 정식 ECS 블루그린은 아직 아님
+- CodeDeploy 기반은 아니지만, `api` / `web`는 ALB 대상 그룹 전환 방식의 블루그린 스크립트를 지원함
+- 문서: [aws-ecs-blue-green.md](./aws-ecs-blue-green.md)
 
 ## 운영 메모
 

@@ -56,6 +56,7 @@ import {
 } from '../common/restrictions';
 import { StorageService } from '../common/storage.service';
 import type { Response } from 'express';
+import { buildProblemScoreCase } from './scoring';
 
 class UpdateProfileDto {
   @IsOptional()
@@ -224,6 +225,7 @@ export class UsersService {
     }
 
     const canViewPrivate = canViewPrivateUserActivity(user.id, viewer);
+    const problemScoreCase = buildProblemScoreCase('p."difficulty"');
     const submissionWhere: Prisma.SubmissionWhereInput = {
       userId: user.id,
       kind: SubmissionKind.NORMAL,
@@ -241,7 +243,16 @@ export class UsersService {
       verdict: SubmissionVerdict.ACCEPTED,
     };
 
-    const [verdictGroups, languageGroups, contributionRows, total, distinctSolved, distinctAttempted, latestSubmission] = await Promise.all([
+    const [
+      verdictGroups,
+      languageGroups,
+      contributionRows,
+      total,
+      distinctSolved,
+      distinctAttempted,
+      latestSubmission,
+      topTags,
+    ] = await Promise.all([
       this.prisma.submission.groupBy({
         by: ['verdict'],
         where: submissionWhere,
@@ -301,6 +312,44 @@ export class UsersService {
           submittedAt: true,
         },
       }),
+      this.prisma.$queryRaw<
+        Array<{
+          slug: string;
+          name: string;
+          color: string;
+          score: number | bigint;
+          solvedCount: number | bigint;
+        }>
+      >(Prisma.sql`
+        WITH solved AS (
+          SELECT DISTINCT
+            s."problemId"
+          FROM "Submission" s
+          INNER JOIN "Problem" p ON p."id" = s."problemId"
+          WHERE s."userId" = ${user.id}
+            AND s."verdict" = 'ACCEPTED'
+            AND s."kind" = 'NORMAL'
+            AND p."difficulty" IS NOT NULL
+            ${
+              canViewPrivate
+                ? Prisma.empty
+                : Prisma.sql`AND p."visibility" = 'PUBLIC'`
+            }
+        )
+        SELECT
+          t."slug",
+          t."name",
+          t."color",
+          COUNT(*)::int AS "solvedCount",
+          COALESCE(SUM(${problemScoreCase}), 0)::int AS "score"
+        FROM solved
+        INNER JOIN "Problem" p ON p."id" = solved."problemId"
+        INNER JOIN "ProblemTagOnProblem" ptp ON ptp."problemId" = p."id"
+        INNER JOIN "ProblemTag" t ON t."id" = ptp."tagId"
+        GROUP BY t."slug", t."name", t."color"
+        ORDER BY "score" DESC, "solvedCount" DESC, t."name" ASC
+        LIMIT 10
+      `),
     ]);
 
     const verdictCounts = new Map(
@@ -356,6 +405,13 @@ export class UsersService {
         acceptanceRate,
         latestSubmissionAt: latestSubmission?.submittedAt ?? null,
         languages,
+        topTags: topTags.map((entry) => ({
+          slug: entry.slug,
+          name: entry.name,
+          color: entry.color,
+          score: Number(entry.score),
+          solvedCount: Number(entry.solvedCount),
+        })),
         contributions: contributionRows.map((row) => ({
           date: new Date(row.date).toISOString().split('T')[0],
           count: Number(row.count),

@@ -110,10 +110,12 @@ const submissionStats = computed(
       acceptanceRate: 0,
       latestSubmissionAt: null,
       languages: [],
+      topTags: [],
       contributions: [],
     },
 )
 
+const topTagScores = computed(() => submissionStats.value.topTags?.slice(0, 10) ?? [])
 const topLanguages = computed(() => submissionStats.value.languages?.slice(0, 6) ?? [])
 const solvedProblems = computed(() => profileBundle.data.value?.solved?.items ?? [])
 const attemptedProblems = computed(() => profileBundle.data.value?.attempted?.items ?? [])
@@ -221,6 +223,25 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
       <div class="mb-8">
         <ContributionGraph :contributions="submissionStats.contributions" />
       </div>
+
+      <section class="ui-card mb-8">
+        <div class="ui-card-header pb-2">
+          <div class="ui-card-title text-base">
+            {{ text('상위 10개 태그 점수', 'Top 10 tag scores') }}
+          </div>
+          <div class="ui-card-description">
+            {{
+              text(
+                '가장 높은 태그 점수를 10각형 그래프로 보여줍니다.',
+                'Shows the strongest tag scores in a 10-axis radar chart.',
+              )
+            }}
+          </div>
+        </div>
+        <div class="ui-card-content">
+          <ProfileTagRadarChart :items="topTagScores" />
+        </div>
+      </section>
 
       <div class="mb-8 grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-6">
         <div class="ui-card">

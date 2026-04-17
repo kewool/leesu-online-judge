@@ -18,6 +18,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Prisma, UserRole } from '@prisma/client';
 import { compare, hash } from 'bcryptjs';
 import {
+  IsBoolean,
   IsEmail,
   IsIn,
   IsOptional,
@@ -67,6 +68,10 @@ class LoginDto {
 
   @IsString()
   password!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  rememberMe?: boolean;
 }
 
 type AuthResponse = {
@@ -104,6 +109,7 @@ export class AuthService {
     payload: AuthResponse;
     accessToken: string;
     refreshToken: string;
+    rememberMe: boolean;
   }> {
     await this.assertPublicAuthRateLimit(
       'register',
@@ -158,6 +164,7 @@ export class AuthService {
         user: serializeUser(user),
       },
       ...tokens,
+      rememberMe: true,
     };
   }
 
@@ -168,6 +175,7 @@ export class AuthService {
     payload: AuthResponse;
     accessToken: string;
     refreshToken: string;
+    rememberMe: boolean;
   }> {
     const handleOrEmail = dto.handleOrEmail.trim();
     const normalizedIdentifier = handleOrEmail.toLowerCase();
@@ -205,12 +213,19 @@ export class AuthService {
       data: { lastActiveAt: new Date() },
     });
 
-    const tokens = await this.issueTokens(user.id, user.handle, user.role);
+    const rememberMe = dto.rememberMe ?? false;
+    const tokens = await this.issueTokens(
+      user.id,
+      user.handle,
+      user.role,
+      rememberMe,
+    );
     return {
       payload: {
         user: serializeUser(user),
       },
       ...tokens,
+      rememberMe,
     };
   }
 
@@ -221,6 +236,7 @@ export class AuthService {
     payload: AuthResponse;
     accessToken: string;
     refreshToken: string;
+    rememberMe: boolean;
   }> {
     await this.assertPublicAuthRateLimit(
       'refresh',
@@ -236,6 +252,7 @@ export class AuthService {
     const refreshPayload = await this.jwtService.verifyAsync<{
       sub: string;
       type: 'refresh';
+      rememberMe?: boolean;
     }>(rawRefreshToken, {
       secret: apiConfig.jwt.refreshSecret,
     });
@@ -287,12 +304,18 @@ export class AuthService {
       return currentUser;
     });
 
-    const tokens = await this.issueTokens(user.id, user.handle, user.role);
+    const tokens = await this.issueTokens(
+      user.id,
+      user.handle,
+      user.role,
+      refreshPayload.rememberMe ?? true,
+    );
     return {
       payload: {
         user: serializeUser(user),
       },
       ...tokens,
+      rememberMe: refreshPayload.rememberMe ?? true,
     };
   }
 
@@ -341,7 +364,12 @@ export class AuthService {
     return { user: serializeUser(currentUser) };
   }
 
-  private async issueTokens(userId: string, handle: string, role: UserRole) {
+  private async issueTokens(
+    userId: string,
+    handle: string,
+    role: UserRole,
+    rememberMe = true,
+  ) {
     const accessToken = await this.jwtService.signAsync(
       { sub: userId, handle, role },
       {
@@ -350,7 +378,7 @@ export class AuthService {
       },
     );
     const refreshToken = await this.jwtService.signAsync(
-      { sub: userId, type: 'refresh' as const },
+      { sub: userId, type: 'refresh' as const, rememberMe },
       {
         secret: apiConfig.jwt.refreshSecret,
         expiresIn: apiConfig.jwt.refreshTtlSeconds,
@@ -406,7 +434,7 @@ export class AuthController {
   ): Promise<AuthResponse> {
     const { payload, accessToken, refreshToken } =
       await this.authService.register(dto, { ip: request.ip });
-    writeAuthCookies(response, accessToken, refreshToken);
+    writeAuthCookies(response, accessToken, refreshToken, true);
     return payload;
   }
 
@@ -418,9 +446,9 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthResponse> {
-    const { payload, accessToken, refreshToken } =
+    const { payload, accessToken, refreshToken, rememberMe } =
       await this.authService.login(dto, { ip: request.ip });
-    writeAuthCookies(response, accessToken, refreshToken);
+    writeAuthCookies(response, accessToken, refreshToken, rememberMe);
     return payload;
   }
 
@@ -436,11 +464,16 @@ export class AuthController {
       throw new BadRequestException('Refresh does not accept a request body.');
     }
 
-    const { payload, accessToken, refreshToken } =
+    const { payload, accessToken, refreshToken, rememberMe } =
       await this.authService.refresh(response.req.cookies?.oj_refresh, {
         ip: request.ip,
       });
-    writeAuthCookies(response, accessToken, refreshToken);
+    writeAuthCookies(
+      response,
+      accessToken,
+      refreshToken,
+      rememberMe,
+    );
     return payload;
   }
 
@@ -465,15 +498,23 @@ function writeAuthCookies(
   response: Response,
   accessToken: string,
   refreshToken: string,
+  rememberMe: boolean,
 ): void {
-  response.cookie('oj_access', accessToken, {
-    ...baseCookieOptions(),
-    maxAge: apiConfig.jwt.accessTtlSeconds * 1000,
-  });
-  response.cookie('oj_refresh', refreshToken, {
-    ...baseCookieOptions(),
-    maxAge: apiConfig.jwt.refreshTtlSeconds * 1000,
-  });
+  const accessCookieOptions = rememberMe
+    ? {
+        ...baseCookieOptions(),
+        maxAge: apiConfig.jwt.accessTtlSeconds * 1000,
+      }
+    : baseCookieOptions();
+  const refreshCookieOptions = rememberMe
+    ? {
+        ...baseCookieOptions(),
+        maxAge: apiConfig.jwt.refreshTtlSeconds * 1000,
+      }
+    : baseCookieOptions();
+
+  response.cookie('oj_access', accessToken, accessCookieOptions);
+  response.cookie('oj_refresh', refreshToken, refreshCookieOptions);
 }
 
 function clearAuthCookies(response: Response): void {

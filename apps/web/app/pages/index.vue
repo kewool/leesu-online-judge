@@ -8,25 +8,37 @@ const { user, fetchMe } = useSession()
 const { locale, text } = useLocale()
 const { getTierClass, hasProblemTier } = useUi()
 
-await fetchMe()
+void fetchMe()
 
-const [{ data: problemsData }, { data: rankingsData }, { data: workbooksData }, { data: postsData }] =
-  await Promise.all([
-    useAsyncData('home-problems', () => useApi<any>('/problems?page=1&pageSize=5')),
-    useAsyncData('home-rankings', () => useApi<any>(`/rankings/users?page=1&pageSize=5${user.value?.handle ? `&currentHandle=${encodeURIComponent(user.value.handle)}` : ''}`)),
-    useAsyncData('home-workbooks', () => useApi<any>('/workbooks?page=1&pageSize=3')),
-    useAsyncData('home-posts', () => useApi<any>('/posts?page=1&pageSize=3')),
-  ])
+const rankingCurrentHandle = computed(() => user.value?.handle ?? '')
+
+const { data: problemsData } = await useAsyncData('home-problems', () => useApi<any>('/problems?page=1&pageSize=5'))
+const { data: rankingsData, status: rankingsStatus } = useLazyAsyncData(
+  'home-rankings',
+  () => useApi<any>(`/rankings/users?page=1&pageSize=5${rankingCurrentHandle.value ? `&currentHandle=${encodeURIComponent(rankingCurrentHandle.value)}` : ''}`),
+  { watch: [rankingCurrentHandle] },
+)
+const { data: workbooksData, status: workbooksStatus } = useLazyAsyncData(
+  'home-workbooks',
+  () => useApi<any>('/workbooks?page=1&pageSize=3'),
+)
+const { data: postsData, status: postsStatus } = useLazyAsyncData(
+  'home-posts',
+  () => useApi<any>('/posts?page=1&pageSize=3'),
+)
 
 const problems = computed(() => problemsData.value?.items ?? [])
 const rankings = computed(() => rankingsData.value?.items ?? [])
 const workbooks = computed(() => workbooksData.value?.items ?? [])
 const posts = computed(() => postsData.value?.items ?? [])
+const rankingsLoading = computed(() => rankingsStatus.value === 'pending')
+const workbooksLoading = computed(() => workbooksStatus.value === 'pending')
+const postsLoading = computed(() => postsStatus.value === 'pending')
 
 const totals = computed(() => ({
   problems: problemsData.value?.pagination?.total ?? 0,
-  workbooks: workbooksData.value?.pagination?.total ?? 0,
-  posts: postsData.value?.pagination?.total ?? 0,
+  workbooks: workbooksData.value?.pagination?.total ?? null,
+  posts: postsData.value?.pagination?.total ?? null,
 }))
 
 const structuredData = computed(() => ({
@@ -96,11 +108,11 @@ useHead(() => ({
               <div class="text-sm text-muted-foreground">{{ text('문제', 'Problems') }}</div>
             </div>
             <div class="text-center">
-              <div class="mb-1 text-3xl font-bold">{{ totals.workbooks.toLocaleString() }}+</div>
+              <div class="mb-1 text-3xl font-bold">{{ totals.workbooks == null ? '...' : `${totals.workbooks.toLocaleString()}+` }}</div>
               <div class="text-sm text-muted-foreground">{{ text('문제집', 'Workbooks') }}</div>
             </div>
             <div class="text-center sm:col-span-2 lg:col-span-1">
-              <div class="mb-1 text-3xl font-bold">{{ totals.posts.toLocaleString() }}+</div>
+              <div class="mb-1 text-3xl font-bold">{{ totals.posts == null ? '...' : `${totals.posts.toLocaleString()}+` }}</div>
               <div class="text-sm text-muted-foreground">{{ text('게시글', 'Posts') }}</div>
             </div>
           </div>
@@ -182,6 +194,9 @@ useHead(() => ({
               </NuxtLink>
             </div>
             <div class="divide-y divide-border border border-border">
+              <div v-if="rankingsLoading && rankings.length === 0" class="p-4 text-sm text-muted-foreground">
+                {{ text('??궧??遺덈윭?ㅻ뒗 以묒엯?덈떎.', 'Loading rankings.') }}
+              </div>
               <NuxtLink
                 v-for="entry in rankings"
                 :key="entry.handle"
@@ -223,6 +238,9 @@ useHead(() => ({
               </NuxtLink>
             </div>
             <div class="space-y-4">
+              <div v-if="workbooksLoading && workbooks.length === 0" class="ui-card p-4 text-sm text-muted-foreground">
+                {{ text('臾몄젣吏묒쓣 遺덈윭?ㅻ뒗 以묒엯?덈떎.', 'Loading workbooks.') }}
+              </div>
               <NuxtLink v-for="workbook in workbooks" :key="workbook.id" :to="`/workbooks/${workbook.id}`">
                 <div class="ui-card transition-colors hover:border-foreground/20">
                   <div class="ui-card-header pb-2">
@@ -254,6 +272,9 @@ useHead(() => ({
               </NuxtLink>
             </div>
             <div class="divide-y divide-border border border-border">
+              <div v-if="postsLoading && posts.length === 0" class="p-4 text-sm text-muted-foreground">
+                {{ text('寃뚯떆湲??遺덈윭?ㅻ뒗 以묒엯?덈떎.', 'Loading posts.') }}
+              </div>
               <NuxtLink
                 v-for="post in posts"
                 :key="post.id"

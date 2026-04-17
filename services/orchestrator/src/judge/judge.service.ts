@@ -198,6 +198,96 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  async getSubmissionProgress(submissionId: string) {
+    const submission = await this.mainPrisma.submission.findUnique({
+      where: { id: submissionId },
+      select: {
+        id: true,
+        status: true,
+      },
+    });
+
+    if (!submission) {
+      throw new NotFoundException('Submission does not exist.');
+    }
+
+    const judgeBatch = await this.judgePrisma.judgeBatch.findUnique({
+      where: { submissionId },
+      include: {
+        executions: {
+          where: {
+            stage: JudgeExecutionStage.PROGRAM,
+          },
+          select: {
+            caseIndex: true,
+            state: true,
+            statusDescription: true,
+          },
+          orderBy: {
+            caseIndex: 'asc',
+          },
+        },
+      },
+    });
+
+    const [queueDepthRaw, avgWaitMsRaw] = await Promise.all([
+      this.redis.appPublisher.get('oj:judge:queueDepth'),
+      this.redis.appPublisher.get('oj:judge:avgWaitMs'),
+    ]);
+
+    const totalCases = Array.isArray(judgeBatch?.manifestSnapshot)
+      ? 0
+      : Array.isArray((judgeBatch?.manifestSnapshot as { cases?: unknown[] } | null)?.cases)
+        ? ((judgeBatch?.manifestSnapshot as { cases: unknown[] }).cases.length ?? 0)
+        : judgeBatch?.executions.length ?? 0;
+
+    const completedCases =
+      judgeBatch?.executions.filter(
+        (execution) =>
+          execution.state === JudgeExecutionState.COMPLETED ||
+          execution.state === JudgeExecutionState.FAILED,
+      ).length ?? 0;
+
+    const currentExecution =
+      judgeBatch?.executions.find(
+        (execution) =>
+          execution.state !== JudgeExecutionState.COMPLETED &&
+          execution.state !== JudgeExecutionState.FAILED,
+      ) ?? null;
+
+    const percent =
+      submission.status === SubmissionStatus.COMPLETED ||
+      submission.status === SubmissionStatus.FAILED
+        ? 100
+        : totalCases > 0
+          ? Math.min(99, Math.floor((completedCases / totalCases) * 100))
+          : 0;
+
+    return {
+      progress: {
+        state: submission.status,
+        batchState: judgeBatch?.state ?? null,
+        percent,
+        totalCases,
+        completedCases,
+        currentCase:
+          currentExecution && Number.isInteger(currentExecution.caseIndex)
+            ? currentExecution.caseIndex + 1
+            : null,
+        currentStatusDescription: currentExecution?.statusDescription ?? null,
+        pollAttempts: judgeBatch?.pollAttempts ?? 0,
+        queueDepth:
+          queueDepthRaw === null || Number.isNaN(Number(queueDepthRaw))
+            ? null
+            : Number(queueDepthRaw),
+        estimatedWaitMs:
+          avgWaitMsRaw === null || Number.isNaN(Number(avgWaitMsRaw))
+            ? null
+            : Number(avgWaitMsRaw),
+      },
+    };
+  }
+
   private async processSubmissionJob(job: Job<SubmissionJobData>) {
     const storedSubmission = await this.mainPrisma.submission.findUnique({
       where: { id: job.data.submissionId },

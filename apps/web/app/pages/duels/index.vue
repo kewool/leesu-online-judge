@@ -1,20 +1,55 @@
 <script setup lang="ts">
-import { LoaderCircle, RefreshCw, Swords, Trophy } from 'lucide-vue-next'
+import { LoaderCircle, RefreshCw, Swords } from 'lucide-vue-next'
 
 definePageMeta({ titleText: { ko: '1vs1', en: '1vs1' } })
 
-const { user, fetchMe } = useSession()
-const { text } = useLocale()
-const { getTierClass, hasProblemTier, formatDateTime } = useUi()
-const { connect, disconnect } = useRealtime()
-
-await fetchMe()
-
-if (!user.value) {
-  await navigateTo('/login')
+type DuelSubmission = {
+  id: string
+  languageKey: string
+  status: string
+  verdict: string
+  score: number
+  runtimeMs: number | null
+  memoryKb: number | null
+  submittedAt: string | Date
+  finishedAt: string | Date | null
 }
 
-const { data, refresh } = await useAsyncData('duels-page', () => useApi<any>('/duels/me'))
+type DuelSubmissionHistory = {
+  me: DuelSubmission[]
+  opponent: DuelSubmission[]
+}
+
+const { user, fetchMe } = useSession()
+const { text } = useLocale()
+const {
+  getLanguageLabel,
+  getTierClass,
+  getVerdictClass,
+  getVerdictLabel,
+  hasProblemTier,
+  formatDateTime,
+} = useUi()
+const { connect, disconnect } = useRealtime()
+
+const sessionPromise = fetchMe()
+const authResolved = ref(false)
+
+const { data, status, refresh } = useLazyAsyncData('duels-page', async () => {
+  try {
+    return await useApi<any>('/duels/me')
+  }
+  catch (error: any) {
+    if (error?.response?.status === 401) {
+      return null
+    }
+    throw error
+  }
+})
+
+void sessionPromise.finally(() => {
+  authResolved.value = true
+})
 
 const state = computed(() => data.value)
 const profile = computed(() => state.value?.profile ?? null)
@@ -24,11 +59,30 @@ const recentMatches = computed(() => state.value?.recentMatches ?? [])
 
 const isMutating = ref(false)
 const statusMessage = ref('')
+const submissionHistories = ref<Record<string, DuelSubmissionHistory>>({})
+const submissionHistoryLoading = ref<Record<string, boolean>>({})
+const submissionHistoryErrors = ref<Record<string, string>>({})
+const expandedSubmissionHistories = ref<Record<string, boolean>>({})
+
 let pollTimer: ReturnType<typeof setInterval> | null = null
 const nowMs = ref(Date.now())
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let statusMessageTimer: ReturnType<typeof setTimeout> | null = null
 const hasInitializedState = ref(false)
+
+watch(
+  () => [authResolved.value, status.value, user.value?.id ?? '', data.value] as const,
+  async ([resolved, asyncStatus, userId, payload]) => {
+    if (!resolved || asyncStatus === 'pending') {
+      return
+    }
+
+    if (!userId || payload === null) {
+      await navigateTo('/login')
+    }
+  },
+  { immediate: true },
+)
 
 function clearPoll() {
   if (!pollTimer) return
@@ -57,6 +111,63 @@ function showStatusMessage(message: string) {
   }, 8000)
 }
 
+async function loadSubmissionHistory(matchId: string, force = false) {
+  if (submissionHistoryLoading.value[matchId]) {
+    return
+  }
+
+  if (!force && submissionHistories.value[matchId]) {
+    return
+  }
+
+  submissionHistoryLoading.value = {
+    ...submissionHistoryLoading.value,
+    [matchId]: true,
+  }
+  submissionHistoryErrors.value = {
+    ...submissionHistoryErrors.value,
+    [matchId]: '',
+  }
+
+  try {
+    const response = await useApi<{ submissions: DuelSubmissionHistory }>(`/duels/${matchId}/submissions`)
+    submissionHistories.value = {
+      ...submissionHistories.value,
+      [matchId]: response.submissions ?? { me: [], opponent: [] },
+    }
+  }
+  catch (error: any) {
+    submissionHistoryErrors.value = {
+      ...submissionHistoryErrors.value,
+      [matchId]: error?.data?.message || error?.message || text('제출 내역을 불러오지 못했습니다.', 'Failed to load submission history.'),
+    }
+  }
+  finally {
+    submissionHistoryLoading.value = {
+      ...submissionHistoryLoading.value,
+      [matchId]: false,
+    }
+  }
+}
+
+function getSubmissionHistory(matchId: string) {
+  return submissionHistories.value[matchId] ?? { me: [], opponent: [] }
+}
+
+function onSubmissionHistoryToggle(matchId: string, event: Event) {
+  const element = event.currentTarget as HTMLDetailsElement | null
+  const isOpen = Boolean(element?.open)
+
+  expandedSubmissionHistories.value = {
+    ...expandedSubmissionHistories.value,
+    [matchId]: isOpen,
+  }
+
+  if (isOpen) {
+    void loadSubmissionHistory(matchId)
+  }
+}
+
 function syncPolling() {
   if (!import.meta.client) return
   clearPoll()
@@ -64,8 +175,13 @@ function syncPolling() {
 
   if (queueEntry.value || activeMatch.value) {
     nowMs.value = Date.now()
-    pollTimer = setInterval(() => {
-      refresh()
+    pollTimer = setInterval(async () => {
+      await refresh()
+
+      const matchId = activeMatch.value?.id
+      if (matchId && expandedSubmissionHistories.value[matchId]) {
+        await loadSubmissionHistory(matchId, true)
+      }
     }, 5000)
     elapsedTimer = setInterval(() => {
       nowMs.value = Date.now()
@@ -89,8 +205,15 @@ watch(
 
     if (!previousId && nextId) {
       showStatusMessage(
-        text('1vs1 매칭이 성사되었습니다. 바로 제출하실 수 있습니다.', 'A 1vs1 match has been found. You can submit right away.'),
+        text(
+          '1vs1 매칭이 성사됐습니다. 바로 제출할 수 있습니다.',
+          'A 1vs1 match has been found. You can submit right away.',
+        ),
       )
+    }
+
+    if (nextId) {
+      void loadSubmissionHistory(nextId)
     }
   },
 )
@@ -99,17 +222,17 @@ onMounted(() => {
   const socket = connect()
 
   socket.on('duel.updated', async () => {
-    await Promise.all([refresh(), fetchMe()])
+    await Promise.all([refresh(), fetchMe({ force: true })])
   })
 
   socket.on('duel.matched', async (payload: { problem?: { number?: number; title?: string } }) => {
     const title = payload?.problem?.title
     showStatusMessage(
       title
-        ? text('매칭되었습니다. 문제: {title}', 'Match found. Problem: {title}', { title })
-        : text('매칭되었습니다.', 'Match found.'),
+        ? text('매칭됐습니다. 문제: {title}', 'Match found. Problem: {title}', { title })
+        : text('매칭됐습니다.', 'Match found.'),
     )
-    await Promise.all([refresh(), fetchMe()])
+    await Promise.all([refresh(), fetchMe({ force: true })])
   })
 })
 
@@ -126,8 +249,9 @@ async function runAction(action: () => Promise<unknown>) {
 
   try {
     await action()
-    await Promise.all([refresh(), fetchMe()])
-  } finally {
+    await Promise.all([refresh(), fetchMe({ force: true })])
+  }
+  finally {
     isMutating.value = false
   }
 }
@@ -189,6 +313,28 @@ function formatElapsedFrom(value?: string | Date | null) {
 
   return text('{seconds}초', '{seconds}s', { seconds })
 }
+
+function formatRuntime(runtimeMs?: number | null) {
+  return runtimeMs == null ? '-' : `${runtimeMs} ms`
+}
+
+function formatMemory(memoryKb?: number | null) {
+  return memoryKb == null ? '-' : `${memoryKb} KB`
+}
+
+function getSubmissionHistorySummaryLabel(matchId: string) {
+  if (submissionHistoryLoading.value[matchId]) {
+    return text('불러오는 중...', 'Loading...')
+  }
+
+  const history = submissionHistories.value[matchId]
+  if (!history) {
+    return text('펼치면 요청합니다.', 'Loads on expand.')
+  }
+
+  const totalCount = history.me.length + history.opponent.length
+  return text('{count}개 제출', '{count} submissions', { count: totalCount })
+}
 </script>
 
 <template>
@@ -200,7 +346,12 @@ function formatElapsedFrom(value?: string | Date | null) {
         <div>
           <h1 class="text-3xl font-bold">1vs1</h1>
           <p class="text-sm text-muted-foreground">
-            {{ text('먼저 정답을 받은 사람이 이깁니다. 양쪽 모두 무승부를 신청하면 무승부로 종료됩니다.', 'The first person to solve the problem wins. If both players request a draw, the match ends as a draw.') }}
+            {{
+              text(
+                '먼저 정답을 맞힌 사람이 승리합니다. 양쪽 모두 무승부를 요청하면 무승부로 종료됩니다.',
+                'The first person to solve the problem wins. If both players request a draw, the match ends as a draw.',
+              )
+            }}
           </p>
         </div>
 
@@ -218,6 +369,13 @@ function formatElapsedFrom(value?: string | Date | null) {
       <div v-if="statusMessage" class="ui-alert border-green-500/20 bg-green-500/10 text-green-600">
         {{ statusMessage }}
       </div>
+
+      <section v-if="status === 'pending' && !profile" class="ui-card">
+        <div class="ui-card-content flex items-center gap-2 py-6 text-sm text-muted-foreground">
+          <LoaderCircle class="h-4 w-4 animate-spin" />
+          {{ text('1vs1 ?곹깭瑜?遺덈윭?ㅻ뒗 以묒엯?덈떎.', 'Loading 1vs1 status.') }}
+        </div>
+      </section>
 
       <section v-if="profile" class="grid gap-4 md:grid-cols-4">
         <div class="ui-card md:col-span-2">
@@ -250,9 +408,9 @@ function formatElapsedFrom(value?: string | Date | null) {
         </div>
 
         <div class="ui-card md:col-span-2">
-        <div class="ui-card-header">
-          <div class="ui-card-title">{{ text('매칭 상태', 'Match status') }}</div>
-        </div>
+          <div class="ui-card-header">
+            <div class="ui-card-title">{{ text('매치 상태', 'Match status') }}</div>
+          </div>
           <div class="ui-card-content">
             <template v-if="activeMatch">
               <div class="space-y-3">
@@ -276,18 +434,18 @@ function formatElapsedFrom(value?: string | Date | null) {
                 <div class="text-sm text-muted-foreground">
                   {{ text('무승부 상태', 'Draw status') }}:
                   <span class="text-foreground">
-                    {{ activeMatch.drawRequestedByMe ? text('내 신청 완료', 'Requested by me') : text('내 신청 없음', 'Not requested by me') }}
+                    {{ activeMatch.drawRequestedByMe ? text('내 요청 완료', 'Requested by me') : text('내 요청 없음', 'Not requested by me') }}
                   </span>
                   /
                   <span class="text-foreground">
-                    {{ activeMatch.drawRequestedByOpponent ? text('상대 신청 완료', 'Requested by opponent') : text('상대 신청 없음', 'No opponent request') }}
+                    {{ activeMatch.drawRequestedByOpponent ? text('상대 요청 완료', 'Requested by opponent') : text('상대 요청 없음', 'No opponent request') }}
                   </span>
                 </div>
               </div>
             </template>
             <template v-else-if="queueEntry">
               <div class="space-y-2">
-                <p class="font-medium">{{ text('매칭 대기 중', 'Waiting for a match') }}</p>
+                <p class="font-medium">{{ text('매치 대기 중', 'Waiting for a match') }}</p>
                 <p class="text-sm text-muted-foreground">{{ text('대기 시작', 'Queued at') }}: {{ formatDateTime(queueEntry.joinedAt) }}</p>
                 <p class="text-sm text-muted-foreground">{{ text('대기 시간', 'Elapsed') }}: {{ formatElapsedFrom(queueEntry.joinedAt) }}</p>
               </div>
@@ -334,6 +492,77 @@ function formatElapsedFrom(value?: string | Date | null) {
             </div>
           </div>
 
+          <div class="rounded-md border border-border">
+            <div class="flex items-center justify-between gap-3 border-b border-border px-4 py-3 text-sm font-medium">
+              <span>{{ text('서로의 제출 내역', 'Submission history') }}</span>
+              <span class="text-xs text-muted-foreground">{{ getSubmissionHistorySummaryLabel(activeMatch.id) }}</span>
+            </div>
+            <div class="p-4">
+              <div v-if="submissionHistoryErrors[activeMatch.id]" class="ui-alert border-red-500/20 bg-red-500/10 text-red-600">
+                {{ submissionHistoryErrors[activeMatch.id] }}
+              </div>
+              <div v-else-if="submissionHistoryLoading[activeMatch.id]" class="flex items-center gap-2 text-sm text-muted-foreground">
+                <LoaderCircle class="h-4 w-4 animate-spin" />
+                {{ text('제출 내역을 불러오는 중입니다.', 'Loading submission history.') }}
+              </div>
+              <div v-else class="grid gap-4 lg:grid-cols-2">
+                <div class="space-y-3">
+                  <h3 class="font-semibold">{{ text('내 제출', 'My submissions') }}</h3>
+                  <div v-if="getSubmissionHistory(activeMatch.id).me.length === 0" class="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground">
+                    {{ text('아직 제출이 없습니다.', 'There are no submissions yet.') }}
+                  </div>
+                  <div v-else class="space-y-2">
+                    <div
+                      v-for="submission in getSubmissionHistory(activeMatch.id).me"
+                      :key="submission.id"
+                      class="rounded-md border border-border p-3"
+                    >
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(submission.languageKey) }}</span>
+                        <span :class="['ui-badge ui-badge-outline', getVerdictClass(submission.status, submission.verdict)]">
+                          {{ getVerdictLabel(submission.status, submission.verdict) }}
+                        </span>
+                        <span class="text-sm font-medium">{{ text('{score}점', '{score} pts', { score: submission.score }) }}</span>
+                      </div>
+                      <div class="mt-2 grid gap-1 text-xs text-muted-foreground sm:grid-cols-3">
+                        <div>{{ text('제출', 'Submitted') }}: {{ formatDateTime(submission.submittedAt) }}</div>
+                        <div>{{ text('실행 시간', 'Runtime') }}: {{ formatRuntime(submission.runtimeMs) }}</div>
+                        <div>{{ text('메모리', 'Memory') }}: {{ formatMemory(submission.memoryKb) }}</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="space-y-3">
+                  <h3 class="font-semibold">{{ text('상대 제출', 'Opponent submissions') }}</h3>
+                  <div v-if="getSubmissionHistory(activeMatch.id).opponent.length === 0" class="rounded-md border border-dashed border-border p-4 text-sm text-muted-foreground">
+                    {{ text('아직 제출이 없습니다.', 'There are no submissions yet.') }}
+                  </div>
+                  <div v-else class="space-y-2">
+                    <div
+                      v-for="submission in getSubmissionHistory(activeMatch.id).opponent"
+                      :key="submission.id"
+                      class="rounded-md border border-border p-3"
+                    >
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(submission.languageKey) }}</span>
+                        <span :class="['ui-badge ui-badge-outline', getVerdictClass(submission.status, submission.verdict)]">
+                          {{ getVerdictLabel(submission.status, submission.verdict) }}
+                        </span>
+                        <span class="text-sm font-medium">{{ text('{score}점', '{score} pts', { score: submission.score }) }}</span>
+                      </div>
+                      <div class="mt-2 grid gap-1 text-xs text-muted-foreground sm:grid-cols-3">
+                        <div>{{ text('제출', 'Submitted') }}: {{ formatDateTime(submission.submittedAt) }}</div>
+                        <div>{{ text('실행 시간', 'Runtime') }}: {{ formatRuntime(submission.runtimeMs) }}</div>
+                        <div>{{ text('메모리', 'Memory') }}: {{ formatMemory(submission.memoryKb) }}</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="flex flex-col gap-3 sm:flex-row">
             <button
               v-if="!activeMatch.drawRequestedByMe"
@@ -342,7 +571,7 @@ function formatElapsedFrom(value?: string | Date | null) {
               :disabled="isMutating"
               @click="requestDraw"
             >
-              {{ text('무승부 신청', 'Request draw') }}
+              {{ text('무승부 요청', 'Request draw') }}
             </button>
             <button
               v-else
@@ -351,10 +580,14 @@ function formatElapsedFrom(value?: string | Date | null) {
               :disabled="isMutating"
               @click="cancelDrawRequest"
             >
-              {{ text('무승부 신청 취소', 'Cancel draw request') }}
+              {{ text('무승부 요청 취소', 'Cancel draw request') }}
             </button>
             <div class="flex items-center text-sm text-muted-foreground">
-              {{ activeMatch.drawRequestedByOpponent ? text('상대도 무승부를 신청했습니다.', 'Your opponent has also requested a draw.') : text('상대가 아직 무승부를 신청하지 않았습니다.', 'Your opponent has not requested a draw yet.') }}
+              {{
+                activeMatch.drawRequestedByOpponent
+                  ? text('상대도 무승부를 요청했습니다.', 'Your opponent has also requested a draw.')
+                  : text('상대가 아직 무승부를 요청하지 않았습니다.', 'Your opponent has not requested a draw yet.')
+              }}
             </div>
           </div>
         </div>
@@ -362,11 +595,11 @@ function formatElapsedFrom(value?: string | Date | null) {
 
       <section v-else-if="queueEntry" class="ui-card">
         <div class="ui-card-header">
-          <div class="ui-card-title">{{ text('매칭 대기 중', 'Waiting for a match') }}</div>
+          <div class="ui-card-title">{{ text('매치 대기 중', 'Waiting for a match') }}</div>
         </div>
         <div class="ui-card-content flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="text-sm text-muted-foreground">
-            <div>{{ text('매칭을 찾는 동안 페이지를 닫아도 다시 들어오면 상태가 이어집니다.', 'You can leave the page and return later while matchmaking continues.') }}</div>
+            <div>{{ text('매치를 찾는 동안 페이지를 닫아도 다시 들어오면 상태가 이어집니다.', 'You can leave the page and return later while matchmaking continues.') }}</div>
             <div class="mt-1">{{ text('현재 대기 시간', 'Current wait') }}: {{ formatElapsedFrom(queueEntry.joinedAt) }}</div>
           </div>
           <button
@@ -382,7 +615,7 @@ function formatElapsedFrom(value?: string | Date | null) {
 
       <section v-else class="ui-card">
         <div class="ui-card-header">
-          <div class="ui-card-title">{{ text('매칭 시작', 'Start matchmaking') }}</div>
+          <div class="ui-card-title">{{ text('매치 시작', 'Start matchmaking') }}</div>
         </div>
         <div class="ui-card-content flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <button
@@ -393,56 +626,29 @@ function formatElapsedFrom(value?: string | Date | null) {
           >
             <LoaderCircle v-if="isMutating" class="h-4 w-4 animate-spin" />
             <Swords v-else class="h-4 w-4" />
-            {{ text('매칭 시작', 'Start matchmaking') }}
+            {{ text('매치 시작', 'Start matchmaking') }}
           </button>
         </div>
       </section>
 
       <section class="ui-card">
         <div class="ui-card-header">
-          <div class="ui-card-title flex items-center gap-2">
-            <Trophy class="h-5 w-5" />
-            {{ text('최근 1vs1 결과', 'Recent 1vs1 results') }}
-          </div>
+          <div class="ui-card-title">{{ text('대전 기록', 'Match history') }}</div>
         </div>
-        <div class="ui-card-content">
-          <div v-if="recentMatches.length === 0" class="text-sm text-muted-foreground">
-            {{ text('아직 완료된 1vs1 기록이 없습니다.', 'There are no completed 1vs1 matches yet.') }}
+        <div class="ui-card-content flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div class="text-sm text-muted-foreground">
+            {{
+              recentMatches.length > 0
+                ? text('최근 완료된 대전 {count}개를 기록 페이지에서 볼 수 있습니다.', 'You can view {count} recent completed matches on the history page.', { count: recentMatches.length })
+                : text('완료된 대전 기록은 기록 페이지에 모아집니다.', 'Completed matches are collected on the history page.')
+            }}
           </div>
-          <div v-else class="space-y-3">
-            <div
-              v-for="match in recentMatches"
-              :key="match.id"
-              class="flex flex-col gap-3 rounded-md border border-border p-4 md:flex-row md:items-center md:justify-between"
-            >
-              <div class="space-y-1">
-                <div class="flex items-center gap-2">
-                  <span :class="['ui-badge ui-badge-outline', getRecentResultClass(match)]">
-                    {{ getRecentResultLabel(match) }}
-                  </span>
-                  <NuxtLink :to="`/problems/${match.problem.number}`" class="font-medium hover:underline">
-                    #{{ match.problem.number }} {{ match.problem.title }}
-                  </NuxtLink>
-                </div>
-                <div class="text-sm text-muted-foreground">
-                  {{ text('상대', 'Opponent') }}: {{ match.opponent.displayName }} · {{ text('종료', 'Finished') }}: {{ formatDateTime(match.finishedAt || match.startedAt) }}
-                </div>
-              </div>
-              <div class="text-sm md:text-right">
-                <div class="font-mono font-bold">
-                  {{ match.me.ratingAfter ?? match.me.ratingBefore }}
-                  <span
-                    :class="[
-                      match.me.ratingDelta > 0 ? 'text-green-600' : match.me.ratingDelta < 0 ? 'text-red-600' : 'text-muted-foreground',
-                    ]"
-                  >
-                    ({{ match.me.ratingDelta > 0 ? '+' : '' }}{{ match.me.ratingDelta ?? 0 }})
-                  </span>
-                </div>
-                <div class="text-muted-foreground">{{ match.me.duelTier }}</div>
-              </div>
-            </div>
-          </div>
+          <NuxtLink
+            to="/duels/history"
+            class="ui-button ui-button-outline ui-button-size-default w-full sm:w-auto"
+          >
+            {{ text('대전 기록 보기', 'View match history') }}
+          </NuxtLink>
         </div>
       </section>
     </main>

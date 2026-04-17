@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Get,
   Injectable,
+  Param,
   Post,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -14,6 +15,7 @@ import {
   ProblemJudgeDataStatus,
   ProblemVerificationStatus,
   ProblemVisibility,
+  SubmissionKind,
   SubmissionVerdict,
 } from '@prisma/client';
 import { CurrentUser, type AuthenticatedUser } from '../common/auth';
@@ -94,7 +96,56 @@ export class DuelsService {
       profile: serializeDuelProfile(profile),
       queueEntry: queueEntry ? serializeQueueEntry(queueEntry) : null,
       activeMatch: activeMatch ? serializeDuelMatch(activeMatch, user.sub) : null,
-      recentMatches: recentMatches.map((match) => serializeDuelMatch(match, user.sub)),
+      recentMatches: recentMatches.map((match) =>
+        serializeDuelMatch(match, user.sub),
+      ),
+    };
+  }
+
+  async getMatchSubmissions(
+    matchId: string,
+    user: AuthenticatedUser | undefined,
+  ) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const match = await this.prisma.duelMatch.findUnique({
+      where: { id: matchId },
+      select: {
+        id: true,
+        playerAId: true,
+        playerBId: true,
+        problemId: true,
+        startedAt: true,
+        finishedAt: true,
+      },
+    });
+
+    if (!match) {
+      throw new BadRequestException('Duel match does not exist.');
+    }
+
+    if (match.playerAId !== user.sub && match.playerBId !== user.sub) {
+      throw new ForbiddenException(
+        'You do not have permission to view this duel match.',
+      );
+    }
+
+    const submissions = await this.loadMatchSubmissions(match);
+    const isPlayerA = match.playerAId === user.sub;
+    const myUserId = isPlayerA ? match.playerAId : match.playerBId;
+    const opponentUserId = isPlayerA ? match.playerBId : match.playerAId;
+
+    return {
+      submissions: {
+        me: submissions
+          .filter((submission) => submission.userId === myUserId)
+          .map(serializeDuelSubmission),
+        opponent: submissions
+          .filter((submission) => submission.userId === opponentUserId)
+          .map(serializeDuelSubmission),
+      },
     };
   }
 
@@ -648,6 +699,42 @@ export class DuelsService {
       });
     }
   }
+
+  private async loadMatchSubmissions(match: {
+    playerAId: string;
+    playerBId: string;
+    problemId: string;
+    startedAt: Date;
+    finishedAt?: Date | null;
+  }) {
+    return this.prisma.submission.findMany({
+      where: {
+        userId: {
+          in: [match.playerAId, match.playerBId],
+        },
+        problemId: match.problemId,
+        kind: SubmissionKind.NORMAL,
+        submittedAt: {
+          gte: match.startedAt,
+          ...(match.finishedAt ? { lte: match.finishedAt } : {}),
+        },
+      },
+      orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+      take: 50,
+      select: {
+        id: true,
+        userId: true,
+        languageKey: true,
+        status: true,
+        verdict: true,
+        score: true,
+        runtimeMs: true,
+        memoryKb: true,
+        submittedAt: true,
+        finishedAt: true,
+      },
+    });
+  }
 }
 
 @Controller('duels')
@@ -657,6 +744,14 @@ export class DuelsController {
   @Get('me')
   async me(@CurrentUser() user: AuthenticatedUser | undefined) {
     return this.duelsService.getMyState(user);
+  }
+
+  @Get(':id/submissions')
+  async submissions(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.duelsService.getMatchSubmissions(id, user);
   }
 
   @Post('queue')
@@ -843,6 +938,30 @@ function serializeDuelMatch(
       problemTier: getProblemScoring(match.problemDifficultySnapshot).problemTier,
       problemScore: match.problemScoreSnapshot,
     },
+  };
+}
+
+function serializeDuelSubmission(submission: {
+  id: string;
+  languageKey: string;
+  status: string;
+  verdict: string;
+  score: number;
+  runtimeMs: number | null;
+  memoryKb: number | null;
+  submittedAt: Date;
+  finishedAt: Date | null;
+}) {
+  return {
+    id: submission.id,
+    languageKey: submission.languageKey,
+    status: submission.status,
+    verdict: submission.verdict,
+    score: submission.score,
+    runtimeMs: submission.runtimeMs,
+    memoryKb: submission.memoryKb,
+    submittedAt: submission.submittedAt,
+    finishedAt: submission.finishedAt,
   };
 }
 

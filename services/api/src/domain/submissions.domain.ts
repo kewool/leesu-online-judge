@@ -87,6 +87,19 @@ type SubmissionAutomationRiskAssessment = {
   };
 };
 
+type SubmissionJudgingProgress = {
+  state: SubmissionStatus;
+  batchState: string | null;
+  percent: number;
+  totalCases: number;
+  completedCases: number;
+  currentCase: number | null;
+  currentStatusDescription: string | null;
+  pollAttempts: number;
+  queueDepth: number | null;
+  estimatedWaitMs: number | null;
+};
+
 @Injectable()
 export class SubmissionsService {
   constructor(
@@ -251,8 +264,9 @@ export class SubmissionsService {
       });
 
       if (inFlightDuplicate) {
+        const serialized = serializeSubmission(inFlightDuplicate, dto.sourceCode);
         return {
-          submission: serializeSubmission(inFlightDuplicate, dto.sourceCode),
+          submission: attachQueuedProgress(serialized),
           deduplicated: true,
         };
       }
@@ -346,8 +360,9 @@ export class SubmissionsService {
 
       await this.dispatchToOrchestrator(submission.id);
 
+      const serialized = serializeSubmission(submission, dto.sourceCode);
       return {
-        submission: serializeSubmission(submission, dto.sourceCode),
+        submission: attachQueuedProgress(serialized),
       };
     } finally {
       await this.redis.releaseLock(submissionLockKey, submissionLockToken);
@@ -493,8 +508,19 @@ export class SubmissionsService {
       ? await this.getSubmissionSource(submission.sourceStorageKey!)
       : undefined;
 
+    const serialized = serializeSubmission(submission, sourceCode);
+    const judgingProgress = await this.fetchJudgingProgress(
+      submission.id,
+      submission.status,
+    );
+
     return {
-      submission: serializeSubmission(submission, sourceCode),
+      submission: judgingProgress
+        ? {
+            ...serialized,
+            judgingProgress,
+          }
+        : serialized,
     };
   }
 
@@ -793,6 +819,50 @@ export class SubmissionsService {
     }
   }
 
+  private async fetchJudgingProgress(
+    submissionId: string,
+    status: SubmissionStatus,
+  ): Promise<SubmissionJudgingProgress | null> {
+    if (
+      ![
+        SubmissionStatus.QUEUED,
+        SubmissionStatus.RUNNING,
+        SubmissionStatus.COMPLETED,
+        SubmissionStatus.FAILED,
+      ].includes(status)
+    ) {
+      return null;
+    }
+
+    try {
+      const response = await fetch(
+        `${apiConfig.urls.orchestrator}/internal/submissions/${submissionId}/progress`,
+        {
+          headers: {
+            'Content-Type': 'application/json',
+            'x-internal-token': apiConfig.internalServiceToken,
+          },
+        },
+      );
+
+      if (!response.ok) {
+        return status === SubmissionStatus.QUEUED
+          ? buildQueuedProgress(status)
+          : null;
+      }
+
+      const payload = (await response.json()) as {
+        progress?: SubmissionJudgingProgress;
+      };
+
+      return payload.progress ?? null;
+    } catch {
+      return status === SubmissionStatus.QUEUED
+        ? buildQueuedProgress(status)
+        : null;
+    }
+  }
+
   private async assertCanSubmit(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -956,6 +1026,30 @@ function serializeSubmission(
     problem: submission.problem,
     user: submission.user,
     testcaseResults: submission.testcaseResults,
+  };
+}
+
+function buildQueuedProgress(
+  state: SubmissionStatus = SubmissionStatus.QUEUED,
+): SubmissionJudgingProgress {
+  return {
+    state,
+    batchState: null,
+    percent: 0,
+    totalCases: 0,
+    completedCases: 0,
+    currentCase: null,
+    currentStatusDescription: null,
+    pollAttempts: 0,
+    queueDepth: null,
+    estimatedWaitMs: null,
+  };
+}
+
+function attachQueuedProgress<T extends { status: SubmissionStatus }>(submission: T) {
+  return {
+    ...submission,
+    judgingProgress: buildQueuedProgress(submission.status),
   };
 }
 

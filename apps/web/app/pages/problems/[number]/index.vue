@@ -22,7 +22,7 @@ const {
   getVerdictLabel,
 } = useUi()
 
-await fetchMe()
+const sessionPromise = fetchMe()
 
 const problemNumber = computed(() => String(route.params.number))
 const submissionsPage = ref(1)
@@ -97,7 +97,8 @@ const solvedQuery = computed(() => {
   return params.toString()
 })
 
-const [{ data: problemData }, { data: languagesData }] = await Promise.all([
+const [, { data: problemData }, { data: languagesData }] = await Promise.all([
+  sessionPromise,
   useAsyncData(
     () => `problem-${problemNumber.value}`,
     () => useApi<any>(`/problems/${problemNumber.value}`),
@@ -107,54 +108,6 @@ const [{ data: problemData }, { data: languagesData }] = await Promise.all([
     () => useApi<{ items: Array<{ key: string; label: string }> }>('/languages'),
   ),
 ])
-
-const { data: submissionsData } = await useAsyncData(
-  () => `problem-submissions-${problemNumber.value}-${submissionsQuery.value}`,
-  () => useApi<any>(`/submissions?${submissionsQuery.value}`),
-  { watch: [problemNumber, submissionsPage] },
-)
-
-const { data: mySubmissionsData } = await useAsyncData(
-  () =>
-    `problem-my-submissions-${problemNumber.value}-${mySubmissionsQuery.value}-${user.value?.id ?? 'guest'}`,
-  async () =>
-    user.value
-      ? useApi<any>(`/submissions?${mySubmissionsQuery.value}`)
-      : {
-          items: [],
-          pagination: {
-            page: 1,
-            pageSize: 10,
-            total: 0,
-          },
-        },
-  { watch: [problemNumber, mySubmissionsPage, () => user.value?.id ?? 'guest'] },
-)
-
-const { data: shortCodeRankingData } = await useAsyncData(
-  () => `problem-shortcode-${problemNumber.value}-${shortCodeQuery.value}`,
-  () => useApi<any>(`/problems/${problemNumber.value}/shortcode?${shortCodeQuery.value}`),
-  { watch: [problemNumber, shortCodePage, shortCodeLanguageKey] },
-)
-
-const { data: solvedUsersData } = await useAsyncData(
-  () => `problem-solved-${problemNumber.value}-${solvedQuery.value}`,
-  () => useApi<any>(`/problems/${problemNumber.value}/solved?${solvedQuery.value}`),
-  { watch: [problemNumber, solvedPage, solvedLanguageKey] },
-)
-
-const { data: postsData } = await useAsyncData(
-  () => `problem-posts-${problemNumber.value}-${discussionPage.value}`,
-  () => useApi<any>(`/posts?page=${discussionPage.value}&pageSize=10&problemNumber=${problemNumber.value}`),
-  { watch: [problemNumber, discussionPage] },
-)
-
-const noteBundle = user.value
-  ? await useAsyncData(
-      () => `problem-note-${problemNumber.value}`,
-      () => useApi<any>(`/problems/${problemNumber.value}/note`),
-    )
-  : { data: ref(null), refresh: async () => undefined }
 
 const problemTabs = ['description', 'submissions', 'my-submissions', 'solved', 'shortcode', 'discussion', 'note'] as const
 type ProblemTab = (typeof problemTabs)[number]
@@ -177,26 +130,39 @@ function normalizeProblemTab(value: unknown): ProblemTab {
 }
 
 const activeTab = ref<ProblemTab>(normalizeProblemTab(route.query.tab))
+const emptyPagination = { page: 1, pageSize: 10, total: 0 }
+const submissionsData = ref<any | null>(null)
+const mySubmissionsData = ref<any | null>(null)
+const shortCodeRankingData = ref<any | null>(null)
+const solvedUsersData = ref<any | null>(null)
+const postsData = ref<any | null>(null)
+const noteData = ref<any | null>(null)
+const submissionsLoading = ref(false)
+const mySubmissionsLoading = ref(false)
+const shortCodeLoading = ref(false)
+const solvedLoading = ref(false)
+const discussionsLoading = ref(false)
+const noteLoading = ref(false)
 const problem = computed(() => problemData.value?.problem)
 const submissions = computed(() => submissionsData.value?.items ?? [])
 const submissionsPagination = computed(
-  () => submissionsData.value?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+  () => submissionsData.value?.pagination ?? emptyPagination,
 )
 const mySubmissions = computed(() => mySubmissionsData.value?.items ?? [])
 const mySubmissionsPagination = computed(
-  () => mySubmissionsData.value?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+  () => mySubmissionsData.value?.pagination ?? emptyPagination,
 )
 const shortCodeRankings = computed(() => shortCodeRankingData.value?.items ?? [])
 const shortCodePagination = computed(
-  () => shortCodeRankingData.value?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+  () => shortCodeRankingData.value?.pagination ?? emptyPagination,
 )
 const solvedUsers = computed(() => solvedUsersData.value?.items ?? [])
 const solvedPagination = computed(
-  () => solvedUsersData.value?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+  () => solvedUsersData.value?.pagination ?? emptyPagination,
 )
 const discussions = computed(() => postsData.value?.items ?? [])
 const discussionsPagination = computed(
-  () => postsData.value?.pagination ?? { page: 1, pageSize: 10, total: 0 },
+  () => postsData.value?.pagination ?? emptyPagination,
 )
 const examples = computed(() => problem.value?.examples ?? [])
 const languageOptions = computed(() => [
@@ -225,7 +191,7 @@ const noteSaved = ref(true)
 const noteBusy = ref(false)
 
 watchEffect(() => {
-  noteContent.value = noteBundle.data.value?.note?.contentMd ?? ''
+  noteContent.value = noteData.value?.note?.contentMd ?? ''
   noteSaved.value = true
 })
 
@@ -234,13 +200,110 @@ const inputHtml = computed(() => useMarkdown(problem.value?.inputDescription ?? 
 const outputHtml = computed(() => useMarkdown(problem.value?.outputDescription ?? problem.value?.outputSpecMd ?? ''))
 const constraintHtml = computed(() => useMarkdown(problem.value?.constraintMd ?? ''))
 
+function resetLazyTabData() {
+  submissionsData.value = null
+  mySubmissionsData.value = null
+  shortCodeRankingData.value = null
+  solvedUsersData.value = null
+  postsData.value = null
+  noteData.value = null
+}
+
+async function loadSubmissions() {
+  submissionsLoading.value = true
+  try {
+    submissionsData.value = await useApi<any>(`/submissions?${submissionsQuery.value}`)
+  } finally {
+    submissionsLoading.value = false
+  }
+}
+
+async function loadMySubmissions() {
+  if (!user.value) {
+    mySubmissionsData.value = {
+      items: [],
+      pagination: emptyPagination,
+    }
+    return
+  }
+
+  mySubmissionsLoading.value = true
+  try {
+    mySubmissionsData.value = await useApi<any>(`/submissions?${mySubmissionsQuery.value}`)
+  } finally {
+    mySubmissionsLoading.value = false
+  }
+}
+
+async function loadShortCodeRankings() {
+  shortCodeLoading.value = true
+  try {
+    shortCodeRankingData.value = await useApi<any>(
+      `/problems/${problemNumber.value}/shortcode?${shortCodeQuery.value}`,
+    )
+  } finally {
+    shortCodeLoading.value = false
+  }
+}
+
+async function loadSolvedUsers() {
+  solvedLoading.value = true
+  try {
+    solvedUsersData.value = await useApi<any>(`/problems/${problemNumber.value}/solved?${solvedQuery.value}`)
+  } finally {
+    solvedLoading.value = false
+  }
+}
+
+async function loadDiscussions() {
+  discussionsLoading.value = true
+  try {
+    postsData.value = await useApi<any>(
+      `/posts?page=${discussionPage.value}&pageSize=10&problemNumber=${problemNumber.value}`,
+    )
+  } finally {
+    discussionsLoading.value = false
+  }
+}
+
+async function loadNote() {
+  if (!user.value) {
+    noteData.value = null
+    return
+  }
+
+  noteLoading.value = true
+  try {
+    noteData.value = await useApi<any>(`/problems/${problemNumber.value}/note`)
+  } finally {
+    noteLoading.value = false
+  }
+}
+
+async function ensureActiveTabData(tab: ProblemTab) {
+  if (tab === 'submissions' && !submissionsData.value) {
+    await loadSubmissions()
+  } else if (tab === 'my-submissions' && !mySubmissionsData.value) {
+    await loadMySubmissions()
+  } else if (tab === 'solved' && !solvedUsersData.value) {
+    await loadSolvedUsers()
+  } else if (tab === 'shortcode' && !shortCodeRankingData.value) {
+    await loadShortCodeRankings()
+  } else if (tab === 'discussion' && !postsData.value) {
+    await loadDiscussions()
+  } else if (tab === 'note' && !noteData.value && user.value) {
+    await loadNote()
+  }
+}
+
 watch(
   () => route.query.tab,
-  (tab) => {
+  async (tab) => {
     const normalized = normalizeProblemTab(tab)
     if (activeTab.value !== normalized) {
       activeTab.value = normalized
     }
+    await ensureActiveTabData(normalized)
   },
   { immediate: true },
 )
@@ -257,6 +320,40 @@ watch(activeTab, async (tab) => {
       tab,
     },
   })
+})
+
+watch(problemNumber, () => {
+  resetLazyTabData()
+})
+
+watch([problemNumber, submissionsPage], async () => {
+  if (activeTab.value === 'submissions' || submissionsData.value) {
+    await loadSubmissions()
+  }
+})
+
+watch([problemNumber, mySubmissionsPage, () => user.value?.id ?? 'guest'], async () => {
+  if (activeTab.value === 'my-submissions' || mySubmissionsData.value) {
+    await loadMySubmissions()
+  }
+})
+
+watch([problemNumber, shortCodePage, shortCodeLanguageKey], async () => {
+  if (activeTab.value === 'shortcode' || shortCodeRankingData.value) {
+    await loadShortCodeRankings()
+  }
+})
+
+watch([problemNumber, solvedPage, solvedLanguageKey], async () => {
+  if (activeTab.value === 'solved' || solvedUsersData.value) {
+    await loadSolvedUsers()
+  }
+})
+
+watch([problemNumber, discussionPage], async () => {
+  if (activeTab.value === 'discussion' || postsData.value) {
+    await loadDiscussions()
+  }
 })
 
 function handleDifficultyVoteUpdated(updatedProblem: any) {
@@ -276,7 +373,7 @@ async function saveNote() {
         contentMd: noteContent.value,
       },
     })
-    await noteBundle.refresh()
+    await loadNote()
     noteSaved.value = true
   } finally {
     noteBusy.value = false
@@ -291,7 +388,7 @@ async function deleteNote() {
     await useApi(`/problems/${problem.value.number}/note`, {
       method: 'DELETE',
     })
-    await noteBundle.refresh()
+    await loadNote()
     noteContent.value = ''
     noteSaved.value = true
   } finally {
