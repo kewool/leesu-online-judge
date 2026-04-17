@@ -21,6 +21,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import {
   Prisma,
   ProblemVisibility,
+  SubmissionKind,
   SubmissionVerdict,
   UserRole,
 } from '@prisma/client';
@@ -221,6 +222,7 @@ export class UsersService {
     const canViewPrivate = canViewPrivateUserActivity(user.id, viewer);
     const submissionWhere: Prisma.SubmissionWhereInput = {
       userId: user.id,
+      kind: SubmissionKind.NORMAL,
       ...(canViewPrivate
         ? {}
         : {
@@ -258,6 +260,7 @@ export class UsersService {
           FROM "Submission" s
           INNER JOIN "Problem" p ON p."id" = s."problemId"
           WHERE s."userId" = ${user.id}
+            AND s."kind" = 'NORMAL'
             AND s."submittedAt" >= (CURRENT_DATE - INTERVAL '364 days')
             ${
               canViewPrivate
@@ -363,6 +366,7 @@ export class UsersService {
   ) {
     const acceptedWhere: Prisma.SubmissionWhereInput = {
       userId,
+      kind: SubmissionKind.NORMAL,
       verdict: SubmissionVerdict.ACCEPTED,
       ...(includePrivate
         ? {}
@@ -374,6 +378,7 @@ export class UsersService {
     };
     const submissionWhere: Prisma.SubmissionWhereInput = {
       userId,
+      kind: SubmissionKind.NORMAL,
       ...(includePrivate
         ? {}
         : {
@@ -384,6 +389,7 @@ export class UsersService {
     };
     const totalSolvedWhere: Prisma.SubmissionWhereInput = {
       userId,
+      kind: SubmissionKind.NORMAL,
       verdict: SubmissionVerdict.ACCEPTED,
       problem: {
         createdById: {

@@ -51,6 +51,7 @@ export class RankingsService {
         FROM "Submission" s
         INNER JOIN "Problem" p ON p."id" = s."problemId"
         WHERE s."verdict" = 'ACCEPTED'
+          AND s."kind" = 'NORMAL'
           AND p."visibility" = 'PUBLIC'
           AND p."createdById" <> s."userId"
       ),
@@ -77,6 +78,7 @@ export class RankingsService {
         FROM "Submission" s
         INNER JOIN "Problem" p ON p."id" = s."problemId"
         WHERE s."verdict" = 'ACCEPTED'
+          AND s."kind" = 'NORMAL'
           AND p."visibility" = 'PUBLIC'
           AND p."difficulty" IS NOT NULL
           AND p."createdById" <> s."userId"

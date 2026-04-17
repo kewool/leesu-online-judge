@@ -27,6 +27,7 @@ import {
   ProblemVerificationStatus,
   ProblemVisibility,
   Prisma,
+  SubmissionKind,
   SubmissionVerdict,
   UserRole,
 } from '@prisma/client';
@@ -340,6 +341,7 @@ export class ProblemsService {
             user: {
               handle: solvedByHandle,
             },
+            kind: SubmissionKind.NORMAL,
             verdict: SubmissionVerdict.ACCEPTED,
           },
         },
@@ -358,6 +360,7 @@ export class ProblemsService {
             user: {
               handle: attemptedByHandle,
             },
+            kind: SubmissionKind.NORMAL,
           },
         },
       });
@@ -368,6 +371,7 @@ export class ProblemsService {
               user: {
                 handle: attemptedByHandle,
               },
+              kind: SubmissionKind.NORMAL,
               verdict: SubmissionVerdict.ACCEPTED,
             },
           },
@@ -385,6 +389,7 @@ export class ProblemsService {
         submissions: {
           some: {
             userId: user.sub,
+            kind: SubmissionKind.NORMAL,
             verdict: SubmissionVerdict.ACCEPTED,
           },
         },
@@ -400,6 +405,7 @@ export class ProblemsService {
           submissions: {
             some: {
               userId: user.sub,
+              kind: SubmissionKind.NORMAL,
               verdict: SubmissionVerdict.ACCEPTED,
             },
           },
@@ -494,6 +500,7 @@ export class ProblemsService {
                 submissions: {
                   where: {
                     userId: user.sub,
+                    kind: SubmissionKind.NORMAL,
                     verdict: SubmissionVerdict.ACCEPTED,
                   },
                   select: {
@@ -1271,6 +1278,7 @@ export class ProblemsService {
       where: {
         problemId: problem.id,
         userId: user.sub,
+        kind: SubmissionKind.NORMAL,
         verdict: SubmissionVerdict.ACCEPTED,
       },
       select: { id: true },
@@ -1515,6 +1523,7 @@ export class ProblemsService {
             where: {
               problemId,
               userId: user.sub,
+              kind: SubmissionKind.NORMAL,
               verdict: SubmissionVerdict.ACCEPTED,
             },
             select: { id: true },
@@ -1553,6 +1562,7 @@ export class ProblemsService {
           FROM "Submission" s
           INNER JOIN "Problem" p ON p."id" = s."problemId"
           WHERE s."userId" = ${userId}
+            AND s."kind" = 'NORMAL'
             AND s."verdict" = 'ACCEPTED'
             AND p."visibility" = 'PUBLIC'
             AND p."difficulty" IS NOT NULL
@@ -1619,6 +1629,7 @@ export class ProblemsService {
             submissions."userId"
           FROM "Submission" submissions
           WHERE submissions."problemId" = ${problemId}
+            AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
             AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
             AND submissions."sourceLength" > 0
             ${languageFilter}
@@ -1656,6 +1667,7 @@ export class ProblemsService {
           submissions."submittedAt"
         FROM "Submission" submissions
         WHERE submissions."problemId" = ${problemId}
+          AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
           AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
           AND submissions."sourceLength" > 0
           ${languageFilter}
@@ -1738,6 +1750,7 @@ export class ProblemsService {
             submissions."userId"
           FROM "Submission" submissions
           WHERE submissions."problemId" = ${problemId}
+            AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
             AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
             ${languageFilter}
           ORDER BY
@@ -1772,6 +1785,7 @@ export class ProblemsService {
             submissions."submittedAt"
           FROM "Submission" submissions
           WHERE submissions."problemId" = ${problemId}
+            AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
             AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
             ${languageFilter}
           ORDER BY
@@ -2015,6 +2029,7 @@ export class ProblemsService {
               submissions: {
                 where: {
                   userId: user.sub,
+                  kind: SubmissionKind.NORMAL,
                   verdict: SubmissionVerdict.ACCEPTED,
                 },
                 select: {

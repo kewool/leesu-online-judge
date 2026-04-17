@@ -50,6 +50,11 @@ enum SubmissionVerdict {
   PARTIAL
 }
 
+enum SubmissionKind {
+  NORMAL
+  VERIFICATION
+}
+
 enum ContestVisibility {
   PUBLIC
   PRIVATE
@@ -579,6 +584,7 @@ model Submission {
   sourceStorageKey             String
   sourceLength                 Int                          @default(0)
   languageKey                  String
+  kind                         SubmissionKind               @default(NORMAL)
   status                       SubmissionStatus             @default(QUEUED)
   verdict                      SubmissionVerdict            @default(PENDING)
   cacheHit                     Boolean                      @default(false)
@@ -603,6 +609,7 @@ model Submission {
 
   @@index([problemId, verdict])
   @@index([problemId, verdict, sourceLength, submittedAt])
+  @@index([kind, submittedAt])
   @@index([userId, submittedAt])
   @@index([contestId, submittedAt])
   @@index([problemId, languageKey, sourceHash, judgeFingerprint, finishedAt])

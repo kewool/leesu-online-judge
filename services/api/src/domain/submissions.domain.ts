@@ -20,6 +20,7 @@ import type { Request } from 'express';
 import { StorageService } from '../common/storage.service';
 import {
   ProblemJudgeDataStatus,
+  SubmissionKind,
   SubmissionAutomationReviewStatus,
   ProblemVisibility,
   Prisma,
@@ -158,6 +159,10 @@ export class SubmissionsService {
     const sourceHash = hashSubmissionSource(dto.sourceCode);
     const sourceLength = getSubmissionSourceLength(dto.sourceCode);
     const judgeFingerprint = buildJudgeFingerprint(problem);
+    const submissionKind =
+      problem.visibility === ProblemVisibility.PUBLIC
+        ? SubmissionKind.NORMAL
+        : SubmissionKind.VERIFICATION;
     const submissionId = randomUUID();
     const sourceStorageKey = buildSubmissionSourceKey(submissionId);
     const cooldownWindowMs = Math.max(0, problem.submissionCooldownSec) * 1000;
@@ -272,6 +277,7 @@ export class SubmissionsService {
               judgeFingerprint,
               sourceLength,
               languageKey: dto.languageKey,
+              kind: submissionKind,
               status: SubmissionStatus.QUEUED,
               verdict: SubmissionVerdict.PENDING,
             },
@@ -311,21 +317,25 @@ export class SubmissionsService {
             });
           }
 
-          await Promise.all([
-            tx.user.update({
-              where: { id: user.sub },
-              data: {
-                submissionCount: { increment: 1 },
-                lastActiveAt: new Date(),
-              },
-            }),
-            tx.problem.update({
+          await tx.user.update({
+            where: { id: user.sub },
+            data: {
+              submissionCount:
+                submissionKind === SubmissionKind.NORMAL
+                  ? { increment: 1 }
+                  : undefined,
+              lastActiveAt: new Date(),
+            },
+          });
+
+          if (submissionKind === SubmissionKind.NORMAL) {
+            await tx.problem.update({
               where: { id: problem.id },
               data: {
                 submissionCount: { increment: 1 },
               },
-            }),
-          ]);
+            });
+          }
 
           return created;
         });
@@ -397,6 +407,7 @@ export class SubmissionsService {
     }
 
     const where: Prisma.SubmissionWhereInput = {
+      kind: SubmissionKind.NORMAL,
       languageKey: query.languageKey,
       verdict: query.verdict as SubmissionVerdict | undefined,
       problem: problemNumber ? { number: problemNumber } : undefined,

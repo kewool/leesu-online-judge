@@ -12,6 +12,7 @@ import {
   ProblemJudgeDataStatus,
   ProblemVerificationStatus,
   SubmissionStatus,
+  SubmissionKind,
   SubmissionVerdict,
   UserRole,
 } from '@prisma/client';
@@ -1263,12 +1264,14 @@ async function syncUserAndProblemStats(
       tx.submission.count({
         where: {
           userId,
+          kind: SubmissionKind.NORMAL,
           verdict: SubmissionVerdict.ACCEPTED,
         },
       }),
       tx.submission.findMany({
         where: {
           userId,
+          kind: SubmissionKind.NORMAL,
           verdict: SubmissionVerdict.ACCEPTED,
           problem: {
             createdById: {
@@ -1284,6 +1287,7 @@ async function syncUserAndProblemStats(
       tx.submission.count({
         where: {
           problemId,
+          kind: SubmissionKind.NORMAL,
           verdict: SubmissionVerdict.ACCEPTED,
         },
       }),
