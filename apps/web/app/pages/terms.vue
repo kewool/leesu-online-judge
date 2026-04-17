@@ -54,8 +54,8 @@ const { text } = useLocale()
           </p>
           <p class="text-sm leading-7 text-muted-foreground">
             {{ text(
-              '이 권한은 채점, 검색, 중복 확인, 추천, 난이도 추정, 품질 측정, 부정행위 탐지, 운영 통계 작성, 자동화된 분류·분석 기능 개선, 그리고 이와 관련된 기능의 개발·학습·검증을 포함합니다. 비공개 콘텐츠는 외부 공개 없이 내부 운영 목적에 한해 처리됩니다.',
-              'This includes judging, search, duplicate checks, recommendations, difficulty estimation, quality measurement, abuse detection, operational statistics, improvement of automated classification and analysis features, and the development, learning, and validation of related functionality. Private content is processed only for internal operational purposes and is not publicly disclosed.',
+              '이 권한은 채점, 검색, 중복 확인, 추천, 난이도 추정, 품질 측정, 부정행위 탐지, 운영 통계 작성, 자동화된 분류·분석 기능 개선, 그리고 이와 관련된 기능의 개발·검증을 포함합니다. 비공개 콘텐츠는 외부 공개 없이 내부 운영 목적에 한해 처리됩니다.',
+              'This includes judging, search, duplicate checks, recommendations, difficulty estimation, quality measurement, abuse detection, operational statistics, improvement of automated classification and analysis features, and the development and validation of related functionality. Private content is processed only for internal operational purposes and is not publicly disclosed.',
             ) }}
           </p>
         </section>

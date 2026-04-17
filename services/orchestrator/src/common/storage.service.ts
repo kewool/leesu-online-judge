@@ -11,14 +11,21 @@ export class StorageService {
   readonly client: S3Client;
 
   constructor() {
+    const useStaticCredentials =
+      !!orchestratorConfig.s3.accessKey && !!orchestratorConfig.s3.secretKey;
+
     this.client = new S3Client({
       region: orchestratorConfig.s3.region,
-      endpoint: orchestratorConfig.s3.endpoint,
+      endpoint: orchestratorConfig.s3.endpoint ?? undefined,
       forcePathStyle: orchestratorConfig.s3.forcePathStyle,
-      credentials: {
-        accessKeyId: orchestratorConfig.s3.accessKey,
-        secretAccessKey: orchestratorConfig.s3.secretKey,
-      },
+      ...(useStaticCredentials
+        ? {
+            credentials: {
+              accessKeyId: orchestratorConfig.s3.accessKey!,
+              secretAccessKey: orchestratorConfig.s3.secretKey!,
+            },
+          }
+        : {}),
     });
   }
 
