@@ -137,6 +137,7 @@ function ensureDockerLogin(region, accountId) {
   const password = awsText(region, ['ecr', 'get-login-password'])
   run('docker', ['login', '--username', 'AWS', '--password-stdin', registry], {
     input: password,
+    stdio: ['pipe', 'inherit', 'inherit'],
   })
 }
 
