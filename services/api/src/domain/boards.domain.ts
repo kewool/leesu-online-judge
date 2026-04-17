@@ -123,6 +123,38 @@ type BoardDraftMigrationResult = {
   targetKeys: string[];
 };
 
+const DEFAULT_GLOBAL_BOARDS: Array<{
+  slug: string;
+  title: string;
+  description: string;
+  kind: BoardKind;
+}> = [
+  {
+    slug: 'general',
+    title: '자유게시판',
+    description: '자유롭게 이야기를 나누는 게시판입니다.',
+    kind: BoardKind.GENERAL,
+  },
+  {
+    slug: 'qna',
+    title: '질문게시판',
+    description: '문제나 사이트 사용법 질문을 올릴 수 있습니다.',
+    kind: BoardKind.QNA,
+  },
+  {
+    slug: 'tips',
+    title: '팁',
+    description: '학습 팁과 풀이 아이디어를 공유하는 게시판입니다.',
+    kind: BoardKind.TIPS,
+  },
+  {
+    slug: 'announcements',
+    title: '공지사항',
+    description: '서비스 공지와 운영 소식을 안내합니다.',
+    kind: BoardKind.NOTICE,
+  },
+];
+
 @Injectable()
 export class BoardsService {
   constructor(
@@ -134,6 +166,8 @@ export class BoardsService {
     query: Record<string, string | undefined>,
     user?: AuthenticatedUser,
   ) {
+    await this.ensureDefaultGlobalBoards();
+
     const scope = query.scope as BoardScope | undefined;
     const kind = parseBoardKind(query.kind);
     const items = await this.prisma.board.findMany({
@@ -464,6 +498,7 @@ export class BoardsService {
     }
 
     await this.assertCanWriteBoard(actor.sub);
+    await this.ensureDefaultGlobalBoards();
 
     const board = await this.prisma.board.findUnique({
       where: { slug: boardSlug },
@@ -952,6 +987,39 @@ export class BoardsService {
       sourceKeys,
       targetKeys,
     };
+  }
+
+  private async ensureDefaultGlobalBoards() {
+    const existing = await this.prisma.board.findMany({
+      where: {
+        slug: {
+          in: DEFAULT_GLOBAL_BOARDS.map((board) => board.slug),
+        },
+      },
+      select: {
+        slug: true,
+      },
+    });
+
+    const existingSlugs = new Set(existing.map((board) => board.slug));
+    const missingBoards = DEFAULT_GLOBAL_BOARDS.filter(
+      (board) => !existingSlugs.has(board.slug),
+    );
+
+    if (missingBoards.length === 0) {
+      return;
+    }
+
+    await this.prisma.board.createMany({
+      data: missingBoards.map((board) => ({
+        slug: board.slug,
+        title: board.title,
+        description: board.description,
+        kind: board.kind,
+        scope: BoardScope.GLOBAL,
+      })),
+      skipDuplicates: true,
+    });
   }
 
   private async resolveProblem(
@@ -1583,8 +1651,17 @@ function buildBoardAssetFileName(originalName: string, contentType: string) {
 }
 
 function buildBoardAssetAltText(originalName: string) {
-  const value = originalName.replace(/\.[^.]+$/, '').trim();
+  const value = sanitizeMarkdownAltText(originalName.replace(/\.[^.]+$/, ''));
   return value || 'image';
+}
+
+function sanitizeMarkdownAltText(value: string) {
+  return value
+    .normalize('NFKC')
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/[!()[\]`\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function getBoardAssetExtension(contentType: string) {

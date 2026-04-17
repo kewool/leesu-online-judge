@@ -2631,8 +2631,17 @@ function buildProblemAssetFileName(
 }
 
 function buildProblemAssetAltText(originalName: string) {
-  const value = originalName.replace(/\.[^.]+$/, '').trim();
+  const value = sanitizeMarkdownAltText(originalName.replace(/\.[^.]+$/, ''));
   return value || 'image';
+}
+
+function sanitizeMarkdownAltText(value: string) {
+  return value
+    .normalize('NFKC')
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200D\uFEFF]/g, ' ')
+    .replace(/[!()[\]`\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function getProblemAssetExtension(contentType: string) {
