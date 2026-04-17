@@ -64,6 +64,7 @@ type LoadedSubmission = {
   userId: string;
   problemId: string;
   contestId: string | null;
+  kind: SubmissionKind;
   sourceHash: string | null;
   judgeFingerprint: string | null;
   sourceStorageKey: string;
@@ -401,6 +402,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   private async findReusableSubmission(submission: {
     id: string;
     problemId: string;
+    kind: SubmissionKind;
     languageKey: string;
     sourceHash: string | null;
     judgeFingerprint: string | null;
@@ -415,6 +417,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           not: submission.id,
         },
         problemId: submission.problemId,
+        kind: submission.kind,
         languageKey: submission.languageKey,
         sourceHash: submission.sourceHash,
         judgeFingerprint: submission.judgeFingerprint,
@@ -705,6 +708,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       userId: string;
       problemId: string;
       contestId: string | null;
+      kind: SubmissionKind;
       submittedAt: Date;
       problem: {
         createdById: string;
@@ -760,10 +764,16 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       });
 
       await syncUserAndProblemStats(tx, submission.userId, submission.problemId);
-      if (submission.contestId) {
+      if (
+        submission.kind === SubmissionKind.NORMAL &&
+        submission.contestId
+      ) {
         await syncContestStats(tx, submission.contestId);
       }
-      if (aggregate.verdict === SubmissionVerdict.ACCEPTED) {
+      if (
+        submission.kind === SubmissionKind.NORMAL &&
+        aggregate.verdict === SubmissionVerdict.ACCEPTED
+      ) {
         await finalizeAcceptedDuelMatches(
           tx,
           submission.problemId,
@@ -801,16 +811,6 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      const notification = await tx.notification.create({
-        data: {
-          userId: submission.userId,
-          type: 'SUBMISSION',
-          title: '채점이 완료되었습니다.',
-          body: `제출 ${submission.id}의 결과는 ${aggregate.verdict} 입니다.`,
-          href: `/submissions/${submission.id}`,
-        },
-      });
-
       await this.redis.publishEvent({
         type: 'submission.updated',
         userId: submission.userId,
@@ -822,11 +822,23 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           memoryKb: aggregate.memoryKb,
         },
       });
-      await this.redis.publishEvent({
-        type: 'notification.created',
-        userId: submission.userId,
-        payload: notification,
-      });
+      if (submission.kind === SubmissionKind.NORMAL) {
+        const notification = await tx.notification.create({
+          data: {
+            userId: submission.userId,
+            type: 'SUBMISSION',
+            title: '채점이 완료되었습니다.',
+            body: `제출 ${submission.id}의 결과는 ${aggregate.verdict} 입니다.`,
+            href: `/submissions/${submission.id}`,
+          },
+        });
+
+        await this.redis.publishEvent({
+          type: 'notification.created',
+          userId: submission.userId,
+          payload: notification,
+        });
+      }
     });
 
     await this.refreshSubmissionSimilarity(submission.id);
@@ -838,6 +850,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       userId: string;
       problemId: string;
       contestId: string | null;
+      kind: SubmissionKind;
       submittedAt: Date;
       problem: {
         createdById: string;
@@ -907,10 +920,16 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       });
 
       await syncUserAndProblemStats(tx, submission.userId, submission.problemId);
-      if (submission.contestId) {
+      if (
+        submission.kind === SubmissionKind.NORMAL &&
+        submission.contestId
+      ) {
         await syncContestStats(tx, submission.contestId);
       }
-      if (cachedSubmission.verdict === SubmissionVerdict.ACCEPTED) {
+      if (
+        submission.kind === SubmissionKind.NORMAL &&
+        cachedSubmission.verdict === SubmissionVerdict.ACCEPTED
+      ) {
         await finalizeAcceptedDuelMatches(
           tx,
           submission.problemId,
@@ -948,16 +967,6 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      const notification = await tx.notification.create({
-        data: {
-          userId: submission.userId,
-          type: 'SUBMISSION',
-          title: '채점이 완료되었습니다.',
-          body: `제출 ${submission.id}의 결과는 ${cachedSubmission.verdict} 입니다.`,
-          href: `/submissions/${submission.id}`,
-        },
-      });
-
       await this.redis.publishEvent({
         type: 'submission.updated',
         userId: submission.userId,
@@ -969,11 +978,23 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           memoryKb: cachedSubmission.memoryKb,
         },
       });
-      await this.redis.publishEvent({
-        type: 'notification.created',
-        userId: submission.userId,
-        payload: notification,
-      });
+      if (submission.kind === SubmissionKind.NORMAL) {
+        const notification = await tx.notification.create({
+          data: {
+            userId: submission.userId,
+            type: 'SUBMISSION',
+            title: '채점이 완료되었습니다.',
+            body: `제출 ${submission.id}의 결과는 ${cachedSubmission.verdict} 입니다.`,
+            href: `/submissions/${submission.id}`,
+          },
+        });
+
+        await this.redis.publishEvent({
+          type: 'notification.created',
+          userId: submission.userId,
+          payload: notification,
+        });
+      }
     });
 
     await this.refreshSubmissionSimilarity(submission.id);
@@ -1019,6 +1040,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         id: true,
         userId: true,
         problemId: true,
+        kind: true,
         sourceStorageKey: true,
         sourceHash: true,
         languageKey: true,
@@ -1033,6 +1055,11 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     });
 
     if (!submission) {
+      return;
+    }
+
+    if (submission.kind !== SubmissionKind.NORMAL) {
+      await this.clearSubmissionSimilarity(submission.id);
       return;
     }
 
@@ -1079,6 +1106,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     const candidateSubmissions = await this.mainPrisma.submission.findMany({
       where: {
         problemId: submission.problemId,
+        kind: SubmissionKind.NORMAL,
         languageKey: submission.languageKey,
         verdict: SubmissionVerdict.ACCEPTED,
         userId: { not: submission.userId },
@@ -1416,6 +1444,7 @@ async function syncContestStats(
       where: {
         contestId,
         userId: participant.userId,
+        kind: SubmissionKind.NORMAL,
       },
       select: {
         problemId: true,
@@ -1500,6 +1529,7 @@ async function finalizeAcceptedDuelMatches(
         userId: {
           in: [match.playerAId, match.playerBId],
         },
+        kind: SubmissionKind.NORMAL,
         verdict: SubmissionVerdict.ACCEPTED,
         submittedAt: {
           gte: match.startedAt,
