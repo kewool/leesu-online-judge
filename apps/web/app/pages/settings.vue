@@ -29,6 +29,7 @@ const [{ data, refresh }, { data: languagesData }] = await Promise.all([
 const languages = computed(() => languagesData.value?.items ?? [])
 
 const form = reactive({
+  email: '',
   locale: 'ko',
   preferredLanguage: 'python3',
   emailNotificationsEnabled: true,
@@ -43,6 +44,7 @@ const error = ref('')
 watchEffect(() => {
   const settings = data.value?.settings
   if (!settings) return
+  form.email = settings.email || ''
   form.locale = settings.locale || 'ko'
   form.preferredLanguage = settings.preferredLanguage || 'python3'
   if (languages.value.length && !languages.value.some((item) => item.key === form.preferredLanguage)) {
@@ -62,6 +64,7 @@ async function handleSave() {
     await useApi('/users/me/settings', {
       method: 'PATCH',
       body: {
+        email: form.email,
         locale: form.locale,
         preferredLanguage: form.preferredLanguage,
         emailNotificationsEnabled: form.emailNotificationsEnabled,
@@ -69,9 +72,14 @@ async function handleSave() {
       },
     })
     await refresh()
+    await fetchMe()
     setLocale(form.locale)
     saved.value = true
-  } catch {
+  } catch (caught: any) {
+    if (caught?.data?.message) {
+      error.value = caught.data.message
+      return
+    }
     error.value = text('설정을 저장하지 못했습니다.', 'Failed to save settings.')
   } finally {
     isSaving.value = false
@@ -134,9 +142,10 @@ async function handleDeleteAccount() {
               <label for="email" class="text-sm font-medium">{{ text('이메일', 'Email') }}</label>
               <input
                 id="email"
-                :value="data?.settings?.email"
-                disabled
-                class="ui-input bg-muted"
+                v-model="form.email"
+                type="email"
+                autocomplete="email"
+                class="ui-input"
               />
             </div>
 

@@ -1047,6 +1047,8 @@ function getSubmissionSourceLength(sourceCode: string) {
   return Buffer.byteLength(sourceCode, 'utf8');
 }
 
+const JUDGE_RESULT_METRIC_VERSION = 'max-rss-v1';
+
 function buildJudgeFingerprint(problem: {
   id: string;
   judgeStrategy: string;
@@ -1059,6 +1061,7 @@ function buildJudgeFingerprint(problem: {
   return createHash('sha256')
     .update(
       JSON.stringify({
+        resultMetricVersion: JUDGE_RESULT_METRIC_VERSION,
         problemId: problem.id,
         judgeStrategy: problem.judgeStrategy,
         timeLimitMs: problem.timeLimitMs,

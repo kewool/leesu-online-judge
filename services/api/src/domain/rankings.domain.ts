@@ -67,6 +67,7 @@ export class RankingsService {
           s."userId",
           MAX(s."submittedAt") AS "latestSubmissionAt"
         FROM "Submission" s
+        WHERE s."kind" = 'NORMAL'
         GROUP BY s."userId"
       ),
       scored_solved AS (
@@ -257,6 +258,7 @@ export class RankingsService {
         FROM "Submission" s
         INNER JOIN "Problem" p ON p."id" = s."problemId"
         WHERE s."verdict" = 'ACCEPTED'
+          AND s."kind" = 'NORMAL'
           AND p."visibility" = 'PUBLIC'
           AND p."difficulty" IS NOT NULL
           AND p."createdById" <> s."userId"

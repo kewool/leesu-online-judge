@@ -19,7 +19,30 @@ type SessionUser = {
 export function useSession() {
   const user = useState<SessionUser | null>('session-user', () => null)
   const loading = useState<boolean>('session-loading', () => false)
+  const refreshing = useState<boolean>('session-refreshing', () => false)
   const { setLocale } = useLocale()
+
+  async function refreshSession() {
+    if (refreshing.value) {
+      return false
+    }
+
+    refreshing.value = true
+
+    try {
+      const response = await useApiRaw<{ user: SessionUser }>('/auth/refresh', {
+        method: 'POST',
+      })
+      user.value = response._data.user
+      setLocale(response._data.user.locale)
+      return true
+    } catch {
+      user.value = null
+      return false
+    } finally {
+      refreshing.value = false
+    }
+  }
 
   async function fetchMe() {
     if (loading.value) return
@@ -28,7 +51,13 @@ export function useSession() {
       const response = await useApi<{ user: SessionUser }>('/auth/me')
       user.value = response.user
       setLocale(response.user.locale)
-    } catch {
+    } catch (error: any) {
+      if (error?.response?.status === 401) {
+        const refreshed = await refreshSession()
+        if (refreshed) {
+          return
+        }
+      }
       user.value = null
     } finally {
       loading.value = false
@@ -36,7 +65,7 @@ export function useSession() {
   }
 
   async function login(payload: { handleOrEmail: string; password: string }) {
-    const response = await useApi<{ user: SessionUser }>('/auth/login', {
+    const response = await useApiWithForwardedCookies<{ user: SessionUser }>('/auth/login', {
       method: 'POST',
       body: payload,
     })
@@ -52,7 +81,7 @@ export function useSession() {
     displayName?: string
     locale?: string
   }) {
-    const response = await useApi<{ user: SessionUser }>('/auth/register', {
+    const response = await useApiWithForwardedCookies<{ user: SessionUser }>('/auth/register', {
       method: 'POST',
       body: payload,
     })
@@ -62,7 +91,7 @@ export function useSession() {
   }
 
   async function logout() {
-    await useApi('/auth/logout', { method: 'POST' })
+    await useApiWithForwardedCookies('/auth/logout', { method: 'POST' })
     user.value = null
     await navigateTo('/login')
   }
@@ -70,7 +99,9 @@ export function useSession() {
   return {
     user,
     loading,
+    refreshing,
     fetchMe,
+    refreshSession,
     login,
     logout,
     register,

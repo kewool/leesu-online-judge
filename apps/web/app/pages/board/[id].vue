@@ -26,7 +26,15 @@ const { data, refresh } = await useAsyncData(
 )
 
 const post = computed(() => data.value?.post)
-const isAuthor = computed(() => !!user.value && user.value.id === post.value?.author?.id)
+const canManagePost = computed(() => {
+  if (!user.value || !post.value) return false
+
+  return (
+    user.value.id === post.value.author?.id ||
+    user.value.role === 'ADMIN' ||
+    user.value.role === 'MODERATOR'
+  )
+})
 const canReport = computed(() => !!user.value && !!post.value?.viewerCanReport)
 const reportStatus = computed(() => post.value?.viewerReportStatus ?? null)
 
@@ -154,7 +162,7 @@ async function deletePost() {
             <h1 class="text-2xl font-bold">{{ post.title }}</h1>
           </div>
 
-          <div v-if="isAuthor" class="flex w-full flex-wrap gap-2 sm:w-auto">
+          <div v-if="canManagePost" class="flex w-full flex-wrap gap-2 sm:w-auto">
             <NuxtLink
               :to="`/board/${post.id}/edit`"
               class="ui-button ui-button-outline ui-button-size-sm"

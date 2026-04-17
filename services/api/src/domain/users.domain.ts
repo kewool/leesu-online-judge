@@ -81,6 +81,10 @@ class UpdateProfileDto {
 
 class UpdateSettingsDto {
   @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @IsOptional()
   @IsBoolean()
   emailNotificationsEnabled?: boolean;
 
@@ -610,24 +614,38 @@ export class UsersService {
       dto.preferredLanguage === undefined
         ? undefined
         : dto.preferredLanguage || DEFAULT_LANGUAGE_KEY;
+    const normalizedEmail =
+      dto.email === undefined ? undefined : dto.email.trim().toLowerCase();
 
-    const user = await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        ...dto,
-        locale: normalizedLocale,
-        preferredLanguage,
-      },
-      select: {
-        email: true,
-        locale: true,
-        preferredLanguage: true,
-        emailNotificationsEnabled: true,
-        submissionAlertsEnabled: true,
-      },
-    });
+    try {
+      const user = await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          email: normalizedEmail,
+          locale: normalizedLocale,
+          preferredLanguage,
+          emailNotificationsEnabled: dto.emailNotificationsEnabled,
+          submissionAlertsEnabled: dto.submissionAlertsEnabled,
+        },
+        select: {
+          email: true,
+          locale: true,
+          preferredLanguage: true,
+          emailNotificationsEnabled: true,
+          submissionAlertsEnabled: true,
+        },
+      });
 
-    return { settings: user };
+      return { settings: user };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Handle or email is already in use.');
+      }
+      throw error;
+    }
   }
 
   async listAdminUsers(
