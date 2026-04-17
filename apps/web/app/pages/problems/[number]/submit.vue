@@ -42,6 +42,13 @@ const [{ data: problemData }, { data: languagesData }] = await Promise.all([
 
 const problem = computed(() => problemData.value?.problem)
 const languages = computed(() => languagesData.value?.items ?? [])
+const isOwnPublishedProblem = computed(
+  () =>
+    !!user.value &&
+    !!problem.value &&
+    problem.value.visibility === 'PUBLIC' &&
+    problem.value.createdBy?.id === user.value.sub,
+)
 
 const languageKey = ref(DEFAULT_LANGUAGE_KEY)
 const sourceCode = ref(getLanguageTemplate(DEFAULT_LANGUAGE_KEY))
@@ -148,6 +155,14 @@ async function pollSubmission(id: string) {
 async function submitCode() {
   if (!problem.value) return
 
+  if (isOwnPublishedProblem.value) {
+    errorMessage.value = text(
+      '작성한 공개 문제는 제출할 수 없습니다.',
+      'You cannot submit your own published problem.',
+    )
+    return
+  }
+
   isSubmitting.value = true
   errorMessage.value = ''
   result.value = null
@@ -243,12 +258,19 @@ async function submitCode() {
             <button
               type="button"
               class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
-              :disabled="isSubmitting || (captchaRequired && !!captchaSiteKey && !captchaToken)"
+              :disabled="isOwnPublishedProblem || isSubmitting || (captchaRequired && !!captchaSiteKey && !captchaToken)"
               @click="submitCode"
             >
               <Play class="h-4 w-4" />
               {{ isSubmitting ? text('채점 중...', 'Judging...') : text('제출', 'Submit') }}
             </button>
+          </div>
+
+          <div
+            v-if="isOwnPublishedProblem"
+            class="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground"
+          >
+            {{ text('작성한 공개 문제는 제출하거나 점수에 반영할 수 없습니다.', 'You cannot submit your own published problem or gain score from it.') }}
           </div>
 
           <div

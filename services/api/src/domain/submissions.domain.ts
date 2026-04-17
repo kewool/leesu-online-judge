@@ -100,6 +100,8 @@ type SubmissionJudgingProgress = {
   estimatedWaitMs: number | null;
 };
 
+const SERVICE_CONNECT_NAMESPACE = 'loj-internal';
+
 @Injectable()
 export class SubmissionsService {
   constructor(
@@ -158,6 +160,15 @@ export class SubmissionsService {
       user.role !== UserRole.MODERATOR
     ) {
       throw new NotFoundException('Problem does not exist.');
+    }
+
+    if (
+      problem.visibility === ProblemVisibility.PUBLIC &&
+      problem.createdById === user.sub
+    ) {
+      throw new ForbiddenException(
+        'You cannot submit to your own published problem.',
+      );
     }
 
     const contest = dto.contestSlug
@@ -794,29 +805,57 @@ export class SubmissionsService {
   }
 
   private async dispatchToOrchestrator(submissionId: string): Promise<void> {
-    const response = await fetch(
-      `${apiConfig.urls.orchestrator}/internal/submissions/${submissionId}/dispatch`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-internal-token': apiConfig.internalServiceToken,
-        },
-      },
-    );
-
-    if (!response.ok) {
+    const markDispatchFailure = async (message: string) => {
       await this.prisma.submission.update({
         where: { id: submissionId },
         data: {
           status: SubmissionStatus.FAILED,
           verdict: SubmissionVerdict.SYSTEM_ERROR,
-          compilerOutput: 'Orchestrator dispatch failed before execution.',
+          compilerOutput: message,
           finishedAt: new Date(),
         },
       });
-      throw new BadGatewayException('Failed to dispatch submission.');
+    };
+
+    let lastError: unknown = null;
+    for (const baseUrl of buildServiceConnectBaseUrls(
+      apiConfig.urls.orchestrator,
+    )) {
+      try {
+        const response = await fetch(
+          `${baseUrl}/internal/submissions/${submissionId}/dispatch`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-internal-token': apiConfig.internalServiceToken,
+            },
+          },
+        );
+
+        if (!response.ok) {
+          await markDispatchFailure(
+            'Orchestrator dispatch failed before execution.',
+          );
+          throw new BadGatewayException('Failed to dispatch submission.');
+        }
+
+        return;
+      } catch (error) {
+        if (error instanceof BadGatewayException) {
+          throw error;
+        }
+
+        lastError = error;
+      }
     }
+
+    await markDispatchFailure(
+      'Orchestrator dispatch failed before execution.',
+    );
+    throw lastError instanceof BadGatewayException
+      ? lastError
+      : new BadGatewayException('Failed to dispatch submission.');
   }
 
   private async fetchJudgingProgress(
@@ -834,33 +873,39 @@ export class SubmissionsService {
       return null;
     }
 
-    try {
-      const response = await fetch(
-        `${apiConfig.urls.orchestrator}/internal/submissions/${submissionId}/progress`,
-        {
-          headers: {
-            'Content-Type': 'application/json',
-            'x-internal-token': apiConfig.internalServiceToken,
+    for (const baseUrl of buildServiceConnectBaseUrls(
+      apiConfig.urls.orchestrator,
+    )) {
+      try {
+        const response = await fetch(
+          `${baseUrl}/internal/submissions/${submissionId}/progress`,
+          {
+            headers: {
+              'Content-Type': 'application/json',
+              'x-internal-token': apiConfig.internalServiceToken,
+            },
           },
-        },
-      );
+        );
 
-      if (!response.ok) {
-        return status === SubmissionStatus.QUEUED
-          ? buildQueuedProgress(status)
-          : null;
+        if (!response.ok) {
+          return status === SubmissionStatus.QUEUED
+            ? buildQueuedProgress(status)
+            : null;
+        }
+
+        const payload = (await response.json()) as {
+          progress?: SubmissionJudgingProgress;
+        };
+
+        return payload.progress ?? null;
+      } catch {
+        continue;
       }
-
-      const payload = (await response.json()) as {
-        progress?: SubmissionJudgingProgress;
-      };
-
-      return payload.progress ?? null;
-    } catch {
-      return status === SubmissionStatus.QUEUED
-        ? buildQueuedProgress(status)
-        : null;
     }
+
+    return status === SubmissionStatus.QUEUED
+      ? buildQueuedProgress(status)
+      : null;
   }
 
   private async assertCanSubmit(userId: string) {
@@ -1179,6 +1224,30 @@ function buildSubmissionCaptchaPassKey(userId: string) {
 
 function buildSubmissionCreateLockKey(userId: string) {
   return `oj:submission:create:${userId}`;
+}
+
+function buildServiceConnectBaseUrls(baseUrl: string) {
+  const urls = [stripTrailingSlash(baseUrl)];
+
+  try {
+    const parsed = new URL(baseUrl);
+    if (!parsed.hostname.includes('.')) {
+      const fallback = new URL(baseUrl);
+      fallback.hostname = `${parsed.hostname}.${SERVICE_CONNECT_NAMESPACE}`;
+      const fallbackUrl = stripTrailingSlash(fallback.toString());
+      if (!urls.includes(fallbackUrl)) {
+        urls.push(fallbackUrl);
+      }
+    }
+  } catch {
+    return urls;
+  }
+
+  return urls;
+}
+
+function stripTrailingSlash(value: string) {
+  return value.replace(/\/+$/, '');
 }
 
 function delay(ms: number) {

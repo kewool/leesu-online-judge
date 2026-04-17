@@ -175,10 +175,18 @@ const languageOptions = computed(() => [
 const showDifficultyVote = computed(
   () => !!user.value && !!problem.value?.canVoteDifficulty,
 )
+const isOwnPublishedProblem = computed(
+  () =>
+    !!user.value &&
+    !!problem.value &&
+    problem.value.visibility === 'PUBLIC' &&
+    problem.value.createdBy?.id === user.value.sub,
+)
 const canSubmit = computed(
   () =>
     problem.value?.judgeDataStatus === 'READY' &&
-    (problem.value?.visibility === 'PUBLIC' || problem.value?.canEdit),
+    ((problem.value?.visibility === 'PUBLIC' && !isOwnPublishedProblem.value) ||
+      (problem.value?.visibility !== 'PUBLIC' && problem.value?.canEdit)),
 )
 const submitButtonLabel = computed(() =>
   problem.value?.canEdit && problem.value?.visibility !== 'PUBLIC'
@@ -198,6 +206,12 @@ watchEffect(() => {
 const statementHtml = computed(() => useMarkdown(problem.value?.description ?? problem.value?.statementMd ?? ''))
 const inputHtml = computed(() => useMarkdown(problem.value?.inputDescription ?? problem.value?.inputSpecMd ?? ''))
 const outputHtml = computed(() => useMarkdown(problem.value?.outputDescription ?? problem.value?.outputSpecMd ?? ''))
+const hasInputDescription = computed(() =>
+  !!(problem.value?.inputDescription ?? problem.value?.inputSpecMd ?? '').trim(),
+)
+const hasOutputDescription = computed(() =>
+  !!(problem.value?.outputDescription ?? problem.value?.outputSpecMd ?? '').trim(),
+)
 const constraintHtml = computed(() => useMarkdown(problem.value?.constraintMd ?? ''))
 
 function resetLazyTabData() {
@@ -527,6 +541,13 @@ async function toggleBookmark() {
             }}
           </div>
         </div>
+
+        <div
+          v-if="isOwnPublishedProblem"
+          class="mb-4 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-muted-foreground"
+        >
+          {{ text('작성한 공개 문제는 제출하거나 점수에 반영할 수 없습니다.', 'You cannot submit your own published problem or gain score from it.') }}
+        </div>
       </div>
 
       <div v-if="showDifficultyVote" class="mb-8">
@@ -607,11 +628,25 @@ async function toggleBookmark() {
         <section class="grid gap-6 md:grid-cols-2">
           <div>
             <h3 class="mb-2 font-semibold">{{ text('입력', 'Input') }}</h3>
-            <div class="ui-markdown bg-muted p-4" v-html="inputHtml" />
+            <div
+              v-if="hasInputDescription"
+              class="ui-markdown bg-muted p-4"
+              v-html="inputHtml"
+            />
+            <div v-else class="bg-muted p-4 text-sm text-muted-foreground">
+              {{ text('(없음)', '(none)') }}
+            </div>
           </div>
           <div>
             <h3 class="mb-2 font-semibold">{{ text('출력', 'Output') }}</h3>
-            <div class="ui-markdown bg-muted p-4" v-html="outputHtml" />
+            <div
+              v-if="hasOutputDescription"
+              class="ui-markdown bg-muted p-4"
+              v-html="outputHtml"
+            />
+            <div v-else class="bg-muted p-4 text-sm text-muted-foreground">
+              {{ text('(없음)', '(none)') }}
+            </div>
           </div>
         </section>
 

@@ -1377,13 +1377,43 @@ async function syncUserAndProblemStats(
   userId: string,
   problemId: string,
 ) {
-  const [acceptedSubmissions, solvedProblems, problemAcceptedCount] =
-    await Promise.all([
+  const problem = await tx.problem.findUnique({
+    where: { id: problemId },
+    select: { createdById: true },
+  });
+
+  if (!problem) {
+    return;
+  }
+
+  const [
+    submissionCount,
+    acceptedSubmissions,
+    solvedProblems,
+    problemSubmissionCount,
+    problemAcceptedCount,
+  ] = await Promise.all([
+      tx.submission.count({
+        where: {
+          userId,
+          kind: SubmissionKind.NORMAL,
+          problem: {
+            createdById: {
+              not: userId,
+            },
+          },
+        },
+      }),
       tx.submission.count({
         where: {
           userId,
           kind: SubmissionKind.NORMAL,
           verdict: SubmissionVerdict.ACCEPTED,
+          problem: {
+            createdById: {
+              not: userId,
+            },
+          },
         },
       }),
       tx.submission.findMany({
@@ -1406,7 +1436,19 @@ async function syncUserAndProblemStats(
         where: {
           problemId,
           kind: SubmissionKind.NORMAL,
+          userId: {
+            not: problem.createdById,
+          },
+        },
+      }),
+      tx.submission.count({
+        where: {
+          problemId,
+          kind: SubmissionKind.NORMAL,
           verdict: SubmissionVerdict.ACCEPTED,
+          userId: {
+            not: problem.createdById,
+          },
         },
       }),
     ]);
@@ -1415,6 +1457,7 @@ async function syncUserAndProblemStats(
     tx.user.update({
       where: { id: userId },
       data: {
+        submissionCount,
         acceptedCount: acceptedSubmissions,
         solvedCount: solvedProblems.length,
       },
@@ -1422,6 +1465,7 @@ async function syncUserAndProblemStats(
     tx.problem.update({
       where: { id: problemId },
       data: {
+        submissionCount: problemSubmissionCount,
         acceptedCount: problemAcceptedCount,
       },
     }),

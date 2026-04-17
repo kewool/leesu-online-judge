@@ -474,8 +474,8 @@ function handleSubmit() {
                 hasTagSearch
                   ? text('검색 결과가 없습니다.', 'No categories matched your search.')
                   : text(
-                      '카테고리 이름을 검색해 추가하세요. 새 카테고리는 관리자 페이지에서만 관리할 수 있습니다.',
-                      'Search for a category name to add it. New categories can only be managed from the admin page.',
+                      '카테고리 이름을 검색해 추가하세요.',
+                      'Search for a category name to add it.',
                     )
               }}
             </div>

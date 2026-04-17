@@ -1390,6 +1390,11 @@ export class ProblemsService {
         userId: user.sub,
         kind: SubmissionKind.NORMAL,
         verdict: SubmissionVerdict.ACCEPTED,
+        problem: {
+          createdById: {
+            not: user.sub,
+          },
+        },
       },
       select: { id: true },
     });
@@ -1635,6 +1640,11 @@ export class ProblemsService {
               userId: user.sub,
               kind: SubmissionKind.NORMAL,
               verdict: SubmissionVerdict.ACCEPTED,
+              problem: {
+                createdById: {
+                  not: user.sub,
+                },
+              },
             },
             select: { id: true },
           })
@@ -1676,6 +1686,7 @@ export class ProblemsService {
             AND s."verdict" = 'ACCEPTED'
             AND p."visibility" = 'PUBLIC'
             AND p."difficulty" IS NOT NULL
+            AND p."createdById" <> s."userId"
         ),
         ranked AS (
           SELECT
@@ -1742,6 +1753,11 @@ export class ProblemsService {
             AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
             AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
             AND submissions."sourceLength" > 0
+            AND submissions."userId" <> (
+              SELECT "createdById"
+              FROM "Problem"
+              WHERE "id" = ${problemId}
+            )
             ${languageFilter}
           ORDER BY
             submissions."userId",
@@ -1780,6 +1796,11 @@ export class ProblemsService {
           AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
           AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
           AND submissions."sourceLength" > 0
+          AND submissions."userId" <> (
+            SELECT "createdById"
+            FROM "Problem"
+            WHERE "id" = ${problemId}
+          )
           ${languageFilter}
         ORDER BY
           submissions."userId",
@@ -1862,6 +1883,11 @@ export class ProblemsService {
           WHERE submissions."problemId" = ${problemId}
             AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
             AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+            AND submissions."userId" <> (
+              SELECT "createdById"
+              FROM "Problem"
+              WHERE "id" = ${problemId}
+            )
             ${languageFilter}
           ORDER BY
             submissions."userId",
@@ -1897,6 +1923,11 @@ export class ProblemsService {
           WHERE submissions."problemId" = ${problemId}
             AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
             AND submissions."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+            AND submissions."userId" <> (
+              SELECT "createdById"
+              FROM "Problem"
+              WHERE "id" = ${problemId}
+            )
             ${languageFilter}
           ORDER BY
             submissions."userId",
@@ -2554,7 +2585,10 @@ function serializeProblem(
     createdAt: problem.createdAt,
     updatedAt: problem.updatedAt,
     createdBy: problem.createdBy,
-    isSolvedByMe: !!user && !!problem.submissions?.length,
+    isSolvedByMe:
+      !!user &&
+      problem.createdById !== user.sub &&
+      !!problem.submissions?.length,
     isBookmarkedByMe: !!user && !!problem.bookmarks?.length,
     canEdit:
       !!user &&

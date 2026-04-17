@@ -225,17 +225,21 @@ export class UsersService {
     }
 
     const canViewPrivate = canViewPrivateUserActivity(user.id, viewer);
+    const submissionProblemWhere: Prisma.ProblemWhereInput = {
+      createdById: {
+        not: user.id,
+      },
+      ...(canViewPrivate
+        ? {}
+        : {
+            visibility: ProblemVisibility.PUBLIC,
+          }),
+    };
     const problemScoreCase = buildProblemScoreCase('p."difficulty"');
     const submissionWhere: Prisma.SubmissionWhereInput = {
       userId: user.id,
       kind: SubmissionKind.NORMAL,
-      ...(canViewPrivate
-        ? {}
-        : {
-            problem: {
-              visibility: ProblemVisibility.PUBLIC,
-            },
-          }),
+      problem: submissionProblemWhere,
     };
 
     const acceptedWhere: Prisma.SubmissionWhereInput = {
@@ -277,6 +281,7 @@ export class UsersService {
           WHERE s."userId" = ${user.id}
             AND s."kind" = 'NORMAL'
             AND s."submittedAt" >= (CURRENT_DATE - INTERVAL '364 days')
+            AND p."createdById" <> ${user.id}
             ${
               canViewPrivate
                 ? Prisma.empty
@@ -330,6 +335,7 @@ export class UsersService {
             AND s."verdict" = 'ACCEPTED'
             AND s."kind" = 'NORMAL'
             AND p."difficulty" IS NOT NULL
+            AND p."createdById" <> s."userId"
             ${
               canViewPrivate
                 ? Prisma.empty
@@ -424,28 +430,26 @@ export class UsersService {
     userId: string,
     includePrivate: boolean,
   ) {
+    const submissionProblemWhere: Prisma.ProblemWhereInput = {
+      createdById: {
+        not: userId,
+      },
+      ...(includePrivate
+        ? {}
+        : {
+            visibility: ProblemVisibility.PUBLIC,
+          }),
+    };
     const acceptedWhere: Prisma.SubmissionWhereInput = {
       userId,
       kind: SubmissionKind.NORMAL,
       verdict: SubmissionVerdict.ACCEPTED,
-      ...(includePrivate
-        ? {}
-        : {
-            problem: {
-              visibility: ProblemVisibility.PUBLIC,
-            },
-          }),
+      problem: submissionProblemWhere,
     };
     const submissionWhere: Prisma.SubmissionWhereInput = {
       userId,
       kind: SubmissionKind.NORMAL,
-      ...(includePrivate
-        ? {}
-        : {
-            problem: {
-              visibility: ProblemVisibility.PUBLIC,
-            },
-          }),
+      problem: submissionProblemWhere,
     };
     const totalSolvedWhere: Prisma.SubmissionWhereInput = {
       userId,
