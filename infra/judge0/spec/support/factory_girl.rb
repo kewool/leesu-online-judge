@@ -1,5 +1,7 @@
-require 'factory_girl_rails'
+require 'factory_bot_rails'
+
+FactoryGirl = FactoryBot unless defined?(FactoryGirl)
 
 RSpec.configure do |config|
-  config.include FactoryGirl::Syntax::Methods
+  config.include FactoryBot::Syntax::Methods
 end

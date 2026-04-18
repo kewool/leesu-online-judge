@@ -33,7 +33,8 @@ EXPOSE 2358
 WORKDIR /api
 
 COPY infra/judge0/Gemfile infra/judge0/Gemfile.lock ./
-RUN RAILS_ENV=production bundle
+RUN bundle config set without 'development test' && \
+    RAILS_ENV=production bundle
 
 COPY infra/judge0/agricius ./agricius
 COPY infra/judge0/app ./app
