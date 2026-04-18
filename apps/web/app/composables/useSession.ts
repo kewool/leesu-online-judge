@@ -70,15 +70,17 @@ export function useSession() {
 
     try {
       const response = await retrySessionRequest(() =>
-        useApiRaw<{ user: SessionUser }>('/auth/refresh', {
+        useApiRaw<{ user: SessionUser; accessToken: string }>('/auth/refresh', {
           method: 'POST',
         }),
       )
+      setAccessToken(response._data.accessToken)
       user.value = response._data.user
       loaded.value = true
       setLocale(response._data.user.locale)
       return true
     } catch (error: any) {
+      clearAccessToken()
       if (!isTransientSessionError(error)) {
         user.value = null
         loaded.value = true
@@ -140,10 +142,11 @@ export function useSession() {
     password: string
     rememberMe?: boolean
   }) {
-    const response = await useApiWithForwardedCookies<{ user: SessionUser }>('/auth/login', {
+    const response = await useApiWithForwardedCookies<{ user: SessionUser; accessToken: string }>('/auth/login', {
       method: 'POST',
       body: payload,
     })
+    setAccessToken(response.accessToken)
     user.value = response.user
     loaded.value = true
     setLocale(response.user.locale)
@@ -157,10 +160,11 @@ export function useSession() {
     displayName?: string
     locale?: string
   }) {
-    const response = await useApiWithForwardedCookies<{ user: SessionUser }>('/auth/register', {
+    const response = await useApiWithForwardedCookies<{ user: SessionUser; accessToken: string }>('/auth/register', {
       method: 'POST',
       body: payload,
     })
+    setAccessToken(response.accessToken)
     user.value = response.user
     loaded.value = true
     setLocale(response.user.locale)
@@ -169,6 +173,7 @@ export function useSession() {
 
   async function logout() {
     await useApiWithForwardedCookies('/auth/logout', { method: 'POST' })
+    clearAccessToken()
     user.value = null
     loaded.value = true
     await navigateTo('/login')

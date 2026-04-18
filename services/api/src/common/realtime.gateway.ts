@@ -7,7 +7,6 @@ import {
 import { Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { Server, Socket } from 'socket.io';
-import { parseRawCookie } from './auth';
 import { apiConfig } from './config';
 
 @Injectable()
@@ -25,7 +24,19 @@ export class RealtimeGateway implements OnGatewayConnection {
   constructor(private readonly jwtService: JwtService) {}
 
   async handleConnection(@ConnectedSocket() socket: Socket): Promise<void> {
-    const token = parseRawCookie(socket.handshake.headers.cookie, 'oj_access');
+    const authToken =
+      typeof socket.handshake.auth?.token === 'string'
+        ? socket.handshake.auth.token
+        : undefined;
+    const authorizationHeader =
+      typeof socket.handshake.headers.authorization === 'string'
+        ? socket.handshake.headers.authorization
+        : undefined;
+    const bearerToken = authorizationHeader?.startsWith('Bearer ')
+      ? authorizationHeader.slice('Bearer '.length)
+      : undefined;
+    const token = authToken ?? bearerToken;
+
     if (!token) {
       socket.disconnect(true);
       return;

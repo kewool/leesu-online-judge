@@ -161,7 +161,7 @@ export function extractAccessToken(
     return authHeader.slice('Bearer '.length);
   }
 
-  return request.cookies?.oj_access;
+  return undefined;
 }
 
 export function parseRawCookie(

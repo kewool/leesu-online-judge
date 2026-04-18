@@ -218,8 +218,8 @@ watch(
   },
 )
 
-onMounted(() => {
-  const socket = connect()
+onMounted(async () => {
+  const socket = await connect()
 
   socket.on('duel.updated', async () => {
     await Promise.all([refresh(), fetchMe({ force: true })])

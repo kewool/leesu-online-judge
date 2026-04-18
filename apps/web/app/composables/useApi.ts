@@ -1,5 +1,48 @@
 import { appendResponseHeader } from 'h3'
 
+let clientAccessToken: string | null = null
+
+type RawFetchResponse<T> = Awaited<ReturnType<typeof $fetch.raw<T>>>
+
+type RequestEventWithAccessToken = ReturnType<typeof useRequestEvent> & {
+  context: {
+    ojAccessToken?: string
+  }
+}
+
+function getStoredAccessToken() {
+  if (import.meta.server) {
+    const event = useRequestEvent() as RequestEventWithAccessToken | null
+    return event?.context.ojAccessToken ?? null
+  }
+
+  return clientAccessToken
+}
+
+export function setAccessToken(token: string | null | undefined) {
+  if (import.meta.server) {
+    const event = useRequestEvent() as RequestEventWithAccessToken | null
+    if (event) {
+      if (token) {
+        event.context.ojAccessToken = token
+      } else {
+        delete event.context.ojAccessToken
+      }
+    }
+    return
+  }
+
+  clientAccessToken = token ?? null
+}
+
+export function clearAccessToken() {
+  setAccessToken(null)
+}
+
+export function getAccessToken() {
+  return getStoredAccessToken()
+}
+
 function buildApiRequestOptions<T>(
   path: string,
   options: Parameters<typeof $fetch<T>>[1] = {},
@@ -10,6 +53,7 @@ function buildApiRequestOptions<T>(
     ? config.apiInternalBaseUrl
     : config.public.apiBaseUrl
   const headers = new Headers(options.headers as HeadersInit | undefined)
+  const accessToken = getStoredAccessToken()
 
   if (import.meta.server) {
     const requestHeaders = useRequestHeaders(['cookie'])
@@ -17,6 +61,10 @@ function buildApiRequestOptions<T>(
     if (requestHeaders.cookie && !headers.has('cookie')) {
       headers.set('cookie', requestHeaders.cookie)
     }
+  }
+
+  if (accessToken && !headers.has('authorization')) {
+    headers.set('authorization', `Bearer ${accessToken}`)
   }
 
   if (!headers.has('accept-language')) {
@@ -74,26 +122,20 @@ async function performRefresh() {
   const request = buildApiRequestOptions('/auth/refresh', {
     method: 'POST',
   })
-  const response = await $fetch.raw<{ user: unknown }>(request.url, request.options)
+  const response = await $fetch.raw<{ user: unknown; accessToken: string }>(request.url, request.options)
   forwardSetCookieHeaders(response)
+  setAccessToken(response._data.accessToken)
   return response
 }
 
 async function performApiRequest<T>(
   path: string,
   options: Parameters<typeof $fetch<T>>[1] = {},
-  raw = false,
   attemptedRefresh = false,
-) {
+): Promise<T> {
   const request = buildApiRequestOptions(path, options)
 
   try {
-    if (raw) {
-      const response = await $fetch.raw<T>(request.url, request.options)
-      forwardSetCookieHeaders(response)
-      return response
-    }
-
     return await $fetch<T>(request.url, request.options)
   } catch (error: any) {
     if (!shouldRetryWithRefresh(path, error, attemptedRefresh)) {
@@ -103,10 +145,38 @@ async function performApiRequest<T>(
     try {
       await performRefresh()
     } catch {
+      clearAccessToken()
       throw error
     }
 
-    return performApiRequest<T>(path, options, raw, true)
+    return performApiRequest<T>(path, options, true)
+  }
+}
+
+async function performApiRawRequest<T>(
+  path: string,
+  options: Parameters<typeof $fetch<T>>[1] = {},
+  attemptedRefresh = false,
+): Promise<RawFetchResponse<T>> {
+  const request = buildApiRequestOptions(path, options)
+
+  try {
+    const response = await $fetch.raw<T>(request.url, request.options)
+    forwardSetCookieHeaders(response)
+    return response
+  } catch (error: any) {
+    if (!shouldRetryWithRefresh(path, error, attemptedRefresh)) {
+      throw error
+    }
+
+    try {
+      await performRefresh()
+    } catch {
+      clearAccessToken()
+      throw error
+    }
+
+    return performApiRawRequest<T>(path, options, true)
   }
 }
 
@@ -114,14 +184,14 @@ export function useApi<T>(
   path: string,
   options: Parameters<typeof $fetch<T>>[1] = {},
 ) {
-  return performApiRequest<T>(path, options, false) as Promise<T>
+  return performApiRequest<T>(path, options)
 }
 
-export async function useApiRaw<T>(
+export function useApiRaw<T>(
   path: string,
   options: Parameters<typeof $fetch<T>>[1] = {},
 ) {
-  return performApiRequest<T>(path, options, true) as Promise<Awaited<ReturnType<typeof $fetch.raw<T>>>>
+  return performApiRawRequest<T>(path, options)
 }
 
 export async function useApiWithForwardedCookies<T>(
@@ -129,6 +199,5 @@ export async function useApiWithForwardedCookies<T>(
   options: Parameters<typeof $fetch<T>>[1] = {},
 ) {
   const response = await useApiRaw<T>(path, options)
-
   return response._data
 }

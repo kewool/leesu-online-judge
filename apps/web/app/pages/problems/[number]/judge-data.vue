@@ -35,7 +35,6 @@ if (!user.value) {
 
 const problemNumber = computed(() => String(route.params.number))
 const isSaving = ref(false)
-const isPublishing = ref(false)
 const isUpdatingDuelSettings = ref(false)
 const errorMessage = ref('')
 const testcaseFileInput = ref<HTMLInputElement | null>(null)
@@ -56,73 +55,6 @@ const problem = computed(() => problemBundle.data.value?.problem)
 const judgeData = computed(() => judgeDataBundle.data.value?.judgeData)
 const isAdmin = computed(() => user.value?.role === 'ADMIN')
 const duelEligible = computed(() => judgeData.value?.duelEligible ?? problem.value?.duelEligible ?? true)
-const canPublish = computed(
-  () =>
-    problem.value?.judgeDataStatus === 'READY' &&
-    problem.value?.verificationStatus === 'VERIFIED' &&
-    problem.value?.visibility !== 'PUBLIC',
-)
-const publishBlockedReason = computed(() => {
-  if (!problem.value) {
-    return ''
-  }
-
-  if (problem.value.visibility === 'PUBLIC') {
-    return text('이미 공개된 문제입니다.', 'This problem is already public.')
-  }
-
-  if (problem.value.judgeDataStatus !== 'READY') {
-    return text(
-      '먼저 채점 데이터를 저장해야 공개할 수 있습니다.',
-      'Save judge data before publishing.',
-    )
-  }
-
-  if (problem.value.verificationStatus !== 'VERIFIED') {
-    return text(
-      '검증 제출이 정답으로 통과해야 공개할 수 있습니다.',
-      'A verification submission must pass before publishing.',
-    )
-  }
-
-  return ''
-})
-
-const publishChecklist = computed(() => {
-  if (!problem.value) {
-    return []
-  }
-
-  return [
-    {
-      key: 'judge-data',
-      title: text('채점 데이터', 'Judge data'),
-      done: problem.value.judgeDataStatus === 'READY',
-      detail:
-        problem.value.judgeDataStatus === 'READY'
-          ? text('테스트케이스가 준비되었습니다.', 'Test cases are ready.')
-          : text('아직 저장되지 않았습니다.', 'Not saved yet.'),
-    },
-    {
-      key: 'verification',
-      title: text('검증 제출', 'Verification'),
-      done: problem.value.verificationStatus === 'VERIFIED',
-      detail:
-        problem.value.verificationStatus === 'VERIFIED'
-          ? text('정답 검증이 완료되었습니다.', 'Verification passed.')
-          : text('정답 검증이 필요합니다.', 'Verification is still required.'),
-    },
-    {
-      key: 'visibility',
-      title: text('공개 상태', 'Visibility'),
-      done: problem.value.visibility === 'PUBLIC',
-      detail:
-        problem.value.visibility === 'PUBLIC'
-          ? text('현재 공개 중입니다.', 'Currently public.')
-          : text('현재 비공개 초안입니다.', 'Currently private draft.'),
-    },
-  ]
-})
 
 if (problem.value && !problem.value.canEdit) {
   await navigateTo(`/problems/${problemNumber.value}`)
@@ -275,30 +207,6 @@ async function saveJudgeData() {
   }
 }
 
-async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
-  errorMessage.value = ''
-  isPublishing.value = true
-
-  try {
-    const response = await useApi<any>(`/problems/${problemNumber.value}`, {
-      method: 'PATCH',
-      body: {
-        visibility,
-      },
-    })
-
-    problemBundle.data.value = {
-      problem: response.problem,
-    }
-  } catch (error: any) {
-    errorMessage.value =
-      error?.data?.message ??
-      text('공개 상태를 변경하지 못했습니다.', 'Failed to change visibility.')
-  } finally {
-    isPublishing.value = false
-  }
-}
-
 async function updateDuelEligible(nextValue: boolean) {
   errorMessage.value = ''
   isUpdatingDuelSettings.value = true
@@ -370,91 +278,6 @@ async function updateDuelEligible(nextValue: boolean) {
 
         <div v-if="errorMessage" class="ui-alert ui-alert-destructive">
           {{ errorMessage }}
-        </div>
-
-        <div class="ui-card">
-          <div class="ui-card-header">
-            <div class="ui-card-title">{{ text('공개 준비 상태', 'Publishing readiness') }}</div>
-            <div class="ui-card-description">
-              {{
-                text(
-                  '채점 데이터 저장과 검증 제출 통과가 끝나면 바로 공개할 수 있습니다.',
-                  'Once judge data is saved and verification passes, you can publish immediately.',
-                )
-              }}
-            </div>
-          </div>
-
-          <div class="ui-card-content space-y-5">
-            <div class="grid gap-3 md:grid-cols-3">
-              <div
-                v-for="item in publishChecklist"
-                :key="item.key"
-                class="rounded-lg border p-4"
-                :class="item.done ? 'border-green-500/30 bg-green-500/5' : 'border-border bg-background'"
-              >
-                <div class="mb-2 flex items-center justify-between gap-3">
-                  <div class="text-sm font-semibold">{{ item.title }}</div>
-                  <span
-                    :class="[
-                      'ui-badge',
-                      item.done ? 'ui-badge-secondary text-green-700' : 'ui-badge-outline',
-                    ]"
-                  >
-                    {{ item.done ? text('완료', 'Done') : text('대기', 'Pending') }}
-                  </span>
-                </div>
-                <div class="text-sm text-muted-foreground">{{ item.detail }}</div>
-              </div>
-            </div>
-
-            <div
-              class="rounded-lg border border-border bg-muted/30 p-4"
-            >
-              <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                <div class="space-y-1">
-                  <div class="text-sm font-semibold">
-                    {{
-                      canPublish
-                        ? text('공개할 준비가 끝났습니다.', 'This problem is ready to publish.')
-                        : publishBlockedReason
-                    }}
-                  </div>
-                  <div class="text-sm text-muted-foreground">
-                    {{
-                      problem.visibility === 'PUBLIC'
-                        ? text('이미 공개 중이며 필요하면 다시 비공개 초안으로 돌릴 수 있습니다.', 'It is already public, and you can move it back to draft if needed.')
-                        : text('공개 전 상태를 한 번 더 확인한 뒤 진행하세요.', 'Review the current state once more before publishing.')
-                    }}
-                  </div>
-                </div>
-
-                <div class="flex flex-col gap-3 sm:flex-row">
-                  <button
-                    type="button"
-                    class="ui-button ui-button-default ui-button-size-default"
-                    :disabled="isPublishing || !canPublish"
-                    @click="setVisibility('PUBLIC')"
-                  >
-                    {{
-                      isPublishing
-                        ? text('공개 중...', 'Publishing...')
-                        : text('지금 공개', 'Publish now')
-                    }}
-                  </button>
-
-                  <button
-                    type="button"
-                    class="ui-button ui-button-outline ui-button-size-default"
-                    :disabled="isPublishing || problem.visibility === 'DRAFT'"
-                    @click="setVisibility('DRAFT')"
-                  >
-                    {{ text('다시 비공개 초안으로', 'Move back to draft') }}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
         </div>
 
         <div v-if="isAdmin" class="ui-card">

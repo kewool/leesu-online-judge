@@ -299,6 +299,8 @@ export class ProblemsService {
       ? Number(query.maxDifficulty)
       : undefined;
     const onlyMine = query.mine === 'true' || query.mine === '1';
+    const publicOnly =
+      query.publicOnly === 'true' || query.publicOnly === '1';
     const onlyBookmarked =
       query.bookmarked === 'true' || query.bookmarked === '1';
 
@@ -411,6 +413,8 @@ export class ProblemsService {
       createdById: onlyMine ? user?.sub : undefined,
       visibility: onlyMine
         ? undefined
+        : publicOnly
+          ? ProblemVisibility.PUBLIC
         : canViewPrivateActivityByHandle
           ? undefined
           : user &&

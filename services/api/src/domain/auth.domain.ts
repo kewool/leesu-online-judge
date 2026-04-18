@@ -94,6 +94,10 @@ type AuthResponse = {
   };
 };
 
+type IssuedAuthResponse = AuthResponse & {
+  accessToken: string;
+};
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -431,11 +435,11 @@ export class AuthController {
     @Body() dto: RegisterDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
-  ): Promise<AuthResponse> {
+  ): Promise<IssuedAuthResponse> {
     const { payload, accessToken, refreshToken } =
       await this.authService.register(dto, { ip: request.ip });
-    writeAuthCookies(response, accessToken, refreshToken, true);
-    return payload;
+    writeAuthCookies(response, refreshToken, true);
+    return { ...payload, accessToken };
   }
 
   @Public()
@@ -445,11 +449,11 @@ export class AuthController {
     @Body() dto: LoginDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
-  ): Promise<AuthResponse> {
+  ): Promise<IssuedAuthResponse> {
     const { payload, accessToken, refreshToken, rememberMe } =
       await this.authService.login(dto, { ip: request.ip });
-    writeAuthCookies(response, accessToken, refreshToken, rememberMe);
-    return payload;
+    writeAuthCookies(response, refreshToken, rememberMe);
+    return { ...payload, accessToken };
   }
 
   @Public()
@@ -459,22 +463,17 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
     @Body() body: Record<string, never>,
-  ): Promise<AuthResponse> {
+  ): Promise<IssuedAuthResponse> {
     if (body && Object.keys(body).length > 0) {
       throw new BadRequestException('Refresh does not accept a request body.');
     }
 
     const { payload, accessToken, refreshToken, rememberMe } =
-      await this.authService.refresh(response.req.cookies?.oj_refresh, {
+      await this.authService.refresh(request.cookies?.oj_refresh, {
         ip: request.ip,
       });
-    writeAuthCookies(
-      response,
-      accessToken,
-      refreshToken,
-      rememberMe,
-    );
-    return payload;
+    writeAuthCookies(response, refreshToken, rememberMe);
+    return { ...payload, accessToken };
   }
 
   @Public()
@@ -496,11 +495,9 @@ export class AuthController {
 
 function writeAuthCookies(
   response: Response,
-  accessToken: string,
   refreshToken: string,
   rememberMe: boolean,
 ): void {
-  const accessCookieOptions = baseCookieOptions();
   const refreshCookieOptions = rememberMe
     ? {
         ...baseCookieOptions(),
@@ -508,12 +505,10 @@ function writeAuthCookies(
       }
     : baseCookieOptions();
 
-  response.cookie('oj_access', accessToken, accessCookieOptions);
   response.cookie('oj_refresh', refreshToken, refreshCookieOptions);
 }
 
 function clearAuthCookies(response: Response): void {
-  response.clearCookie('oj_access', baseCookieOptions());
   response.clearCookie('oj_refresh', baseCookieOptions());
 }
 
