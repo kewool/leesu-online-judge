@@ -346,22 +346,9 @@ export class SubmissionsService {
           await tx.user.update({
             where: { id: user.sub },
             data: {
-              submissionCount:
-                submissionKind === SubmissionKind.NORMAL
-                  ? { increment: 1 }
-                  : undefined,
               lastActiveAt: new Date(),
             },
           });
-
-          if (submissionKind === SubmissionKind.NORMAL) {
-            await tx.problem.update({
-              where: { id: problem.id },
-              data: {
-                submissionCount: { increment: 1 },
-              },
-            });
-          }
 
           return created;
         });
@@ -401,6 +388,12 @@ export class SubmissionsService {
     if (visibilityFilter) {
       andFilters.push(visibilityFilter);
     }
+
+    andFilters.push({
+      verdict: {
+        not: SubmissionVerdict.SYSTEM_ERROR,
+      },
+    });
 
     if (search) {
       andFilters.push({

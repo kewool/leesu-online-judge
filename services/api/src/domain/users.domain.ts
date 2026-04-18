@@ -239,6 +239,9 @@ export class UsersService {
     const submissionWhere: Prisma.SubmissionWhereInput = {
       userId: user.id,
       kind: SubmissionKind.NORMAL,
+      verdict: {
+        not: SubmissionVerdict.SYSTEM_ERROR,
+      },
       problem: submissionProblemWhere,
     };
 
@@ -449,6 +452,9 @@ export class UsersService {
     const submissionWhere: Prisma.SubmissionWhereInput = {
       userId,
       kind: SubmissionKind.NORMAL,
+      verdict: {
+        not: SubmissionVerdict.SYSTEM_ERROR,
+      },
       problem: submissionProblemWhere,
     };
     const totalSolvedWhere: Prisma.SubmissionWhereInput = {

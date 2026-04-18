@@ -1,6 +1,7 @@
 import { appendResponseHeader } from 'h3'
 
 let clientAccessToken: string | null = null
+let refreshRequestPromise: Promise<{ accessToken: string }> | null = null
 
 type RawFetchResponse<T> = Awaited<ReturnType<typeof $fetch.raw<T>>>
 
@@ -118,14 +119,25 @@ function shouldRetryWithRefresh(path: string, error: any, attemptedRefresh: bool
   return status === 401
 }
 
-async function performRefresh() {
-  const request = buildApiRequestOptions('/auth/refresh', {
-    method: 'POST',
-  })
-  const response = await $fetch.raw<{ user: unknown; accessToken: string }>(request.url, request.options)
-  forwardSetCookieHeaders(response)
-  setAccessToken(response._data.accessToken)
-  return response
+export async function refreshAccessToken() {
+  if (!refreshRequestPromise) {
+    const request = buildApiRequestOptions('/auth/refresh', {
+      method: 'POST',
+    })
+
+    refreshRequestPromise = $fetch
+      .raw<{ accessToken: string }>(request.url, request.options)
+      .then((response) => {
+        forwardSetCookieHeaders(response)
+        setAccessToken(response._data.accessToken)
+        return response._data
+      })
+      .finally(() => {
+        refreshRequestPromise = null
+      })
+  }
+
+  return refreshRequestPromise
 }
 
 async function performApiRequest<T>(
@@ -143,7 +155,7 @@ async function performApiRequest<T>(
     }
 
     try {
-      await performRefresh()
+      await refreshAccessToken()
     } catch {
       clearAccessToken()
       throw error
@@ -170,7 +182,7 @@ async function performApiRawRequest<T>(
     }
 
     try {
-      await performRefresh()
+      await refreshAccessToken()
     } catch {
       clearAccessToken()
       throw error

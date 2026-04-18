@@ -17,7 +17,7 @@ import {
 import { createHash } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma, UserRole } from '@prisma/client';
-import { compare, hash } from 'bcryptjs';
+import { compare, hash } from 'bcrypt';
 import {
   IsBoolean,
   IsEmail,
@@ -96,6 +96,10 @@ type AuthResponse = {
 };
 
 type IssuedAuthResponse = AuthResponse & {
+  accessToken: string;
+};
+
+type RefreshedAuthResponse = {
   accessToken: string;
 };
 
@@ -213,10 +217,12 @@ export class AuthService {
 
     assertAccountAvailable(user);
 
-    await this.prisma.user.update({
-      where: { id: user.id },
-      data: { lastActiveAt: new Date() },
-    });
+    void this.prisma.user
+      .update({
+        where: { id: user.id },
+        data: { lastActiveAt: new Date() },
+      })
+      .catch(() => undefined);
 
     const rememberMe = dto.rememberMe ?? false;
     const tokens = await this.issueTokens(
@@ -238,10 +244,7 @@ export class AuthService {
     rawRefreshToken: string | undefined,
     requestMeta?: { ip?: string | null },
   ): Promise<{
-    payload: AuthResponse;
     accessToken: string;
-    refreshToken: string;
-    rememberMe: boolean;
   }> {
     await this.assertPublicAuthRateLimit(
       'refresh',
@@ -293,19 +296,6 @@ export class AuthService {
         throw new UnauthorizedException('Refresh token is not recognized.');
       }
 
-      const revoked = await tx.refreshToken.updateMany({
-        where: {
-          id: matchedToken.id,
-          revokedAt: null,
-          expiresAt: { gt: now },
-        },
-        data: { revokedAt: now },
-      });
-
-      if (revoked.count !== 1) {
-        throw new UnauthorizedException('Refresh token is not recognized.');
-      }
-
       const currentUser = await tx.user.findUnique({
         where: { id: refreshPayload.sub },
       });
@@ -318,19 +308,15 @@ export class AuthService {
       return currentUser;
     });
 
-    const tokens = await this.issueTokens(
-      user.id,
-      user.handle,
-      user.role,
-      refreshPayload.rememberMe ?? true,
-    );
-    return {
-      payload: {
-        user: serializeUser(user),
+    const accessToken = await this.jwtService.signAsync(
+      { sub: user.id, handle: user.handle, role: user.role },
+      {
+        secret: apiConfig.jwt.accessSecret,
+        expiresIn: apiConfig.jwt.accessTtlSeconds,
       },
-      ...tokens,
-      rememberMe: refreshPayload.rememberMe ?? true,
-    };
+    );
+
+    return { accessToken };
   }
 
   async logout(rawRefreshToken: string | undefined): Promise<void> {
@@ -473,17 +459,18 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
     @Body() body: Record<string, never>,
-  ): Promise<IssuedAuthResponse> {
+  ): Promise<RefreshedAuthResponse> {
     if (body && Object.keys(body).length > 0) {
       throw new BadRequestException('Refresh does not accept a request body.');
     }
 
-    const { payload, accessToken, refreshToken, rememberMe } =
-      await this.authService.refresh(request.cookies?.oj_refresh, {
+    const { accessToken } = await this.authService.refresh(
+      request.cookies?.oj_refresh,
+      {
         ip: request.ip,
-      });
-    writeAuthCookies(response, refreshToken, rememberMe);
-    return { ...payload, accessToken };
+      },
+    );
+    return { accessToken };
   }
 
   @Public()
@@ -508,6 +495,8 @@ function writeAuthCookies(
   refreshToken: string,
   rememberMe: boolean,
 ): void {
+  clearLegacyAccessCookies(response);
+
   const refreshCookieOptions = rememberMe
     ? {
         ...baseCookieOptions(),
@@ -519,7 +508,16 @@ function writeAuthCookies(
 }
 
 function clearAuthCookies(response: Response): void {
+  clearLegacyAccessCookies(response);
   response.clearCookie('oj_refresh', baseCookieOptions());
+}
+
+function clearLegacyAccessCookies(response: Response): void {
+  response.clearCookie('oj_access', {
+    ...baseCookieOptions(),
+    domain: undefined,
+  });
+  response.clearCookie('oj_access', baseCookieOptions());
 }
 
 function baseCookieOptions() {

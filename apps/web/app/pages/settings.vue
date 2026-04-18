@@ -8,7 +8,7 @@ const { localeOptions, setLocale, text } = useLocale()
 await fetchMe()
 
 if (!user.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 type SettingsPayload = {

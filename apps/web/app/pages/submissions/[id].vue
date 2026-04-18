@@ -8,7 +8,7 @@ const AsyncCodeEditor = defineAsyncComponent(
 )
 
 const route = useRoute()
-const { user, fetchMe } = useSession()
+const { user } = useSession()
 const { text } = useLocale()
 const {
   formatDateTime,
@@ -17,8 +17,6 @@ const {
   getVerdictClass,
   getVerdictLabel,
 } = useUi()
-
-void fetchMe()
 
 const submissionId = computed(() => String(route.params.id ?? ''))
 

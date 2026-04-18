@@ -8,7 +8,7 @@ definePageMeta({
 
 const route = useRoute()
 const router = useRouter()
-const { user, fetchMe } = useSession()
+const { user } = useSession()
 const { text } = useLocale()
 const {
   formatDate,
@@ -22,9 +22,8 @@ const {
   getVerdictLabel,
 } = useUi()
 
-const sessionPromise = fetchMe()
-
 const problemNumber = computed(() => String(route.params.number))
+const loginRedirectPath = computed(() => buildLoginRedirectPath(route.fullPath))
 const submissionsPage = ref(1)
 const mySubmissionsPage = ref(1)
 const shortCodePage = ref(1)
@@ -97,17 +96,15 @@ const solvedQuery = computed(() => {
   return params.toString()
 })
 
-const [, { data: problemData }, { data: languagesData }] = await Promise.all([
-  sessionPromise,
-  useAsyncData(
-    () => `problem-${problemNumber.value}`,
-    () => useApi<any>(`/problems/${problemNumber.value}`),
-  ),
-  useAsyncData(
-    'problem-detail-languages',
-    () => useApi<{ items: Array<{ key: string; label: string }> }>('/languages'),
-  ),
-])
+const { data: problemData } = await useAsyncData(
+  () => `problem-${problemNumber.value}`,
+  () => useApi<any>(`/problems/${problemNumber.value}`),
+)
+const { data: languagesData, execute: loadLanguages } = await useLazyAsyncData(
+  'problem-detail-languages',
+  () => useApi<{ items: Array<{ key: string; label: string }> }>('/languages'),
+  { immediate: false },
+)
 
 const problemTabs = ['description', 'submissions', 'my-submissions', 'solved', 'shortcode', 'discussion', 'note'] as const
 type ProblemTab = (typeof problemTabs)[number]
@@ -247,7 +244,14 @@ async function loadMySubmissions() {
   }
 }
 
+async function ensureLanguagesLoaded() {
+  if (!languagesData.value) {
+    await loadLanguages()
+  }
+}
+
 async function loadShortCodeRankings() {
+  await ensureLanguagesLoaded()
   shortCodeLoading.value = true
   try {
     shortCodeRankingData.value = await useApi<any>(
@@ -259,6 +263,7 @@ async function loadShortCodeRankings() {
 }
 
 async function loadSolvedUsers() {
+  await ensureLanguagesLoaded()
   solvedLoading.value = true
   try {
     solvedUsersData.value = await useApi<any>(`/problems/${problemNumber.value}/solved?${solvedQuery.value}`)
@@ -503,7 +508,7 @@ async function toggleBookmark() {
             </NuxtLink>
             <NuxtLink
               v-else-if="!user && canSubmit"
-              to="/login"
+              :to="loginRedirectPath"
               class="ui-button ui-button-default ui-button-size-default"
             >
               {{ text('로그인 후 제출', 'Log in to submit') }}
@@ -648,6 +653,20 @@ async function toggleBookmark() {
           </div>
         </section>
 
+        <section v-if="problem.constraints?.length || problem.constraintMd">
+          <h2 class="mb-4 text-lg font-semibold">{{ text('제약 조건', 'Constraints') }}</h2>
+          <div v-if="problem.constraints?.length" class="space-y-2">
+            <div
+              v-for="constraint in problem.constraints"
+              :key="constraint"
+              class="rounded-md border border-border bg-muted/40 px-4 py-3 text-sm"
+            >
+              {{ constraint }}
+            </div>
+          </div>
+          <div v-else class="ui-markdown" v-html="constraintHtml" />
+        </section>
+
         <section>
           <h2 class="mb-4 text-lg font-semibold">{{ text('예시', 'Examples') }}</h2>
           <div v-if="examples.length === 0" class="ui-empty">{{ text('등록된 예시가 없습니다.', 'No examples have been added.') }}</div>
@@ -678,20 +697,6 @@ async function toggleBookmark() {
               </div>
             </div>
           </div>
-        </section>
-
-        <section v-if="problem.constraints?.length || problem.constraintMd">
-          <h2 class="mb-4 text-lg font-semibold">{{ text('제약 조건', 'Constraints') }}</h2>
-          <div v-if="problem.constraints?.length" class="space-y-2">
-            <div
-              v-for="constraint in problem.constraints"
-              :key="constraint"
-              class="rounded-md border border-border bg-muted/40 px-4 py-3 text-sm"
-            >
-              {{ constraint }}
-            </div>
-          </div>
-          <div v-else class="ui-markdown" v-html="constraintHtml" />
         </section>
       </div>
 

@@ -153,6 +153,11 @@ class UpsertProblemDto {
 
 class UpdateProblemDto {
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  number?: number;
+
+  @IsOptional()
   @IsString()
   @MaxLength(200)
   title?: string;
@@ -357,6 +362,9 @@ export class ProblemsService {
               handle: attemptedByHandle,
             },
             kind: SubmissionKind.NORMAL,
+            verdict: {
+              not: SubmissionVerdict.SYSTEM_ERROR,
+            },
           },
         },
       });
@@ -800,15 +808,15 @@ export class ProblemsService {
 
     try {
       const resolvedTags = await this.resolveProblemTags(dto.tags);
-      const latest = await this.prisma.problem.findFirst({
+      const existingNumbers = await this.prisma.problem.findMany({
         orderBy: {
-          number: 'desc',
+          number: 'asc',
         },
         select: {
           number: true,
         },
       });
-      const nextNumber = (latest?.number ?? 0) + 1;
+      const nextNumber = findNextAvailableProblemNumber(existingNumbers);
       const storage = resolveProblemStorage(nextNumber);
       const migratedDraftAssets = dto.draftAssetKey
         ? await this.migrateDraftAssetsForCreate(
@@ -913,6 +921,8 @@ export class ProblemsService {
       where: { number: problemNumber },
       select: {
         id: true,
+        number: true,
+        title: true,
         createdById: true,
         visibility: true,
         judgeDataStatus: true,
@@ -930,6 +940,7 @@ export class ProblemsService {
         timeLimitMs: true,
         memoryLimitKb: true,
         outputLimitKb: true,
+        assetPrefix: true,
       },
     });
 
@@ -941,6 +952,7 @@ export class ProblemsService {
       existing.createdById === actor.sub ||
       actor.role === UserRole.ADMIN ||
       actor.role === UserRole.MODERATOR;
+    const canChangeIdentity = actor.role === UserRole.ADMIN;
 
     if (!canManage) {
       throw new ForbiddenException(
@@ -948,9 +960,15 @@ export class ProblemsService {
       );
     }
 
-    if (dto.title !== undefined) {
-      throw new BadRequestException(
-        'Problem title cannot be changed after creation.',
+    if (dto.title !== undefined && !canChangeIdentity) {
+      throw new ForbiddenException(
+        'Only administrators can change the problem title.',
+      );
+    }
+
+    if (dto.number !== undefined && !canChangeIdentity) {
+      throw new ForbiddenException(
+        'Only administrators can change the problem number.',
       );
     }
 
@@ -958,6 +976,31 @@ export class ProblemsService {
       existing,
       dto,
     );
+    const nextNumber = dto.number ?? existing.number;
+    const currentExamples = normalizeExamples(existing.examplesJson);
+    const nextExamples =
+      dto.examples === undefined
+        ? currentExamples
+        : normalizeExamples(dto.examples);
+    const renumberedProblemAssets =
+      nextNumber !== existing.number
+        ? remapProblemAssetUrlsForRenumber(
+            existing.number,
+            nextNumber,
+            dto.statementMd ?? existing.statementMd,
+            dto.inputSpecMd ?? existing.inputSpecMd,
+            dto.outputSpecMd ?? existing.outputSpecMd,
+            dto.constraintMd === undefined
+              ? existing.constraintMd
+              : dto.constraintMd,
+            dto.hintMd === undefined ? existing.hintMd : dto.hintMd,
+            nextExamples,
+          )
+        : null;
+    const nextAssetPrefix =
+      nextNumber !== existing.number
+        ? resolveStoredProblemAssetPrefix(existing)
+        : undefined;
 
     if (dto.visibility !== undefined) {
       assertSupportedProblemVisibility(dto.visibility);
@@ -999,49 +1042,155 @@ export class ProblemsService {
             })),
           };
 
-    const problem = await this.prisma.problem.update({
-      where: { id: existing.id },
-      data: {
-        visibility: nextVisibility,
-        verificationStatus: invalidatesVerification
-          ? ProblemVerificationStatus.PENDING
-          : undefined,
-        verificationRequiredAt: invalidatesVerification ? new Date() : undefined,
-        verifiedAt: invalidatesVerification ? null : undefined,
-        verifiedSubmissionId: invalidatesVerification ? null : undefined,
-        judgeStrategy: dto.judgeStrategy,
-        summary: dto.summary,
-        statementMd: dto.statementMd,
-        inputSpecMd: dto.inputSpecMd,
-        outputSpecMd: dto.outputSpecMd,
-        constraintMd: dto.constraintMd,
-        constraints: dto.constraints,
-        examplesJson:
-          dto.examples === undefined
-            ? undefined
-            : normalizeExamples(dto.examples),
-        hintMd: dto.hintMd,
-        source: dto.source,
-        timeLimitMs: dto.timeLimitMs,
-        memoryLimitKb: dto.memoryLimitKb,
-        outputLimitKb: dto.outputLimitKb,
-        tags: tagsUpdate,
-      },
-      include: {
-        createdBy: {
-          select: {
-            id: true,
-            handle: true,
-            displayName: true,
+    let problem;
+    try {
+      problem = await this.prisma.problem.update({
+        where: { id: existing.id },
+        data: {
+          number: dto.number,
+          title: dto.title,
+          visibility: nextVisibility,
+          verificationStatus: invalidatesVerification
+            ? ProblemVerificationStatus.PENDING
+            : undefined,
+          verificationRequiredAt: invalidatesVerification
+            ? new Date()
+            : undefined,
+          verifiedAt: invalidatesVerification ? null : undefined,
+          verifiedSubmissionId: invalidatesVerification ? null : undefined,
+          judgeStrategy: dto.judgeStrategy,
+          summary: dto.summary,
+          statementMd: renumberedProblemAssets?.statementMd ?? dto.statementMd,
+          inputSpecMd:
+            renumberedProblemAssets?.inputSpecMd ?? dto.inputSpecMd,
+          outputSpecMd:
+            renumberedProblemAssets?.outputSpecMd ?? dto.outputSpecMd,
+          constraintMd:
+            renumberedProblemAssets?.constraintMd ?? dto.constraintMd,
+          constraints: dto.constraints,
+          examplesJson:
+            renumberedProblemAssets?.examples ??
+            (dto.examples === undefined
+              ? undefined
+              : normalizeExamples(dto.examples)),
+          hintMd: renumberedProblemAssets?.hintMd ?? dto.hintMd,
+          source: dto.source,
+          timeLimitMs: dto.timeLimitMs,
+          memoryLimitKb: dto.memoryLimitKb,
+          outputLimitKb: dto.outputLimitKb,
+          assetPrefix: nextAssetPrefix,
+          tags: tagsUpdate,
+        },
+        include: {
+          createdBy: {
+            select: {
+              id: true,
+              handle: true,
+              displayName: true,
+            },
+          },
+          tags: {
+            include: { tag: true },
           },
         },
-        tags: {
-          include: { tag: true },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Problem number is already in use.');
+      }
+      throw error;
+    }
+
+    return { problem: serializeProblem(problem, actor) };
+  }
+
+  async delete(problemNumber: number, actor: AuthenticatedUser | undefined) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    if (actor.role !== UserRole.ADMIN) {
+      throw new ForbiddenException(
+        'Only administrators can delete problems.',
+      );
+    }
+
+    const problem = await this.prisma.problem.findUnique({
+      where: { number: problemNumber },
+      select: {
+        id: true,
+        number: true,
+        title: true,
+        bundleManifestKey: true,
+        testcaseBundleKey: true,
+        assetPrefix: true,
+        _count: {
+          select: {
+            duelMatches: true,
+          },
         },
       },
     });
 
-    return { problem: serializeProblem(problem, actor) };
+    if (!problem) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    if (problem._count.duelMatches > 0) {
+      throw new ConflictException(
+        'Problems used in duel history cannot be deleted.',
+      );
+    }
+
+    try {
+      await this.prisma.$transaction([
+        this.prisma.post.updateMany({
+          where: {
+            problemId: problem.id,
+          },
+          data: {
+            problemId: null,
+          },
+        }),
+        this.prisma.problem.delete({
+          where: {
+            id: problem.id,
+          },
+        }),
+      ]);
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2003'
+      ) {
+        throw new ConflictException(
+          'Problem cannot be deleted because it is still referenced elsewhere.',
+        );
+      }
+      throw error;
+    }
+
+    const storage = resolveProblemAssetStorage(problem);
+    await Promise.all([
+      this.storage
+        .deleteProblemObject(problem.bundleManifestKey)
+        .catch(() => undefined),
+      this.storage
+        .deleteProblemObject(problem.testcaseBundleKey)
+        .catch(() => undefined),
+      this.storage
+        .deleteProblemObjectsByPrefix(`${storage.assetPrefix}/`)
+        .catch(() => undefined),
+    ]);
+
+    return {
+      deleted: true,
+      problemNumber: problem.number,
+      title: problem.title,
+    };
   }
 
   async getJudgeData(
@@ -1219,7 +1368,7 @@ export class ProblemsService {
     }
 
     const fileName = buildProblemAssetFileName(file.originalname, contentType);
-    const storage = resolveProblemStorage(problem.number);
+    const storage = resolveProblemAssetStorage(problem);
     const assetKey = `${storage.assetPrefix}/${fileName}`;
 
     await this.storage.putProblemBuffer(assetKey, file.buffer, contentType);
@@ -1280,7 +1429,7 @@ export class ProblemsService {
     actor: AuthenticatedUser | undefined,
   ) {
     const problem = await this.getAssetReadableProblem(problemNumber, actor);
-    const storage = resolveProblemStorage(problem.number);
+    const storage = resolveProblemAssetStorage(problem);
     const object = await this.storage.getProblemObject(
       `${storage.assetPrefix}/${fileName}`,
     );
@@ -2081,6 +2230,7 @@ export class ProblemsService {
         memoryLimitKb: true,
         bundleManifestKey: true,
         testcaseBundleKey: true,
+        assetPrefix: true,
       },
     });
 
@@ -2186,6 +2336,7 @@ export class ProblemsService {
         number: true,
         createdById: true,
         visibility: true,
+        assetPrefix: true,
       },
     });
 
@@ -2583,6 +2734,15 @@ export class ProblemsController {
       dto,
     );
   }
+
+  @Roles('ADMIN')
+  @Delete('problems/:number')
+  async delete(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.delete(parseProblemNumber(numberParam), user);
+  }
 }
 
 function serializeProblem(
@@ -2703,6 +2863,29 @@ function parseProblemSort(
     default:
       return onlyMine ? [{ updatedAt: 'desc' }] : [{ number: 'asc' }];
   }
+}
+
+function findNextAvailableProblemNumber(
+  problems: Array<{ number: number }>,
+) {
+  let nextNumber = 1;
+
+  for (const problem of problems) {
+    if (problem.number < nextNumber) {
+      continue;
+    }
+
+    if (problem.number === nextNumber) {
+      nextNumber += 1;
+      continue;
+    }
+
+    if (problem.number > nextNumber) {
+      break;
+    }
+  }
+
+  return nextNumber;
 }
 
 function parseProblemNumber(value: string) {
@@ -2839,6 +3022,22 @@ function resolveProblemStorage(problemNumber: number) {
   };
 }
 
+function resolveStoredProblemAssetPrefix(problem: {
+  number: number;
+  assetPrefix?: string | null;
+}) {
+  return problem.assetPrefix ?? resolveProblemStorage(problem.number).assetPrefix;
+}
+
+function resolveProblemAssetStorage(problem: {
+  number: number;
+  assetPrefix?: string | null;
+}) {
+  return {
+    assetPrefix: resolveStoredProblemAssetPrefix(problem),
+  };
+}
+
 function resolveProblemDraftAssetStorage(userId: string, draftKey: string) {
   return {
     assetPrefix: `assets/problem-drafts/${userId}/${draftKey}`,
@@ -2963,6 +3162,86 @@ function replaceProblemDraftAssetUrls(
   }
 
   return nextValue;
+}
+
+function remapProblemAssetUrlsForRenumber(
+  previousProblemNumber: number,
+  nextProblemNumber: number,
+  statementMd: string,
+  inputSpecMd: string,
+  outputSpecMd: string,
+  constraintMd: string | null,
+  hintMd: string | null,
+  examples: ProblemExampleInput[],
+) {
+  return {
+    statementMd: replaceProblemAssetUrlsForRenumber(
+      statementMd,
+      previousProblemNumber,
+      nextProblemNumber,
+    ),
+    inputSpecMd: replaceProblemAssetUrlsForRenumber(
+      inputSpecMd,
+      previousProblemNumber,
+      nextProblemNumber,
+    ),
+    outputSpecMd: replaceProblemAssetUrlsForRenumber(
+      outputSpecMd,
+      previousProblemNumber,
+      nextProblemNumber,
+    ),
+    constraintMd:
+      constraintMd === null
+        ? null
+        : replaceProblemAssetUrlsForRenumber(
+            constraintMd,
+            previousProblemNumber,
+            nextProblemNumber,
+          ),
+    hintMd:
+      hintMd === null
+        ? null
+        : replaceProblemAssetUrlsForRenumber(
+            hintMd,
+            previousProblemNumber,
+            nextProblemNumber,
+          ),
+    examples: examples.map((example) => ({
+      ...example,
+      explanation:
+        example.explanation === undefined
+          ? undefined
+          : replaceProblemAssetUrlsForRenumber(
+              example.explanation,
+              previousProblemNumber,
+              nextProblemNumber,
+            ),
+    })),
+  };
+}
+
+function replaceProblemAssetUrlsForRenumber(
+  value: string,
+  previousProblemNumber: number,
+  nextProblemNumber: number,
+) {
+  const prefix = escapeRegExp(buildProblemAssetUrl(previousProblemNumber, ''));
+  const pattern = new RegExp(`${prefix}([^\\s)\"]+)`, 'g');
+
+  return value.replace(pattern, (_, encodedFileName: string) =>
+    buildProblemAssetUrl(
+      nextProblemNumber,
+      safeDecodeProblemAssetFileName(encodedFileName),
+    ),
+  );
+}
+
+function safeDecodeProblemAssetFileName(value: string) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }
 
 function escapeRegExp(value: string) {

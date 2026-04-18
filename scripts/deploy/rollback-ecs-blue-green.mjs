@@ -1,11 +1,12 @@
 import {
-  ensureAlbContext,
   getDesiredCountForActiveService,
   getRepoRoot,
   hasFlag,
   printBlueGreenPlan,
   resolveConfig,
+  resolveOrchestratorSlotContext,
   resolveSlotContext,
+  ensureAlbContext,
   scaleService,
   switchTraffic,
   waitForService,
@@ -19,43 +20,99 @@ if (hasFlag('--help')) {
 
 Usage:
   npm run deploy:ecs:rollback -- -- --services api,web
-  npm run deploy:ecs:rollback -- -- --services web --no-wait
+  npm run deploy:ecs:rollback -- -- --services orchestrator,api
+  npm run deploy:ecs:rollback -- -- --services orchestrator --no-wait
 `)
   process.exit(0)
 }
 
-const { region, cluster, albName, apiHost, services, shouldWait } = resolveConfig()
+const config = resolveConfig()
+const { region, cluster, albName, apiHost, shouldWait } = config
+const explicitlyRequestedServices = new Set(config.services)
+const services = [...config.services]
+if (explicitlyRequestedServices.has('orchestrator') && !services.includes('api')) {
+  services.push('api')
+}
+
 const albContext = ensureAlbContext(region, albName, apiHost)
-const serviceContexts = Object.fromEntries(
-  services.map((service) => [
-    service,
-    resolveSlotContext(region, cluster, service, albContext),
-  ]),
-)
+const serviceContexts = {}
+
+if (services.includes('api')) {
+  serviceContexts.api = resolveSlotContext(region, cluster, 'api', albContext)
+}
+if (services.includes('web')) {
+  serviceContexts.web = resolveSlotContext(region, cluster, 'web', albContext)
+}
+if (services.includes('orchestrator')) {
+  serviceContexts.orchestrator = resolveOrchestratorSlotContext(
+    region,
+    cluster,
+    serviceContexts.api,
+  )
+}
+
 printBlueGreenPlan(serviceContexts)
 
-for (const service of services) {
-  const context = serviceContexts[service]
-  const rollbackServiceName = context.active.serviceName
-  const currentServiceName = context.inactive.serviceName
+if (services.includes('orchestrator')) {
+  const context = serviceContexts.orchestrator
   const currentDesiredCount = getDesiredCountForActiveService(
     region,
     cluster,
-    currentServiceName,
+    context.active.serviceName,
   )
 
   console.log(
-    `Preparing rollback for ${service}: ${currentServiceName} -> ${rollbackServiceName}`,
+    `Preparing orchestrator rollback: ${context.active.serviceName} -> ${context.inactive.serviceName}`,
   )
-  scaleService(region, cluster, rollbackServiceName, currentDesiredCount)
+  scaleService(region, cluster, context.inactive.serviceName, currentDesiredCount)
 
   if (shouldWait) {
-    waitForService(region, cluster, rollbackServiceName)
-    waitForTargetGroup(region, context.active.targetGroupArn, currentDesiredCount)
+    waitForService(region, cluster, context.inactive.serviceName)
+  }
+}
+
+if (services.includes('api')) {
+  const context = serviceContexts.api
+  const currentDesiredCount = getDesiredCountForActiveService(
+    region,
+    cluster,
+    context.active.serviceName,
+  )
+
+  console.log(
+    `Preparing rollback for api: ${context.active.serviceName} -> ${context.inactive.serviceName}`,
+  )
+  scaleService(region, cluster, context.inactive.serviceName, currentDesiredCount)
+
+  if (shouldWait) {
+    waitForService(region, cluster, context.inactive.serviceName)
+    waitForTargetGroup(region, context.inactive.targetGroupArn, currentDesiredCount)
   }
 
-  switchTraffic(region, service, albContext, context.active.targetGroupArn)
-  console.log(`Rolled ${service} traffic back to ${context.active.slot}.`)
+  switchTraffic(region, 'api', albContext, context.inactive.targetGroupArn)
+  console.log(`Rolled api traffic back to ${context.inactive.slot}.`)
+}
+
+if (services.includes('web')) {
+  const context = serviceContexts.web
+  const currentDesiredCount = getDesiredCountForActiveService(
+    region,
+    cluster,
+    context.active.serviceName,
+  )
+
+  console.log(
+    `Preparing rollback for web: ${context.active.serviceName} -> ${context.inactive.serviceName}`,
+  )
+  scaleService(region, cluster, context.inactive.serviceName, currentDesiredCount)
+
+  if (shouldWait) {
+    waitForService(region, cluster, context.inactive.serviceName)
+    waitForTargetGroup(region, context.inactive.targetGroupArn, currentDesiredCount)
+  }
+
+  switchTraffic(region, 'web', albContext, context.inactive.targetGroupArn)
+  console.log(`Rolled web traffic back to ${context.inactive.slot}.`)
 }
 
 console.log('Blue/green rollback completed.')

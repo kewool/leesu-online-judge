@@ -5,7 +5,8 @@ const route = useRoute()
 const mobileMenuOpen = ref(false)
 const userMenuOpen = ref(false)
 const menuRoot = ref<HTMLElement | null>(null)
-const { user, logout } = useSession()
+const { user, logout, loaded } = useSession()
+const hasRefreshCookie = useState<boolean>('session-has-refresh-cookie', () => false)
 const { text } = useLocale()
 
 const navLinks = computed(() => [
@@ -23,6 +24,8 @@ const currentLabel = computed(() => user.value?.displayName || user.value?.handl
 const currentAvatarUrl = computed(() => user.value?.avatarUrl ?? null)
 const isStaff = computed(() => user.value?.role === 'ADMIN' || user.value?.role === 'MODERATOR')
 const isAdmin = computed(() => user.value?.role === 'ADMIN')
+const loginRedirectPath = computed(() => buildLoginRedirectPath(route.fullPath))
+const waitingForSession = computed(() => hasRefreshCookie.value && !loaded.value)
 
 function closeMenus() {
   mobileMenuOpen.value = false
@@ -125,7 +128,7 @@ watch(
                   class="flex items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors hover:bg-accent"
                 >
                   <Shield class="h-4 w-4" />
-                  {{ text('사용자 관리', 'User management') }}
+                  {{ text('유저 관리', 'User management') }}
                 </NuxtLink>
                 <NuxtLink
                   v-if="isAdmin"
@@ -164,8 +167,13 @@ watch(
             </div>
           </template>
 
+          <template v-else-if="waitingForSession">
+            <div class="h-9 w-20 animate-pulse rounded-md bg-muted" />
+            <div class="h-9 w-24 animate-pulse rounded-md bg-muted" />
+          </template>
+
           <template v-else>
-            <NuxtLink to="/login" class="ui-button ui-button-ghost ui-button-size-sm">
+            <NuxtLink :to="loginRedirectPath" class="ui-button ui-button-ghost ui-button-size-sm">
               {{ text('로그인', 'Log in') }}
             </NuxtLink>
             <NuxtLink to="/register" class="ui-button ui-button-default ui-button-size-sm">
@@ -208,20 +216,36 @@ watch(
 
         <div class="mt-4 flex flex-col gap-2 border-t border-border px-3 pt-4">
           <template v-if="user">
-            <NuxtLink :to="`/profile/${currentHandle}`" class="py-2 text-sm">{{ text('프로필', 'Profile') }}</NuxtLink>
-            <NuxtLink to="/settings" class="py-2 text-sm">{{ text('설정', 'Settings') }}</NuxtLink>
-            <NuxtLink v-if="isStaff" to="/admin/users" class="py-2 text-sm">{{ text('사용자 관리', 'User management') }}</NuxtLink>
-            <NuxtLink v-if="isAdmin" to="/admin/categories" class="py-2 text-sm">{{ text('카테고리 관리', 'Category management') }}</NuxtLink>
-            <NuxtLink v-if="isStaff" to="/admin/code-similarity" class="py-2 text-sm">{{ text('유사도 검토', 'Similarity review') }}</NuxtLink>
-            <NuxtLink v-if="isStaff" to="/admin/automation-reviews" class="py-2 text-sm">{{ text('자동화 검토', 'Automation review') }}</NuxtLink>
+            <NuxtLink :to="`/profile/${currentHandle}`" class="py-2 text-sm">
+              {{ text('프로필', 'Profile') }}
+            </NuxtLink>
+            <NuxtLink to="/settings" class="py-2 text-sm">
+              {{ text('설정', 'Settings') }}
+            </NuxtLink>
+            <NuxtLink v-if="isStaff" to="/admin/users" class="py-2 text-sm">
+              {{ text('유저 관리', 'User management') }}
+            </NuxtLink>
+            <NuxtLink v-if="isAdmin" to="/admin/categories" class="py-2 text-sm">
+              {{ text('카테고리 관리', 'Category management') }}
+            </NuxtLink>
+            <NuxtLink v-if="isStaff" to="/admin/code-similarity" class="py-2 text-sm">
+              {{ text('유사도 검토', 'Similarity review') }}
+            </NuxtLink>
+            <NuxtLink v-if="isStaff" to="/admin/automation-reviews" class="py-2 text-sm">
+              {{ text('자동화 검토', 'Automation review') }}
+            </NuxtLink>
             <button type="button" class="py-2 text-left text-sm text-destructive" @click="handleLogout">
               {{ text('로그아웃', 'Log out') }}
             </button>
           </template>
 
+          <template v-else-if="waitingForSession">
+            <div class="h-9 w-full animate-pulse rounded-md bg-muted" />
+          </template>
+
           <template v-else>
             <div class="flex gap-2">
-              <NuxtLink to="/login" class="ui-button ui-button-ghost ui-button-size-sm flex-1">
+              <NuxtLink :to="loginRedirectPath" class="ui-button ui-button-ghost ui-button-size-sm flex-1">
                 {{ text('로그인', 'Log in') }}
               </NuxtLink>
               <NuxtLink to="/register" class="ui-button ui-button-default ui-button-size-sm flex-1">

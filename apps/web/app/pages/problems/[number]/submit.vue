@@ -29,7 +29,7 @@ const {
 await fetchMe()
 
 if (!user.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 const [{ data: problemData }, { data: languagesData }] = await Promise.all([

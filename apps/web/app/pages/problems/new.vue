@@ -6,7 +6,7 @@ const { text } = useLocale()
 await fetchMe()
 
 if (!user.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 const isSaving = ref(false)

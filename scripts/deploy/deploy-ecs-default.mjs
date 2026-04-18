@@ -3,8 +3,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
-const ROLLING_SERVICES = ['orchestrator', 'judge0-server', 'judge0-worker']
-const BLUE_GREEN_SERVICES = ['api', 'web']
+const ROLLING_SERVICES = ['judge0-server', 'judge0-worker']
+const BLUE_GREEN_SERVICES = ['orchestrator', 'api', 'web']
 const ALL_SERVICES = [...ROLLING_SERVICES, ...BLUE_GREEN_SERVICES]
 
 function readArg(flag, fallback = undefined) {
@@ -104,13 +104,14 @@ if (hasFlag('--help')) {
   console.log(`Default ECS deploy entrypoint.
 
 Behavior:
-  - api/web -> blue/green by default
-  - orchestrator/judge0-server/judge0-worker -> rolling deploy
+  - orchestrator/api/web -> blue/green by default
+  - judge0-server/judge0-worker -> rolling deploy
   - mixed requests run rolling services first, then blue/green services
 
 Usage:
   npm run deploy:ecs -- -- --services api,web --tag 20260418-8
   npm run deploy:ecs -- -- --services orchestrator,api,web --tag 20260418-8
+  npm run deploy:ecs -- -- --services orchestrator --tag 20260418-8
   npm run deploy:ecs -- -- --services judge0-server,judge0-worker --tag 20260418-8
 
 Notes:
@@ -148,4 +149,3 @@ if (blueGreenServices.length > 0) {
   const blueGreenArgs = replaceArg(baseArgs, '--services', blueGreenServices.join(','))
   runScript('deploy-ecs-blue-green.mjs', blueGreenArgs)
 }
-

@@ -3,11 +3,9 @@ import { Eye, MessageSquare, Plus } from 'lucide-vue-next'
 
 definePageMeta({ titleText: { ko: '게시판', en: 'Board' } })
 
-const { user, fetchMe } = useSession()
+const { user } = useSession()
 const { text } = useLocale()
 const { formatRelativeDate } = useUi()
-
-void fetchMe()
 
 const activeTab = ref<'all' | 'general' | 'problem' | 'qna' | 'notice' | 'tips'>('all')
 const search = ref('')

@@ -86,15 +86,20 @@ export function useSession() {
     refreshing.value = true
 
     try {
-      const response = await retrySessionRequest(() =>
-        useApiRaw<{ user: SessionUser; accessToken: string }>('/auth/refresh', {
-          method: 'POST',
-        }),
+      const refreshed = await retrySessionRequest(() =>
+        refreshAccessToken(),
       )
-      setAccessToken(response._data.accessToken)
-      user.value = response._data.user
+
+      if (!refreshed.accessToken) {
+        return false
+      }
+
+      const response = await retrySessionRequest(() =>
+        useApi<{ user: SessionUser }>('/auth/me'),
+      )
+      user.value = response.user
       loaded.value = true
-      setLocale(response._data.user.locale)
+      setLocale(response.user.locale)
       return true
     } catch (error: any) {
       clearAccessToken()

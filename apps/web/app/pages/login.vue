@@ -1,14 +1,16 @@
 <script setup lang="ts">
 definePageMeta({ titleText: { ko: '로그인', en: 'Log in' } })
 
-const { user, fetchMe, login } = useSession()
+const route = useRoute()
+const { user, login } = useSession()
 const { text } = useLocale()
+const redirectTarget = computed(() =>
+  normalizeLoginRedirect(typeof route.query.redirect === 'string' ? route.query.redirect : '/'),
+)
 
-void fetchMe().then(async () => {
-  if (user.value) {
-    await navigateTo('/')
-  }
-})
+if (user.value) {
+  await navigateTo(redirectTarget.value)
+}
 
 const form = reactive({
   handleOrEmail: '',
@@ -25,7 +27,7 @@ async function handleSubmit() {
 
   try {
     await login(form)
-    await navigateTo('/')
+    await navigateTo(redirectTarget.value)
   } catch {
     error.value = text(
       '아이디 또는 이메일과 비밀번호를 확인해 주세요.',

@@ -3,11 +3,9 @@ import { Swords, Trophy } from 'lucide-vue-next'
 
 definePageMeta({ titleText: { ko: '랭킹', en: 'Ranking' } })
 
-const { user, fetchMe } = useSession()
+const { user } = useSession()
 const { text } = useLocale()
 const { getTierClass } = useUi()
-
-void fetchMe()
 
 const rankingMode = ref<'problem' | 'duel'>('problem')
 const search = ref('')

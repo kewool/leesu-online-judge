@@ -1,12 +1,24 @@
 <script setup lang="ts">
 const route = useRoute()
 const { locale, pick } = useLocale()
-const { fetchMe } = useSession()
+const { fetchMe, loaded } = useSession()
+const hasRefreshCookie = useState<boolean>('session-has-refresh-cookie', () => false)
 
 if (import.meta.server) {
-  const cookieHeader = useRequestHeaders(['cookie']).cookie ?? ''
-  if (cookieHeader.includes('oj_refresh=')) {
+  const refreshCookie = useCookie<string | null>('oj_refresh')
+  hasRefreshCookie.value = !!refreshCookie.value
+  if (hasRefreshCookie.value) {
+    try {
+      await fetchMe()
+    } catch {
+      // Session bootstrap must not take the whole app down.
+    }
+  }
+} else if (hasRefreshCookie.value && !loaded.value) {
+  try {
     await fetchMe()
+  } catch {
+    // Ignore transient bootstrap failures and let the page render.
   }
 }
 

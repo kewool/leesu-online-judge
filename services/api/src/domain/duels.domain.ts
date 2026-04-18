@@ -714,6 +714,9 @@ export class DuelsService {
         },
         problemId: match.problemId,
         kind: SubmissionKind.NORMAL,
+        verdict: {
+          not: SubmissionVerdict.SYSTEM_ERROR,
+        },
         submittedAt: {
           gte: match.startedAt,
           ...(match.finishedAt ? { lte: match.finishedAt } : {}),

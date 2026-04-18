@@ -5,11 +5,9 @@ definePageMeta({ titleText: { ko: '문제집', en: 'Workbooks' } })
 
 const route = useRoute()
 const router = useRouter()
-const { user, fetchMe } = useSession()
+const { user } = useSession()
 const { text } = useLocale()
 const { formatDate } = useUi()
-
-void fetchMe()
 
 const sortOptions = computed(() => [
   { value: 'updated', label: text('최근 수정순', 'Recently updated') },
@@ -135,7 +133,7 @@ function clearFilters() {
 
 async function toggleLike(workbook: any) {
   if (!user.value) {
-    await navigateTo('/login')
+    await navigateToLoginRedirect()
     return
   }
 

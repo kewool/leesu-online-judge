@@ -3,11 +3,9 @@ definePageMeta({ titleText: { ko: '문제', en: 'Problems' } })
 
 const route = useRoute()
 const router = useRouter()
-const { user, fetchMe } = useSession()
+const { user } = useSession()
 const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
-
-void fetchMe()
 
 const sortOptions = computed(() => [
   { value: 'number_asc', label: text('번호 오름차순', 'Number ascending') },

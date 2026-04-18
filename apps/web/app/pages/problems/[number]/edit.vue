@@ -16,13 +16,15 @@ const {
 await fetchMe()
 
 if (!user.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 const problemNumber = computed(() => String(route.params.number))
 const isSaving = ref(false)
 const isPublishing = ref(false)
+const isDeleting = ref(false)
 const errorMessage = ref('')
+const isAdmin = computed(() => user.value?.role === 'ADMIN')
 
 const { data: problemData } = await useAsyncData(
   () => `problem-edit-${problemNumber.value}`,
@@ -36,6 +38,7 @@ const canPublish = computed(
     problem.value?.verificationStatus === 'VERIFIED' &&
     problem.value?.visibility !== 'PUBLIC',
 )
+
 const publishBlockedReason = computed(() => {
   if (!problem.value) {
     return ''
@@ -79,7 +82,8 @@ async function handleSubmit(payload: Record<string, unknown>) {
     await navigateTo(`/problems/${response.problem.number}`)
   } catch (error: any) {
     errorMessage.value =
-      error?.data?.message ?? text('문제를 수정하지 못했습니다.', 'Failed to update the problem.')
+      error?.data?.message ??
+      text('문제를 수정하지 못했습니다.', 'Failed to update the problem.')
   } finally {
     isSaving.value = false
   }
@@ -106,6 +110,37 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
       text('공개 상태를 변경하지 못했습니다.', 'Failed to change visibility.')
   } finally {
     isPublishing.value = false
+  }
+}
+
+async function handleDelete() {
+  if (
+    !import.meta.client ||
+    !window.confirm(
+      text(
+        '이 문제를 삭제하시겠습니까? 문제의 북마크, 노트, 제출 기록도 함께 삭제됩니다.',
+        'Delete this problem? Bookmarks, notes, and submissions will also be removed.',
+      ),
+    )
+  ) {
+    return
+  }
+
+  errorMessage.value = ''
+  isDeleting.value = true
+
+  try {
+    await useApi(`/problems/${problemNumber.value}`, {
+      method: 'DELETE',
+    })
+
+    await navigateTo('/problems')
+  } catch (error: any) {
+    errorMessage.value =
+      error?.data?.message ??
+      text('문제를 삭제하지 못했습니다.', 'Failed to delete the problem.')
+  } finally {
+    isDeleting.value = false
   }
 }
 
@@ -149,7 +184,7 @@ async function handleUploadImage(file: File) {
             <div class="ui-card-description">
               {{
                 text(
-                  '편집 화면에서 현재 준비 상태를 확인하고 바로 공개할 수 있습니다.',
+                  '이 화면에서 현재 준비 상태를 확인하고 바로 공개할 수 있습니다.',
                   'Review readiness here and publish directly from the edit page.',
                 )
               }}
@@ -216,6 +251,20 @@ async function handleUploadImage(file: File) {
               >
                 {{ text('채점 데이터 페이지', 'Open judge data page') }}
               </NuxtLink>
+
+              <button
+                v-if="isAdmin"
+                type="button"
+                class="ui-button ui-button-destructive ui-button-size-default"
+                :disabled="isDeleting"
+                @click="handleDelete"
+              >
+                {{
+                  isDeleting
+                    ? text('삭제 중...', 'Deleting...')
+                    : text('문제 삭제', 'Delete problem')
+                }}
+              </button>
             </div>
           </div>
         </div>
@@ -227,7 +276,8 @@ async function handleUploadImage(file: File) {
           :error-message="errorMessage"
           :initial-problem="problem"
           :upload-image="handleUploadImage"
-          :allow-title-edit="false"
+          :allow-title-edit="isAdmin"
+          :allow-number-edit="isAdmin"
           @submit="handleSubmit"
         />
       </div>

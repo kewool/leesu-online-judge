@@ -10,7 +10,7 @@ const { getTierClass, hasProblemTier } = useUi()
 await fetchMe()
 
 if (!user.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 const form = reactive({

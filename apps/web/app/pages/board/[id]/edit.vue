@@ -16,7 +16,7 @@ const boardOrder = {
 await fetchMe()
 
 if (!user.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 const [{ data: postData }, { data: boardsData }] = await Promise.all([

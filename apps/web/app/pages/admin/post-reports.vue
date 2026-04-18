@@ -8,7 +8,7 @@ const { formatDateTime } = useUi()
 await fetchMe()
 
 if (!sessionUser.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 if (sessionUser.value?.role !== 'ADMIN' && sessionUser.value?.role !== 'MODERATOR') {

@@ -16,7 +16,7 @@ const boardOrder = {
 await fetchMe()
 
 if (!user.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 const { data: boardsData } = await useAsyncData('board-new-boards', () => useApi<any>('/boards'))

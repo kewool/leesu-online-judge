@@ -8,7 +8,7 @@ const { formatDateTime, formatSourceLength, getLanguageLabel, getVerdictClass, g
 await fetchMe()
 
 if (!sessionUser.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 if (sessionUser.value?.role !== 'ADMIN' && sessionUser.value?.role !== 'MODERATOR') {

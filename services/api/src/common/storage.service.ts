@@ -1,6 +1,8 @@
 import {
+  DeleteObjectsCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -147,5 +149,40 @@ export class StorageService {
         Key: key,
       }),
     );
+  }
+
+  async deleteProblemObjectsByPrefix(prefix: string) {
+    let continuationToken: string | undefined;
+
+    do {
+      const response = await this.client.send(
+        new ListObjectsV2Command({
+          Bucket: apiConfig.s3.problemsBucket,
+          Prefix: prefix,
+          ContinuationToken: continuationToken,
+        }),
+      );
+
+      const objects =
+        response.Contents?.flatMap((item) =>
+          item.Key ? [{ Key: item.Key }] : [],
+        ) ?? [];
+
+      if (objects.length > 0) {
+        await this.client.send(
+          new DeleteObjectsCommand({
+            Bucket: apiConfig.s3.problemsBucket,
+            Delete: {
+              Objects: objects,
+              Quiet: true,
+            },
+          }),
+        );
+      }
+
+      continuationToken = response.IsTruncated
+        ? response.NextContinuationToken
+        : undefined;
+    } while (continuationToken);
   }
 }

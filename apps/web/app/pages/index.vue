@@ -4,11 +4,9 @@ import { ArrowRight, BookOpen, Code, MessageSquare, Target, Trophy, Users, Zap }
 definePageMeta({ titleText: { ko: '홈', en: 'Home' } })
 
 const runtimeConfig = useRuntimeConfig()
-const { user, fetchMe } = useSession()
+const { user } = useSession()
 const { locale, text } = useLocale()
 const { getTierClass, hasProblemTier } = useUi()
-
-void fetchMe()
 
 const rankingCurrentHandle = computed(() => user.value?.handle ?? '')
 
@@ -127,7 +125,7 @@ useHead(() => ({
               <div class="ui-card-header">
                 <Target class="mb-2 h-8 w-8" />
                 <div class="ui-card-title">{{ text('단계별 문제', 'Progressive problems') }}</div>
-                <div class="ui-card-description">{{ text('기초 구현부터 자료구조까지 단계별로 풀 수 있습니다.', 'Practice in a clear progression from basic implementation to data structures and beyond.') }}</div>
+                <div class="ui-card-description">{{ text('기초 구현부터 심화 알고리즘까지 단계별로 풀 수 있습니다.', 'Practice in a clear progression from fundamentals to advanced algorithms.') }}</div>
               </div>
             </div>
             <div class="ui-card">

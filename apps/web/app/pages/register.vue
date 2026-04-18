@@ -1,14 +1,12 @@
 <script setup lang="ts">
 definePageMeta({ titleText: { ko: '회원가입', en: 'Sign up' } })
 
-const { user, fetchMe, register } = useSession()
+const { user, register } = useSession()
 const { locale, text } = useLocale()
 
-void fetchMe().then(async () => {
-  if (user.value) {
-    await navigateTo('/')
-  }
-})
+if (user.value) {
+  await navigateTo('/')
+}
 
 const form = reactive({
   handle: '',

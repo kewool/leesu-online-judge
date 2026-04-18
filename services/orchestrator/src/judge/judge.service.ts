@@ -959,7 +959,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           memoryKb: aggregate.memoryKb,
         },
       });
-      if (submission.kind === SubmissionKind.NORMAL) {
+      if (
+        submission.kind === SubmissionKind.NORMAL &&
+        aggregate.verdict !== SubmissionVerdict.SYSTEM_ERROR
+      ) {
         const notification = await tx.notification.create({
           data: {
             userId: submission.userId,
@@ -1115,7 +1118,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           memoryKb: cachedSubmission.memoryKb,
         },
       });
-      if (submission.kind === SubmissionKind.NORMAL) {
+      if (
+        submission.kind === SubmissionKind.NORMAL &&
+        cachedSubmission.verdict !== SubmissionVerdict.SYSTEM_ERROR
+      ) {
         const notification = await tx.notification.create({
           data: {
             userId: submission.userId,
@@ -1534,6 +1540,9 @@ async function syncUserAndProblemStats(
         where: {
           userId,
           kind: SubmissionKind.NORMAL,
+          verdict: {
+            not: SubmissionVerdict.SYSTEM_ERROR,
+          },
           problem: {
             createdById: {
               not: userId,
@@ -1573,6 +1582,9 @@ async function syncUserAndProblemStats(
         where: {
           problemId,
           kind: SubmissionKind.NORMAL,
+          verdict: {
+            not: SubmissionVerdict.SYSTEM_ERROR,
+          },
           userId: {
             not: problem.createdById,
           },
@@ -1626,6 +1638,9 @@ async function syncContestStats(
         contestId,
         userId: participant.userId,
         kind: SubmissionKind.NORMAL,
+        verdict: {
+          not: SubmissionVerdict.SYSTEM_ERROR,
+        },
       },
       select: {
         problemId: true,

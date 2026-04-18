@@ -62,7 +62,7 @@ watch(
     }
 
     if (!userId || payload === null) {
-      await navigateTo('/login')
+      await navigateToLoginRedirect()
     }
   },
   { immediate: true },

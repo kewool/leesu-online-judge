@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const BLUE_GREEN_ORDER = ['api', 'web']
+export const BLUE_GREEN_ORDER = ['orchestrator', 'api', 'web']
 export const ACTIVE_SLOT = {
   blue: 'blue',
   green: 'green',
@@ -14,10 +14,34 @@ const DEFAULT_APP_CLUSTER =
   process.env.ECS_CLUSTER ?? process.env.ECS_APP_CLUSTER ?? 'loj-prod-app-cluster'
 const DEFAULT_ALB_NAME = process.env.ECS_BG_ALB ?? 'loj-prod-alb'
 const DEFAULT_API_HOST = process.env.ECS_BG_API_HOST ?? 'api.loj.kr'
+const DEFAULT_SERVICE_CONNECT_NAMESPACE =
+  process.env.ECS_BG_SERVICE_CONNECT_NAMESPACE ?? 'loj-internal'
 const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
 
 export const SERVICE_CONFIG = {
+  orchestrator: {
+    dockerfile: 'services/orchestrator/Dockerfile',
+    repository: 'loj/orchestrator',
+    taskDefinition: 'loj-prod-orchestrator-task',
+    container: 'orchestrator',
+    defaultBlueService:
+      process.env.ECS_BG_ORCHESTRATOR_BLUE_SERVICE ??
+      'loj-prod-orchestrator-task-service-z6joq556',
+    defaultGreenService:
+      process.env.ECS_BG_ORCHESTRATOR_GREEN_SERVICE ?? 'orchestrator-green',
+    slotHostNames: {
+      blue: 'orchestrator',
+      green: 'orchestrator-green',
+    },
+    serviceConnect: {
+      portName: 'orchestrator',
+      port: 4010,
+      discoveryName: 'orchestrator-green',
+      clientAliasDnsName: 'orchestrator-green',
+    },
+    kind: 'internal',
+  },
   api: {
     dockerfile: 'services/api/Dockerfile',
     repository: 'loj/api',
@@ -29,6 +53,7 @@ export const SERVICE_CONFIG = {
     greenTargetGroupName:
       process.env.ECS_BG_API_GREEN_TG ?? 'loj-prod-tg-api-green',
     listenerKind: 'rule',
+    kind: 'alb',
   },
   web: {
     dockerfile: 'apps/web/Dockerfile',
@@ -44,6 +69,7 @@ export const SERVICE_CONFIG = {
     greenTargetGroupName:
       process.env.ECS_BG_WEB_GREEN_TG ?? 'loj-prod-tg-web-green',
     listenerKind: 'default',
+    kind: 'alb',
   },
 }
 
@@ -253,6 +279,43 @@ function sanitizeTaskDefinition(taskDefinition) {
 }
 
 export function registerTaskDefinitionRevision(region, service, image) {
+  return registerTaskDefinitionRevisionWithOverrides(region, service, image)
+}
+
+function applyContainerOverrides(container, overrides = {}) {
+  const next = {
+    ...container,
+  }
+
+  if (overrides.removeSecrets?.length) {
+    const blocked = new Set(overrides.removeSecrets)
+    next.secrets = (next.secrets ?? []).filter(
+      (secret) => !blocked.has(secret.name),
+    )
+  }
+
+  if (overrides.environment?.length) {
+    const merged = new Map(
+      (next.environment ?? []).map((item) => [item.name, item.value]),
+    )
+    for (const item of overrides.environment) {
+      merged.set(item.name, item.value)
+    }
+    next.environment = Array.from(merged.entries()).map(([name, value]) => ({
+      name,
+      value,
+    }))
+  }
+
+  return next
+}
+
+export function registerTaskDefinitionRevisionWithOverrides(
+  region,
+  service,
+  image,
+  containerOverrides = undefined,
+) {
   const config = SERVICE_CONFIG[service]
   const described = awsJson(region, [
     'ecs',
@@ -264,10 +327,13 @@ export function registerTaskDefinitionRevision(region, service, image) {
 
   input.containerDefinitions = input.containerDefinitions.map((container) =>
     container.name === config.container
-      ? {
-          ...container,
-          image,
-        }
+      ? applyContainerOverrides(
+          {
+            ...container,
+            image,
+          },
+          containerOverrides,
+        )
       : container,
   )
 
@@ -420,6 +486,10 @@ export function resolveConfig() {
     ),
     albName: readArg('--alb', DEFAULT_ALB_NAME),
     apiHost: readArg('--api-host', DEFAULT_API_HOST),
+    serviceConnectNamespace: readArg(
+      '--service-connect-namespace',
+      DEFAULT_SERVICE_CONNECT_NAMESPACE,
+    ),
     tag: readArg('--tag', process.env.IMAGE_TAG ?? defaultTag()),
     services: parseServices(
       readArg('--services', process.env.ECS_DEPLOY_SERVICES),
@@ -778,6 +848,7 @@ function sanitizeCreateServiceInput(
   desiredCount,
   templateService,
   targetGroupArn,
+  overrides = {},
 ) {
   const input = {
     cluster,
@@ -794,15 +865,21 @@ function sanitizeCreateServiceInput(
     schedulingStrategy: templateService.schedulingStrategy,
     placementConstraints: templateService.placementConstraints,
     placementStrategy: templateService.placementStrategy,
-    loadBalancers: pickLoadBalancers(templateService, targetGroupArn),
+    loadBalancers:
+      overrides.loadBalancers ??
+      (targetGroupArn
+        ? pickLoadBalancers(templateService, targetGroupArn)
+        : undefined),
     propagateTags: templateService.propagateTags,
     enableECSManagedTags: templateService.enableECSManagedTags,
     platformVersion: templateService.platformVersion,
-    serviceRegistries: templateService.serviceRegistries,
+    serviceRegistries:
+      overrides.serviceRegistries ?? templateService.serviceRegistries,
     serviceConnectConfiguration:
-      templateService.serviceConnectConfiguration?.enabled
+      overrides.serviceConnectConfiguration ??
+      (templateService.serviceConnectConfiguration?.enabled
         ? templateService.serviceConnectConfiguration
-        : undefined,
+        : undefined),
   }
 
   if (templateService.capacityProviderStrategy?.length) {
@@ -825,6 +902,7 @@ export function ensureServiceSlot(
   taskDefinitionArn,
   targetGroupArn,
   desiredCount,
+  overrides = {},
 ) {
   const existingService = describeService(region, cluster, slotServiceName)
   const templateService = describeService(region, cluster, templateServiceName)
@@ -844,6 +922,7 @@ export function ensureServiceSlot(
       desiredCount,
       templateService,
       targetGroupArn,
+      overrides,
     )
 
     awsJson(region, [
@@ -870,10 +949,26 @@ export function ensureServiceSlot(
     String(desiredCount),
   ]
 
-  if (currentTargetGroupArn !== targetGroupArn) {
+  if (Object.hasOwn(overrides, 'serviceConnectConfiguration')) {
+    args.push(
+      '--service-connect-configuration',
+      JSON.stringify(overrides.serviceConnectConfiguration),
+    )
+  }
+
+  if (
+    Object.hasOwn(overrides, 'loadBalancers')
+      ? true
+      : currentTargetGroupArn !== targetGroupArn
+  ) {
     args.push(
       '--load-balancers',
-      JSON.stringify(pickLoadBalancers(templateService, targetGroupArn)),
+      JSON.stringify(
+        overrides.loadBalancers ??
+          (targetGroupArn
+            ? pickLoadBalancers(templateService, targetGroupArn)
+            : []),
+      ),
     )
   }
 
@@ -1005,6 +1100,64 @@ export function switchTraffic(region, service, albContext, targetGroupArn) {
   ])
 }
 
+export function getActiveTaskDefinition(region, cluster, serviceName) {
+  const service = describeService(region, cluster, serviceName)
+  if (!service?.taskDefinition) {
+    throw new Error(`Service ${serviceName} has no task definition.`)
+  }
+
+  return service.taskDefinition
+}
+
+export function getServiceContainerImage(region, cluster, serviceName, service) {
+  const taskDefinitionArn = getActiveTaskDefinition(region, cluster, serviceName)
+  const described = awsJson(region, [
+    'ecs',
+    'describe-task-definition',
+    '--task-definition',
+    taskDefinitionArn,
+  ])
+  const container = described.taskDefinition?.containerDefinitions?.find(
+    (item) => item.name === SERVICE_CONFIG[service].container,
+  )
+
+  if (!container?.image) {
+    throw new Error(
+      `Unable to resolve container image for ${service} from ${taskDefinitionArn}.`,
+    )
+  }
+
+  return container.image
+}
+
+export function buildApiClientServiceConnectConfiguration(namespace) {
+  return {
+    enabled: true,
+    namespace,
+  }
+}
+
+export function buildOrchestratorGreenServiceConnectConfiguration(namespace) {
+  const config = SERVICE_CONFIG.orchestrator.serviceConnect
+
+  return {
+    enabled: true,
+    namespace,
+    services: [
+      {
+        portName: config.portName,
+        discoveryName: config.discoveryName,
+        clientAliases: [
+          {
+            port: config.port,
+            dnsName: config.clientAliasDnsName,
+          },
+        ],
+      },
+    ],
+  }
+}
+
 export function scaleService(region, cluster, serviceName, desiredCount) {
   run(resolveAwsCli(), [
     '--region',
@@ -1057,9 +1210,68 @@ export function resolveSlotContext(region, cluster, service, albContext) {
   }
 }
 
+export function resolveOrchestratorSlotContext(region, cluster, apiContext) {
+  const blueServiceName = resolveBlueServiceName(region, cluster, 'orchestrator')
+  const greenServiceName = resolveGreenServiceName('orchestrator')
+  const activeApiTaskDefinition = getActiveTaskDefinition(
+    region,
+    cluster,
+    apiContext.active.serviceName,
+  )
+  const described = awsJson(region, [
+    'ecs',
+    'describe-task-definition',
+    '--task-definition',
+    activeApiTaskDefinition,
+  ])
+  const apiContainer = described.taskDefinition?.containerDefinitions?.find(
+    (item) => item.name === SERVICE_CONFIG.api.container,
+  )
+  const activeOrchestratorBaseUrl =
+    apiContainer?.environment?.find(
+      (item) => item.name === 'ORCHESTRATOR_BASE_URL',
+    )?.value ?? null
+  const activeSlot =
+    activeOrchestratorBaseUrl ===
+    `http://${SERVICE_CONFIG.orchestrator.slotHostNames.green}:4010`
+      ? ACTIVE_SLOT.green
+      : ACTIVE_SLOT.blue
+
+  const slotByName = {
+    blue: {
+      slot: ACTIVE_SLOT.blue,
+      serviceName: blueServiceName,
+      hostName: SERVICE_CONFIG.orchestrator.slotHostNames.blue,
+    },
+    green: {
+      slot: ACTIVE_SLOT.green,
+      serviceName: greenServiceName,
+      hostName: SERVICE_CONFIG.orchestrator.slotHostNames.green,
+    },
+  }
+
+  const inactiveSlot =
+    activeSlot === ACTIVE_SLOT.blue ? ACTIVE_SLOT.green : ACTIVE_SLOT.blue
+
+  return {
+    blueServiceName,
+    greenServiceName,
+    activeSlot,
+    active: slotByName[activeSlot],
+    inactive: slotByName[inactiveSlot],
+  }
+}
+
 export function printBlueGreenPlan(serviceContexts) {
   console.log('Resolved blue/green slots:')
   for (const [service, context] of Object.entries(serviceContexts)) {
+    if (service === 'orchestrator') {
+      console.log(
+        `  ${service}: active=${context.active.slot} (${context.active.serviceName} -> ${context.active.hostName}), inactive=${context.inactive.slot} (${context.inactive.serviceName} -> ${context.inactive.hostName})`,
+      )
+      continue
+    }
+
     console.log(
       `  ${service}: active=${context.active.slot} (${context.active.serviceName} -> ${context.active.targetGroupName}), inactive=${context.inactive.slot} (${context.inactive.serviceName} -> ${context.inactive.targetGroupName})`,
     )

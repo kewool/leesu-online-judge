@@ -13,7 +13,7 @@ const {
 await fetchMe()
 
 if (!user.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 const page = ref(1)

@@ -71,6 +71,7 @@ export class RankingsService {
           MAX(s."submittedAt") AS "latestSubmissionAt"
         FROM "Submission" s
         WHERE s."kind" = 'NORMAL'
+          AND s."verdict" <> 'SYSTEM_ERROR'
         GROUP BY s."userId"
       ),
       scored_solved AS (

@@ -15,7 +15,7 @@ import {
 definePageMeta({ titleText: { ko: '프로필', en: 'Profile' } })
 
 const route = useRoute()
-const { user, fetchMe } = useSession()
+const { user } = useSession()
 const { text } = useLocale()
 const {
   getTierClass,
@@ -26,8 +26,6 @@ const {
   formatDateTime,
   formatSourceLength,
 } = useUi()
-
-void fetchMe()
 
 const handle = computed(() => String(route.params.handle))
 

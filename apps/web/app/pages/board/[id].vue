@@ -17,6 +17,7 @@ const route = useRoute()
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { formatDateTime } = useUi()
+const loginRedirectPath = computed(() => buildLoginRedirectPath(route.fullPath))
 
 await fetchMe()
 
@@ -318,7 +319,7 @@ async function deletePost() {
           <p class="mb-2 text-muted-foreground">
             {{ text('댓글을 작성하려면 로그인해야 합니다.', 'You need to log in to comment.') }}
           </p>
-          <NuxtLink to="/login" class="ui-button ui-button-outline ui-button-size-sm">
+          <NuxtLink :to="loginRedirectPath" class="ui-button ui-button-outline ui-button-size-sm">
             {{ text('로그인', 'Log in') }}
           </NuxtLink>
         </div>

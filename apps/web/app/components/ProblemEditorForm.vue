@@ -25,6 +25,7 @@ const props = withDefaults(
     submitting?: boolean
     initialProblem?: any | null
     allowTitleEdit?: boolean
+    allowNumberEdit?: boolean
     errorMessage?: string
     uploadImage?: ((file: File) => Promise<string>) | null
   }>(),
@@ -33,6 +34,7 @@ const props = withDefaults(
     submitting: false,
     initialProblem: null,
     allowTitleEdit: true,
+    allowNumberEdit: false,
     errorMessage: '',
     uploadImage: null,
   },
@@ -43,6 +45,7 @@ const emit = defineEmits<{
 }>()
 
 const form = reactive({
+  number: 0,
   title: '',
   summary: '',
   statementMd: '',
@@ -150,6 +153,7 @@ function applyProblem(problem: any | null | undefined) {
   rememberTags(initialTags)
 
   form.title = problem?.title ?? ''
+  form.number = Number(problem?.number ?? 0)
   form.summary = problem?.summary ?? ''
   form.statementMd = problem?.statementMd ?? problem?.description ?? ''
   form.inputSpecMd = problem?.inputSpecMd ?? problem?.inputDescription ?? ''
@@ -253,6 +257,10 @@ function handleSubmit() {
     payload.title = form.title.trim()
   }
 
+  if (props.allowNumberEdit) {
+    payload.number = Number(form.number)
+  }
+
   emit('submit', payload)
 }
 </script>
@@ -271,7 +279,7 @@ function handleSubmit() {
         </div>
 
         <section class="grid gap-4 md:grid-cols-2">
-          <div class="space-y-2">
+          <div :class="props.allowNumberEdit ? 'space-y-2' : 'space-y-2 md:col-span-2'">
             <label for="problem-title" class="text-sm font-medium">{{ text('문제 제목', 'Problem title') }}</label>
             <input
               id="problem-title"
@@ -282,7 +290,22 @@ function handleSubmit() {
               :required="allowTitleEdit"
             />
             <p v-if="!allowTitleEdit" class="text-xs text-muted-foreground">
-              {{ text('문제 제목은 생성 이후 수정할 수 없습니다.', 'The problem title cannot be changed after creation.') }}
+              {{ text('문제 제목은 관리자만 수정할 수 있습니다.', 'Only administrators can change the problem title.') }}
+            </p>
+          </div>
+
+          <div v-if="allowNumberEdit" class="space-y-2">
+            <label for="problem-number" class="text-sm font-medium">{{ text('문제 번호', 'Problem number') }}</label>
+            <input
+              id="problem-number"
+              v-model.number="form.number"
+              type="number"
+              min="1"
+              class="ui-input"
+              required
+            />
+            <p class="text-xs text-muted-foreground">
+              {{ text('관리자는 문제 번호를 직접 바꿀 수 있습니다.', 'Administrators can change the problem number directly.') }}
             </p>
           </div>
 

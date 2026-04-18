@@ -4,8 +4,8 @@ Use a single command to build fresh images, push them to ECR, run Prisma migrati
 
 `npm run deploy:ecs` is now the default entrypoint:
 
-- `api`, `web` -> blue/green by default
-- `orchestrator`, `judge0-server`, `judge0-worker` -> rolling deploy
+- `orchestrator`, `api`, `web` -> blue/green by default
+- `judge0-server`, `judge0-worker` -> rolling deploy
 - mixed requests run rolling services first, then blue/green services
 
 ## Default target
@@ -20,6 +20,7 @@ Use a single command to build fresh images, push them to ECR, run Prisma migrati
 
 ```bash
 npm run deploy:ecs -- -- --services orchestrator,api --tag 20260417-2
+npm run deploy:ecs -- -- --services orchestrator --tag 20260417-2
 npm run deploy:ecs -- -- --services judge0-server,judge0-worker --tag 20260417-2
 npm run deploy:ecs -- -- --services api,web --tag 20260417-2
 ```
@@ -33,6 +34,7 @@ The default command does this in order:
    - run `npm run db:migrate:deploy` as a one-off ECS task if needed
    - update the selected ECS services
 5. For blue/green services:
+   - if `orchestrator` is included, prepare the inactive orchestrator slot first
    - bring up the inactive slot
    - wait for ECS and target group health
    - switch ALB traffic
@@ -51,7 +53,7 @@ npm run deploy:ecs:blue-green -- -- --services api,web --tag 20260417-2
 ## Notes
 
 - `--services` is required. There is no implicit deploy target anymore.
-- `npm run deploy:ecs` uses blue/green for `api/web` automatically.
+- `npm run deploy:ecs` uses blue/green for `orchestrator/api/web` automatically.
 - Use `npm run deploy:ecs:rolling` if you explicitly want the old rolling-only path.
 - If the migration changed, do not skip the migrate step.
 - The command assumes AWS CLI and Docker are available locally.

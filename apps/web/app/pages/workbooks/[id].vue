@@ -61,7 +61,7 @@ async function toggleLike() {
   if (!workbook.value) return
 
   if (!user.value) {
-    await navigateTo('/login')
+    await navigateToLoginRedirect()
     return
   }
 

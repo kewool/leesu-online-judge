@@ -3,6 +3,7 @@ import {
   getRepoRoot,
   hasFlag,
   resolveConfig,
+  resolveOrchestratorSlotContext,
   resolveSlotContext,
   scaleService,
 } from './ecs-blue-green-common.mjs'
@@ -14,20 +15,49 @@ if (hasFlag('--help')) {
 
 Usage:
   npm run deploy:ecs:cleanup -- -- --services api,web
-  npm run deploy:ecs:cleanup -- -- --services web
+  npm run deploy:ecs:cleanup -- -- --services orchestrator,api
+  npm run deploy:ecs:cleanup -- -- --services orchestrator
 `)
   process.exit(0)
 }
 
-const { region, cluster, albName, apiHost, services } = resolveConfig()
+const config = resolveConfig()
+const { region, cluster, albName, apiHost } = config
+const explicitlyRequestedServices = new Set(config.services)
+const services = [...config.services]
+if (explicitlyRequestedServices.has('orchestrator') && !services.includes('api')) {
+  services.push('api')
+}
+
 const albContext = ensureAlbContext(region, albName, apiHost)
 
-for (const service of services) {
-  const context = resolveSlotContext(region, cluster, service, albContext)
+let apiContext = null
+if (services.includes('api')) {
+  apiContext = resolveSlotContext(region, cluster, 'api', albContext)
   console.log(
-    `Stopping inactive ${service} slot ${context.inactive.slot} (${context.inactive.serviceName}).`,
+    `Stopping inactive api slot ${apiContext.inactive.slot} (${apiContext.inactive.serviceName}).`,
   )
-  scaleService(region, cluster, context.inactive.serviceName, 0)
+  scaleService(region, cluster, apiContext.inactive.serviceName, 0)
+}
+
+if (services.includes('web')) {
+  const webContext = resolveSlotContext(region, cluster, 'web', albContext)
+  console.log(
+    `Stopping inactive web slot ${webContext.inactive.slot} (${webContext.inactive.serviceName}).`,
+  )
+  scaleService(region, cluster, webContext.inactive.serviceName, 0)
+}
+
+if (services.includes('orchestrator')) {
+  const orchestratorContext = resolveOrchestratorSlotContext(
+    region,
+    cluster,
+    apiContext,
+  )
+  console.log(
+    `Stopping inactive orchestrator slot ${orchestratorContext.inactive.slot} (${orchestratorContext.inactive.serviceName}).`,
+  )
+  scaleService(region, cluster, orchestratorContext.inactive.serviceName, 0)
 }
 
 console.log('Blue/green cleanup completed.')

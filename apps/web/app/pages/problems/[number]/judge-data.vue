@@ -30,7 +30,7 @@ const {
 await fetchMe()
 
 if (!user.value) {
-  await navigateTo('/login')
+  await navigateToLoginRedirect()
 }
 
 const problemNumber = computed(() => String(route.params.number))
