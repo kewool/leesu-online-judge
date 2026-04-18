@@ -285,16 +285,16 @@ function handleSubmit() {
               id="problem-title"
               v-model="form.title"
               class="ui-input"
-              :readonly="!allowTitleEdit"
-              :disabled="!allowTitleEdit"
-              :required="allowTitleEdit"
+              :readonly="!props.allowTitleEdit"
+              :disabled="!props.allowTitleEdit"
+              :required="props.allowTitleEdit"
             />
-            <p v-if="!allowTitleEdit" class="text-xs text-muted-foreground">
+            <p v-if="!props.allowTitleEdit" class="text-xs text-muted-foreground">
               {{ text('문제 제목은 관리자만 수정할 수 있습니다.', 'Only administrators can change the problem title.') }}
             </p>
           </div>
 
-          <div v-if="allowNumberEdit" class="space-y-2">
+          <div v-if="props.allowNumberEdit" class="space-y-2">
             <label for="problem-number" class="text-sm font-medium">{{ text('문제 번호', 'Problem number') }}</label>
             <input
               id="problem-number"
