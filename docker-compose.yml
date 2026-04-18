@@ -117,6 +117,8 @@ services:
     command: ["./scripts/workers"]
     env_file:
       - infra/judge0/.env
+    volumes:
+      - judge0-artifacts-data:/judge0-artifacts
     depends_on:
       - judge0-db
       - judge0-redis
@@ -208,3 +210,4 @@ volumes:
   judge-meta-db-data:
   minio-data:
   judge0-db-data:
+  judge0-artifacts-data:

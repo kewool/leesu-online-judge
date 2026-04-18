@@ -1,8 +1,10 @@
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { orchestratorConfig } from './config';
 
@@ -74,6 +76,43 @@ export class StorageService {
         Key: key,
         Body: body,
         ContentType: contentType,
+      }),
+    );
+  }
+
+  async getSubmissionArtifactUploadUrl(
+    key: string,
+    expiresInSeconds = 3600,
+  ): Promise<string> {
+    return getSignedUrl(
+      this.client,
+      new PutObjectCommand({
+        Bucket: orchestratorConfig.s3.submissionsBucket,
+        Key: key,
+      }),
+      { expiresIn: expiresInSeconds },
+    );
+  }
+
+  async getSubmissionArtifactDownloadUrl(
+    key: string,
+    expiresInSeconds = 3600,
+  ): Promise<string> {
+    return getSignedUrl(
+      this.client,
+      new GetObjectCommand({
+        Bucket: orchestratorConfig.s3.submissionsBucket,
+        Key: key,
+      }),
+      { expiresIn: expiresInSeconds },
+    );
+  }
+
+  async deleteSubmissionArtifact(key: string): Promise<void> {
+    await this.client.send(
+      new DeleteObjectCommand({
+        Bucket: orchestratorConfig.s3.submissionsBucket,
+        Key: key,
       }),
     );
   }

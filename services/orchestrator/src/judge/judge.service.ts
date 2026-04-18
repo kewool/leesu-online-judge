@@ -6,6 +6,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
+import { createHash } from 'crypto';
 import {
   DuelMatchStatus,
   Prisma,
@@ -43,6 +44,22 @@ import {
 const DUEL_RATING_K = 32;
 const JUDGE0_BATCH_LIMIT = 20;
 const PROGRAM_CASE_BATCH_CONCURRENCY = 4;
+const PROGRAM_ARTIFACT_METADATA_FILE = '.oj-internal.json';
+const PROGRAM_COMPILE_ARTIFACT_VERSION = 'compile-artifact-v1';
+const PROGRAM_COMPILE_ARTIFACT_PREFIX = 'judge-artifacts';
+const PROGRAM_COMPILE_ARTIFACT_URL_TTL_SECONDS = 3600;
+const RUN_ONLY_SOURCE_PLACEHOLDER = '// compile artifact reuse';
+const COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS = new Set([
+  'c',
+  'cpp17',
+  'csharp',
+  'go',
+  'java17',
+  'kotlin',
+  'rust',
+  'swift',
+  'typescript',
+]);
 
 type SubmissionJobData = {
   submissionId: string;
@@ -459,6 +476,62 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     manifest: ProblemManifest,
     judgeBatchId: string,
   ): Promise<FinalizedCase[]> {
+    if (!this.shouldUseCompileArtifact(submission.languageKey)) {
+      return this.runProgramCaseBatches(
+        submission,
+        manifest,
+        judgeBatchId,
+        this.judge0.encodeText(submission.sourceCode)!,
+      );
+    }
+
+    const artifactKey = this.buildCompileArtifactKey(submission);
+    try {
+      const compileResult = await this.compileProgramArtifact(submission, artifactKey);
+
+      if (
+        mapJudgeVerdict(
+          compileResult.status?.id ?? compileResult.status_id,
+          compileResult.status?.description,
+          compileResult.stderr,
+          compileResult.compile_output,
+        ) !== SubmissionVerdict.ACCEPTED
+      ) {
+        return [this.toFinalizedCase(0, 0, compileResult)];
+      }
+
+      const runOnlyAdditionalFiles = await this.buildProgramArtifactAdditionalFiles({
+        mode: 'run_only',
+        artifactKey,
+      });
+
+      return this.runProgramCaseBatches(
+        submission,
+        manifest,
+        judgeBatchId,
+        this.judge0.encodeText(RUN_ONLY_SOURCE_PLACEHOLDER)!,
+        runOnlyAdditionalFiles,
+      );
+    } finally {
+      try {
+        await this.cleanupProgramArtifact(artifactKey);
+      } catch (error) {
+        this.logger.warn(
+          `Failed to clean temporary compile artifact for submission ${submission.id}: ${
+            error instanceof Error ? error.message : 'Unknown cleanup failure'
+          }`,
+        );
+      }
+    }
+  }
+
+  private async runProgramCaseBatches(
+    submission: LoadedSubmission,
+    manifest: ProblemManifest,
+    judgeBatchId: string,
+    encodedSourceCode: string,
+    additionalFiles?: string,
+  ): Promise<FinalizedCase[]> {
     const finalizedCases: FinalizedCase[] = [];
 
     for (const testcaseBatch of chunkArray(
@@ -485,12 +558,13 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       const tokens = await this.submitProgramRequests(
         loadedBatch.map(({ testcase, stdin, expectedOutput }) => ({
           language_id: this.resolveLanguageId(submission.languageKey),
-          source_code: this.judge0.encodeText(submission.sourceCode)!,
+          source_code: encodedSourceCode,
           stdin: this.judge0.encodeText(stdin),
           expected_output:
             manifest.strategy === 'STANDARD'
               ? this.judge0.encodeText(expectedOutput)
               : undefined,
+          additional_files: additionalFiles,
           cpu_time_limit:
             (testcase.timeLimitMs ?? submission.problem.timeLimitMs) / 1000,
           wall_time_limit:
@@ -579,6 +653,95 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     }
 
     return finalizedCases;
+  }
+
+  private async compileProgramArtifact(
+    submission: LoadedSubmission,
+    artifactKey: string,
+  ) {
+    const additionalFiles = await this.buildProgramArtifactAdditionalFiles({
+      mode: 'compile_only',
+      artifactKey,
+    });
+
+    const [token] = await this.submitProgramRequests([
+      {
+        language_id: this.resolveLanguageId(submission.languageKey),
+        source_code: this.judge0.encodeText(submission.sourceCode)!,
+        additional_files: additionalFiles,
+        redirect_stderr_to_stdout: false,
+        enable_network: false,
+      },
+    ]);
+
+    if (!token?.token) {
+      throw new InternalServerErrorException(
+        `Judge0 did not return a compile token for submission ${submission.id}.`,
+      );
+    }
+
+    const [result] = await this.pollForResults([token.token]);
+    if (!result) {
+      throw new InternalServerErrorException(
+        `Judge0 did not return a compile result for submission ${submission.id}.`,
+      );
+    }
+
+    return result;
+  }
+
+  private async buildProgramArtifactAdditionalFiles(metadata: {
+    mode: 'compile_only' | 'run_only';
+    artifactKey: string;
+  }) {
+    const artifactObjectKey = this.buildCompileArtifactObjectKey(
+      metadata.artifactKey,
+    );
+    const [downloadUrl, uploadUrl] = await Promise.all([
+      this.storage.getSubmissionArtifactDownloadUrl(
+        artifactObjectKey,
+        PROGRAM_COMPILE_ARTIFACT_URL_TTL_SECONDS,
+      ),
+      metadata.mode === 'compile_only'
+        ? this.storage.getSubmissionArtifactUploadUrl(
+            artifactObjectKey,
+            PROGRAM_COMPILE_ARTIFACT_URL_TTL_SECONDS,
+          )
+        : Promise.resolve(undefined),
+    ]);
+
+    return this.judge0.buildAdditionalFiles({
+      [PROGRAM_ARTIFACT_METADATA_FILE]: JSON.stringify({
+        version: PROGRAM_COMPILE_ARTIFACT_VERSION,
+        mode: metadata.mode,
+        artifact_key: metadata.artifactKey,
+        artifact_object_key: artifactObjectKey,
+        artifact_download_url: downloadUrl,
+        ...(uploadUrl ? { artifact_upload_url: uploadUrl } : {}),
+      }),
+    });
+  }
+
+  private buildCompileArtifactKey(submission: LoadedSubmission) {
+    return createHash('sha256')
+      .update(`${PROGRAM_COMPILE_ARTIFACT_VERSION}:${submission.id}`)
+      .digest('hex');
+  }
+
+  private buildCompileArtifactObjectKey(artifactKey: string) {
+    return `${PROGRAM_COMPILE_ARTIFACT_PREFIX}/${artifactKey}.tar.gz`;
+  }
+
+  private shouldUseCompileArtifact(languageKey: string) {
+    return COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS.has(languageKey);
+  }
+
+  private async cleanupProgramArtifact(
+    artifactKey: string,
+  ) {
+    await this.storage.deleteSubmissionArtifact(
+      this.buildCompileArtifactObjectKey(artifactKey),
+    );
   }
 
   private async runSpecialChecker(
@@ -703,6 +866,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     source_code: string;
     stdin?: string;
     expected_output?: string;
+    additional_files?: string;
     cpu_time_limit?: number;
     wall_time_limit?: number;
     memory_limit?: number;

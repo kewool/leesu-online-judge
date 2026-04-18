@@ -21,8 +21,8 @@ In local development, these services are wired together through [`docker-compose
 1. The API accepts a submission and persists it in the main database.
 2. The API dispatches the submission to the orchestrator using the internal service token.
 3. The orchestrator loads the problem manifest and testcase files from object storage.
-4. The orchestrator creates one Judge0 execution request per testcase.
-5. Judge0 executes each testcase in an isolated sandbox and returns raw execution fields such as `status`, `time`, `memory`, `stdout`, and `stderr`.
+4. The orchestrator first creates one Judge0 compile-only request for the submission and gives it a presigned upload URL for a temporary compile artifact in shared object storage.
+5. The orchestrator then creates one Judge0 run-only request per testcase with a presigned download URL so any Judge0 worker can restore the compile artifact into a fresh sandbox before execution.
 6. The orchestrator maps Judge0 statuses to platform verdicts, stores per-case judge metadata, and writes the final aggregate result back to the main database.
 
 For special judge problems, the orchestrator also runs a separate checker execution after the contestant program finishes.
@@ -33,10 +33,12 @@ The current system is designed for correctness and operational simplicity, not f
 
 Important details:
 
-- The orchestrator submits one Judge0 job per testcase, not one long-lived process for the whole submission.
+- The orchestrator compiles each supported compiled-language submission once, then executes testcase runs in fresh sandboxes using a temporary compile artifact.
+- Temporary compile artifacts are scoped to one submission, stored in shared object storage, and deleted by the orchestrator after judging finishes.
+- Judge workers only sweep stale local fallback artifacts by file age. Shared-object-storage leftovers should be handled by explicit deletion and bucket lifecycle policy.
 - The displayed `runtimeMs` and `memoryKb` values are derived directly from Judge0 response fields.
 - The final submission runtime and memory are the maximum values across all testcase results.
-- Small programs can show numbers that are dominated by language runtime startup, sandbox overhead, or Judge0 measurement characteristics rather than algorithmic cost.
+- Small programs can still show numbers that are dominated by language runtime startup, sandbox overhead, or Judge0 measurement characteristics rather than algorithmic cost.
 
 Because of that, these numbers are useful for:
 
