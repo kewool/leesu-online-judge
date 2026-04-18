@@ -1,0 +1,55 @@
+﻿{
+    "logStreams": [
+        {
+            "logStreamName": "ecs/api/0e1cdf641e4d4be39cf16d2f2acce908",
+            "creationTime": 1776521349812,
+            "firstEventTimestamp": 1776521377843,
+            "lastEventTimestamp": 1776521378238,
+            "lastIngestionTime": 1776521381903,
+            "uploadSequenceToken": "49039859669110399403440915684585572577929832232587925542",
+            "arn": "arn:aws:logs:ap-northeast-2:404740456631:log-group:/ecs/loj-prod-api:log-stream:ecs/api/0e1cdf641e4d4be39cf16d2f2acce908",
+            "storedBytes": 0
+        },
+        {
+            "logStreamName": "ecs/api/2f7769f0a6da4163bac788ed5e883aaa",
+            "creationTime": 1776521309035,
+            "firstEventTimestamp": 1776521337304,
+            "lastEventTimestamp": 1776521337693,
+            "lastIngestionTime": 1776521341393,
+            "uploadSequenceToken": "49039859669110345556414806437643562434809043406246942902",
+            "arn": "arn:aws:logs:ap-northeast-2:404740456631:log-group:/ecs/loj-prod-api:log-stream:ecs/api/2f7769f0a6da4163bac788ed5e883aaa",
+            "storedBytes": 0
+        },
+        {
+            "logStreamName": "ecs/api/a8b1acbe3f8c48d0a0fe5f95c975c6d2",
+            "creationTime": 1776519860650,
+            "firstEventTimestamp": 1776519899457,
+            "lastEventTimestamp": 1776519899863,
+            "lastIngestionTime": 1776519903494,
+            "uploadSequenceToken": "49039859669108434260808895302894830580273785420736665717",
+            "arn": "arn:aws:logs:ap-northeast-2:404740456631:log-group:/ecs/loj-prod-api:log-stream:ecs/api/a8b1acbe3f8c48d0a0fe5f95c975c6d2",
+            "storedBytes": 0
+        },
+        {
+            "logStreamName": "ecs/api/cd89a2c601144e13a7b668356dc095f6",
+            "creationTime": 1776519834343,
+            "firstEventTimestamp": 1776519874253,
+            "lastEventTimestamp": 1776519874661,
+            "lastIngestionTime": 1776519878282,
+            "uploadSequenceToken": "49039859669108400748312665573595843502420111828254234716",
+            "arn": "arn:aws:logs:ap-northeast-2:404740456631:log-group:/ecs/loj-prod-api:log-stream:ecs/api/cd89a2c601144e13a7b668356dc095f6",
+            "storedBytes": 0
+        },
+        {
+            "logStreamName": "ecs/api/6a3cc1892eb04cd686a244144c46ef86",
+            "creationTime": 1776469402912,
+            "firstEventTimestamp": 1776469432772,
+            "lastEventTimestamp": 1776469433181,
+            "lastIngestionTime": 1776469436819,
+            "uploadSequenceToken": "49039859669041352543544716583634653959632331479825029320",
+            "arn": "arn:aws:logs:ap-northeast-2:404740456631:log-group:/ecs/loj-prod-api:log-stream:ecs/api/6a3cc1892eb04cd686a244144c46ef86",
+            "storedBytes": 0
+        }
+    ],
+    "NextToken": "eyJuZXh0VG9rZW4iOiBudWxsLCAiYm90b190cnVuY2F0ZV9hbW91bnQiOiA1fQ=="
+}

@@ -14,6 +14,7 @@ import {
   Res,
   UnauthorizedException,
 } from '@nestjs/common';
+import { createHash } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma, UserRole } from '@prisma/client';
 import { compare, hash } from 'bcryptjs';
@@ -253,13 +254,22 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token is missing.');
     }
 
-    const refreshPayload = await this.jwtService.verifyAsync<{
+    let refreshPayload: {
       sub: string;
       type: 'refresh';
       rememberMe?: boolean;
-    }>(rawRefreshToken, {
-      secret: apiConfig.jwt.refreshSecret,
-    });
+    };
+    try {
+      refreshPayload = await this.jwtService.verifyAsync<{
+        sub: string;
+        type: 'refresh';
+        rememberMe?: boolean;
+      }>(rawRefreshToken, {
+        secret: apiConfig.jwt.refreshSecret,
+      });
+    } catch {
+      throw new UnauthorizedException('Refresh token is invalid or expired.');
+    }
 
     if (refreshPayload.type !== 'refresh') {
       throw new UnauthorizedException('Invalid refresh token.');
@@ -392,7 +402,7 @@ export class AuthService {
     await this.prisma.refreshToken.create({
       data: {
         userId,
-        tokenHash: await hash(refreshToken, 12),
+        tokenHash: hashRefreshToken(refreshToken),
         expiresAt: new Date(
           Date.now() + apiConfig.jwt.refreshTtlSeconds * 1000,
         ),
@@ -599,13 +609,28 @@ async function findMatchingRefreshToken(
   tokens: Array<{ id: string; tokenHash: string }>,
   rawRefreshToken: string,
 ) {
+  const hashedRefreshToken = hashRefreshToken(rawRefreshToken);
+
+  const exactMatch = tokens.find((token) => token.tokenHash === hashedRefreshToken);
+  if (exactMatch) {
+    return exactMatch;
+  }
+
   for (const token of tokens) {
+    if (token.tokenHash.startsWith('sha256:')) {
+      continue;
+    }
+
     if (await compare(rawRefreshToken, token.tokenHash)) {
       return token;
     }
   }
 
   return undefined;
+}
+
+function hashRefreshToken(rawRefreshToken: string) {
+  return `sha256:${createHash('sha256').update(rawRefreshToken).digest('hex')}`;
 }
 
 function normalizeAuthIp(ipAddress: string | null | undefined) {

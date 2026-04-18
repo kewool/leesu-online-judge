@@ -1,6 +1,14 @@
 <script setup lang="ts">
 const route = useRoute()
 const { locale, pick } = useLocale()
+const { fetchMe } = useSession()
+
+if (import.meta.server) {
+  const cookieHeader = useRequestHeaders(['cookie']).cookie ?? ''
+  if (cookieHeader.includes('oj_refresh=')) {
+    await fetchMe()
+  }
+}
 
 useHead(() => {
   const titleText = route.meta.titleText as { ko?: string; en?: string } | undefined

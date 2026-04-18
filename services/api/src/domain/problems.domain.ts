@@ -1667,8 +1667,14 @@ export class ProblemsService {
     query: Record<string, string | undefined>,
   ) {
     const problem = await this.getAccessibleProblem(problemNumber, user);
-    const page = Math.max(1, Number(query.page ?? '1'));
-    const pageSize = Math.min(20, Math.max(1, Number(query.pageSize ?? '10')));
+    const parsedPage = Number.parseInt(query.page ?? '1', 10);
+    const parsedPageSize = Number.parseInt(query.pageSize ?? '10', 10);
+    const page =
+      Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+    const pageSize =
+      Number.isFinite(parsedPageSize) && parsedPageSize > 0
+        ? Math.min(20, parsedPageSize)
+        : 10;
     const skip = (page - 1) * pageSize;
 
     const [distributionRows, total, votes] = await Promise.all([

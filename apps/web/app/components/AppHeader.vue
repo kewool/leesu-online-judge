@@ -5,7 +5,7 @@ const route = useRoute()
 const mobileMenuOpen = ref(false)
 const userMenuOpen = ref(false)
 const menuRoot = ref<HTMLElement | null>(null)
-const { user, fetchMe, logout } = useSession()
+const { user, logout } = useSession()
 const { text } = useLocale()
 
 const navLinks = computed(() => [
@@ -41,10 +41,7 @@ function handleDocumentClick(event: MouseEvent) {
   }
 }
 
-onMounted(async () => {
-  if (!user.value) {
-    void fetchMe()
-  }
+onMounted(() => {
   document.addEventListener('click', handleDocumentClick)
 })
 

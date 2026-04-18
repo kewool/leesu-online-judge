@@ -16,15 +16,32 @@ type SessionUser = {
   preferredLanguage: string
 }
 
-const TRANSIENT_SESSION_STATUSES = new Set([502, 503, 504])
+function getSessionErrorStatus(error: any) {
+  const responseStatus = error?.response?.status
+  if (typeof responseStatus === 'number') {
+    return responseStatus
+  }
+
+  const statusCode = error?.statusCode ?? error?.status
+  if (typeof statusCode === 'number') {
+    return statusCode
+  }
+
+  return null
+}
 
 function isTransientSessionError(error: any) {
-  const status = error?.response?.status
+  const status = getSessionErrorStatus(error)
   if (typeof status === 'number') {
-    return TRANSIENT_SESSION_STATUSES.has(status)
+    return status >= 500 && status < 600
   }
 
   return true
+}
+
+function shouldClearSession(error: any) {
+  const status = getSessionErrorStatus(error)
+  return status === 401 || status === 403
 }
 
 function delay(ms: number) {
@@ -81,7 +98,7 @@ export function useSession() {
       return true
     } catch (error: any) {
       clearAccessToken()
-      if (!isTransientSessionError(error)) {
+      if (shouldClearSession(error)) {
         user.value = null
         loaded.value = true
       }
@@ -119,14 +136,14 @@ export function useSession() {
       loaded.value = true
       setLocale(response.user.locale)
     } catch (error: any) {
-      if (error?.response?.status === 401) {
+      if (getSessionErrorStatus(error) === 401) {
         const refreshed = await refreshSession()
         if (refreshed) {
           return user.value
         }
       }
 
-      if (!isTransientSessionError(error)) {
+      if (shouldClearSession(error)) {
         user.value = null
         loaded.value = true
       }
