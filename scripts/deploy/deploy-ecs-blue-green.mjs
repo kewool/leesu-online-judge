@@ -21,6 +21,7 @@ import {
   resolveConfig,
   resolveOrchestratorSlotContext,
   resolveSlotContext,
+  scaleService,
   runMigrations,
   SERVICE_CONFIG,
   switchTraffic,
@@ -31,6 +32,9 @@ import {
 const repoRoot = getRepoRoot(import.meta.url)
 const defaultMigrateTaskDefinition =
   process.env.ECS_MIGRATE_TASK_DEFINITION ?? 'loj-prod-orchestrator-task'
+const keepPreviousSlot =
+  hasFlag('--keep-previous-slot') || hasFlag('--no-cleanup-after-switch')
+const cleanupAfterSwitch = !keepPreviousSlot
 
 if (hasFlag('--help')) {
   console.log(`Blue/green deploy for ECS services.
@@ -65,6 +69,9 @@ Options:
   --skip-build          Skip docker build/push
   --skip-migrate        Skip ECS migration task
   --no-wait             Do not wait for ECS or target group health
+  --cleanup-after-switch Compatibility alias. Previous slot cleanup is now the default.
+  --keep-previous-slot Keep the previous slot running for rollback instead of cleaning it up
+  --no-cleanup-after-switch Compatibility alias for --keep-previous-slot
 `)
   process.exit(0)
 }
@@ -229,6 +236,17 @@ if (
   )
 }
 
+function cleanupServiceSlot(serviceName, context) {
+  if (!cleanupAfterSwitch || !context) {
+    return
+  }
+
+  console.log(
+    `Cleaning up previous ${serviceName} slot ${context.active.slot} (${context.active.serviceName}) by scaling it to 0.`,
+  )
+  scaleService(region, cluster, context.active.serviceName, 0)
+}
+
 if (services.includes('orchestrator')) {
   const context = serviceContexts.orchestrator
   const desiredCount = getDesiredCountForActiveService(
@@ -312,12 +330,19 @@ if (services.includes('api')) {
   )
 
   console.log(
-    `  api: active service ${context.inactive.serviceName} now serves traffic. Previous slot ${context.active.serviceName} is still running for rollback.`,
+    cleanupAfterSwitch
+      ? `  api: active service ${context.inactive.serviceName} now serves traffic. Previous slot ${context.active.serviceName} will be scaled to 0.`
+      : `  api: active service ${context.inactive.serviceName} now serves traffic. Previous slot ${context.active.serviceName} is still running for rollback.`,
   )
   if (activeService && inactiveService) {
     console.log(
       `  desired counts -> active:${inactiveService.desiredCount ?? 0} previous:${activeService.desiredCount ?? 0}`,
     )
+  }
+
+  cleanupServiceSlot('api', context)
+  if (services.includes('orchestrator')) {
+    cleanupServiceSlot('orchestrator', serviceContexts.orchestrator)
   }
 }
 
@@ -358,13 +383,19 @@ if (services.includes('web')) {
   )
 
   console.log(
-    `  web: active service ${context.inactive.serviceName} now serves traffic. Previous slot ${context.active.serviceName} is still running for rollback.`,
+    cleanupAfterSwitch
+      ? `  web: active service ${context.inactive.serviceName} now serves traffic. Previous slot ${context.active.serviceName} will be scaled to 0.`
+      : `  web: active service ${context.inactive.serviceName} now serves traffic. Previous slot ${context.active.serviceName} is still running for rollback.`,
   )
   if (activeService && inactiveService) {
     console.log(
       `  desired counts -> active:${inactiveService.desiredCount ?? 0} previous:${activeService.desiredCount ?? 0}`,
     )
   }
+
+  cleanupServiceSlot('web', context)
 }
 
-console.log(`Blue/green deployment completed with tag ${tag}.`)
+console.log(
+  `Blue/green deployment completed with tag ${tag}${cleanupAfterSwitch ? ' and cleaned up previous slots' : '. Previous slots are still running for rollback.'}`,
+)

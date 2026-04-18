@@ -22,9 +22,9 @@ This project now supports blue/green deploys for these ECS services:
 6. Bring up the inactive `api/web` slot services with the new task definitions
 7. Wait for ECS steady state and ALB target group health
 8. Switch ALB traffic to the inactive slot
-9. Leave the previous slot running for rollback
+9. Scale the previous slot down to zero by default
 
-After smoke checks, run cleanup to scale the old slot down to zero.
+If you want to keep the previous slot running for rollback, pass `--keep-previous-slot`.
 
 ## Current slot layout
 
@@ -55,6 +55,12 @@ Deploy both public services:
 npm run deploy:ecs:blue-green -- -- --services api,web --tag 20260418-8
 ```
 
+Deploy and keep the previous slot around for rollback:
+
+```bash
+npm run deploy:ecs:blue-green -- -- --services api,web --tag 20260418-8 --keep-previous-slot
+```
+
 Deploy orchestrator only:
 
 ```bash
@@ -80,7 +86,7 @@ npm run deploy:ecs:rollback -- -- --services api,web
 npm run deploy:ecs:rollback -- -- --services orchestrator,api
 ```
 
-Scale the inactive slot down after smoke checks:
+Scale the inactive slot down after smoke checks if you deployed with `--keep-previous-slot`:
 
 ```bash
 npm run deploy:ecs:cleanup -- -- --services api,web
@@ -94,6 +100,9 @@ npm run deploy:ecs:cleanup -- -- --services orchestrator
 - `--skip-build`
 - `--skip-migrate`
 - `--no-wait`
+- `--cleanup-after-switch` (compatibility alias; cleanup is already the default)
+- `--keep-previous-slot`
+- `--no-cleanup-after-switch` (compatibility alias for `--keep-previous-slot`)
 - `--app-cluster loj-prod-app-cluster`
 - `--alb loj-prod-alb`
 - `--api-host api.loj.kr`

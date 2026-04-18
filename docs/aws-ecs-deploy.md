@@ -45,6 +45,8 @@ The default command does this in order:
 npm run deploy:ecs -- -- --services web --tag 20260417-2
 npm run deploy:ecs -- -- --services orchestrator,api --tag 20260417-2 --skip-build
 npm run deploy:ecs -- -- --services orchestrator,api --tag 20260417-2 --skip-migrate
+npm run deploy:ecs -- -- --services api,web --tag 20260417-2
+npm run deploy:ecs -- -- --services api,web --tag 20260417-2 --keep-previous-slot
 npm run deploy:ecs -- -- --services judge0-server,judge0-worker --tag 20260417-2 --no-wait
 npm run deploy:ecs:rolling -- -- --services orchestrator,judge0-server --tag 20260417-2
 npm run deploy:ecs:blue-green -- -- --services api,web --tag 20260417-2
@@ -54,6 +56,8 @@ npm run deploy:ecs:blue-green -- -- --services api,web --tag 20260417-2
 
 - `--services` is required. There is no implicit deploy target anymore.
 - `npm run deploy:ecs` uses blue/green for `orchestrator/api/web` automatically.
+- Blue/green deploys now scale the previous slot down automatically after traffic switches.
+- Use `--keep-previous-slot` if you want to keep the old slot around for rollback.
 - Use `npm run deploy:ecs:rolling` if you explicitly want the old rolling-only path.
 - If the migration changed, do not skip the migrate step.
 - The command assumes AWS CLI and Docker are available locally.

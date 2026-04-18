@@ -35,6 +35,8 @@ function reloadOnceForChunkFailure() {
 }
 
 export default defineNuxtPlugin((nuxtApp) => {
+  const router = useRouter()
+
   const clearRecoveryFlag = () => {
     sessionStorage.removeItem(CHUNK_RECOVERY_KEY)
   }
@@ -60,6 +62,13 @@ export default defineNuxtPlugin((nuxtApp) => {
     }
   })
 
+  router.onError((error) => {
+    if (isChunkLoadFailure(error)) {
+      reloadOnceForChunkFailure()
+    }
+  })
+
   nuxtApp.hook('page:finish', clearRecoveryFlag)
   nuxtApp.hook('app:mounted', clearRecoveryFlag)
+  router.afterEach(clearRecoveryFlag)
 })

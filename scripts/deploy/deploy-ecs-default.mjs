@@ -118,6 +118,8 @@ Notes:
   - --services is required
   - use npm run deploy:ecs:rolling for direct rolling deploys
   - use npm run deploy:ecs:blue-green for direct blue/green deploys
+  - blue/green deploys now clean up the previous slot automatically
+  - use --keep-previous-slot if you want to keep the old slot for rollback
 `)
   process.exit(0)
 }

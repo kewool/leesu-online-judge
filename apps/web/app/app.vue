@@ -48,7 +48,25 @@ useHead(() => {
 
 <template>
   <NuxtRouteAnnouncer />
+  <NuxtLoadingIndicator />
   <NuxtLayout>
-    <NuxtPage />
+    <Suspense>
+      <NuxtPage />
+      <template #fallback>
+        <div class="px-4 py-10">
+          <div class="mx-auto max-w-7xl space-y-6">
+            <div class="h-8 w-40 animate-pulse rounded bg-muted" />
+            <div class="space-y-3">
+              <div class="h-5 w-3/4 animate-pulse rounded bg-muted" />
+              <div class="h-5 w-1/2 animate-pulse rounded bg-muted" />
+            </div>
+            <div class="grid gap-4 md:grid-cols-2">
+              <div class="h-48 animate-pulse rounded-xl border border-border bg-card" />
+              <div class="h-48 animate-pulse rounded-xl border border-border bg-card" />
+            </div>
+          </div>
+        </div>
+      </template>
+    </Suspense>
   </NuxtLayout>
 </template>
