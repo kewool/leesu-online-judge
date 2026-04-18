@@ -355,7 +355,7 @@ model ProblemBookmark {
 }
 
 model ProblemTag {
-  id        String                @id @default(cuid())
+  id        Int                   @id @default(autoincrement())
   name      String                @unique
   color     String                @default("#265CFF")
   createdAt DateTime              @default(now())
@@ -364,7 +364,7 @@ model ProblemTag {
 
 model ProblemTagOnProblem {
   problemId String
-  tagId     String
+  tagId     Int
   problem   Problem    @relation(fields: [problemId], references: [id], onDelete: Cascade)
   tag       ProblemTag @relation(fields: [tagId], references: [id], onDelete: Cascade)
 

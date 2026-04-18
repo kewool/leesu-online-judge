@@ -142,8 +142,7 @@ class UpsertProblemDto {
   @IsArray()
   @ArrayUnique()
   @ArrayMaxSize(20)
-  @IsString({ each: true })
-  tags!: string[];
+  tags!: Array<string | number>;
 
   @IsOptional()
   @IsString()
@@ -226,8 +225,7 @@ class UpdateProblemDto {
   @IsArray()
   @ArrayUnique()
   @ArrayMaxSize(20)
-  @IsString({ each: true })
-  tags?: string[];
+  tags?: Array<string | number>;
 }
 
 class CreateProblemTagDto {
@@ -291,7 +289,7 @@ export class ProblemsService {
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim();
-    const tagId = query.tagId?.trim();
+    const tagId = parseOptionalProblemTagId(query.tagId);
     const status = user ? query.status?.trim() : undefined;
     const sort = query.sort?.trim();
     const createdByHandle = query.createdByHandle?.trim();
@@ -590,11 +588,11 @@ export class ProblemsService {
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim();
-    const id = query.id?.trim();
+    const id = parseOptionalProblemTagId(query.id);
     const sort = query.sort?.trim();
 
     const where: Prisma.ProblemTagWhereInput = {
-      id: id || undefined,
+      id,
       ...(search
         ? {
             name: {
@@ -681,7 +679,7 @@ export class ProblemsService {
 
   async updateTag(
     actor: AuthenticatedUser | undefined,
-    tagId: string,
+    tagId: number,
     dto: UpdateProblemTagDto,
   ) {
     if (!actor) {
@@ -745,7 +743,7 @@ export class ProblemsService {
     };
   }
 
-  async deleteTag(actor: AuthenticatedUser | undefined, tagId: string) {
+  async deleteTag(actor: AuthenticatedUser | undefined, tagId: number) {
     if (!actor) {
       throw new UnauthorizedException('Authentication is required.');
     }
@@ -1290,31 +1288,44 @@ export class ProblemsService {
     };
   }
 
-  private async resolveProblemTags(inputs: string[]) {
-    const normalized = [...new Set(inputs.map((tag) => tag.trim()).filter(Boolean))];
+  private async resolveProblemTags(inputs: Array<string | number>) {
+    const normalized = [...new Set(inputs.map(normalizeProblemTagInput).filter(Boolean))];
 
     if (normalized.length === 0) {
       return [];
     }
 
+    const numericIds = normalized
+      .filter((tag) => /^\d+$/.test(tag))
+      .map((tag) => Number(tag));
+    const names = normalized.filter((tag) => !/^\d+$/.test(tag));
+
     const tags = await this.prisma.problemTag.findMany({
       where: {
         OR: [
-          {
-            id: {
-              in: normalized,
-            },
-          },
-          {
-            name: {
-              in: normalized,
-            },
-          },
+          ...(numericIds.length > 0
+            ? [
+                {
+                  id: {
+                    in: numericIds,
+                  },
+                },
+              ]
+            : []),
+          ...(names.length > 0
+            ? [
+                {
+                  name: {
+                    in: names,
+                  },
+                },
+              ]
+            : []),
         ],
       },
     });
 
-    const byId = new Map(tags.map((tag) => [tag.id, tag]));
+    const byId = new Map(tags.map((tag) => [String(tag.id), tag]));
     const byName = new Map(tags.map((tag) => [tag.name, tag]));
     const missing = normalized.filter(
       (tag) => !byId.has(tag) && !byName.has(tag),
@@ -2682,7 +2693,7 @@ export class ProblemsController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Body() dto: UpdateProblemTagDto,
   ) {
-    return this.problemsService.updateTag(user, id, dto);
+    return this.problemsService.updateTag(user, parseProblemTagId(id), dto);
   }
 
   @Roles('ADMIN')
@@ -2691,7 +2702,7 @@ export class ProblemsController {
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
-    return this.problemsService.deleteTag(user, id);
+    return this.problemsService.deleteTag(user, parseProblemTagId(id));
   }
 
   @Post('problems')
@@ -2757,7 +2768,7 @@ function serializeProblem(
     createdBy?: { id: string; handle: string; displayName: string } | null;
     bookmarks?: Array<{ userId: string }>;
     submissions?: Array<{ id: string }>;
-    tags: Array<{ tag: { id: string; name: string; color: string } }>;
+    tags: Array<{ tag: { id: number; name: string; color: string } }>;
   },
   user?: AuthenticatedUser,
 ) {
@@ -2895,6 +2906,35 @@ function parseProblemNumber(value: string) {
     throw new NotFoundException('Problem does not exist.');
   }
   return parsed;
+}
+
+function parseProblemTagId(value: string) {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new NotFoundException('Problem tag not found.');
+  }
+  return parsed;
+}
+
+function parseOptionalProblemTagId(value: string | undefined) {
+  const normalized = value?.trim();
+  if (!normalized) {
+    return undefined;
+  }
+
+  const parsed = Number(normalized);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new BadRequestException('Invalid problem tag id.');
+  }
+  return parsed;
+}
+
+function normalizeProblemTagInput(value: string | number) {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && value > 0 ? String(value) : '';
+  }
+
+  return value.trim();
 }
 
 function parseProblemLanguageKey(value: string | undefined) {

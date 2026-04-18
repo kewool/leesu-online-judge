@@ -45,8 +45,8 @@ type ProblemSeed = {
 };
 
 const tagSeeds = [
-  { slug: 'implementation', name: 'implementation' },
-  { slug: 'output', name: 'output' },
+  { key: 'implementation', name: 'implementation' },
+  { key: 'output', name: 'output' },
 ];
 
 const problemSeeds: ProblemSeed[] = [
@@ -126,14 +126,14 @@ async function main() {
     },
   });
 
-  const tagMap = new Map<string, string>();
+  const tagMap = new Map<string, number>();
   for (const tagSeed of tagSeeds) {
     const tag = await prisma.problemTag.upsert({
-      where: { slug: tagSeed.slug },
+      where: { name: tagSeed.name },
       update: { name: tagSeed.name },
-      create: tagSeed,
+      create: { name: tagSeed.name },
     });
-    tagMap.set(tag.slug, tag.id);
+    tagMap.set(tagSeed.key, tag.id);
   }
 
   const problems = new Map<number, string>();
@@ -423,7 +423,7 @@ async function main() {
   console.log('Seeded problems: #1 Hello, world!');
 }
 
-function requireTagId(tagMap: Map<string, string>, slug: string) {
+function requireTagId(tagMap: Map<string, number>, slug: string) {
   const tagId = tagMap.get(slug);
   if (!tagId) {
     throw new Error(`Missing problem tag seed: ${slug}`);

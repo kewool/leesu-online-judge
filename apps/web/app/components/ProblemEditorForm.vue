@@ -10,7 +10,7 @@ type ProblemExample = {
 }
 
 type ProblemTagOption = {
-  id: string
+  id: number
   name: string
   color: string
   problemCount?: number
@@ -57,7 +57,7 @@ const form = reactive({
   memoryLimitKb: 262144,
   outputLimitKb: 1024,
   constraintsText: '',
-  selectedTagIds: [] as string[],
+  selectedTagIds: [] as number[],
   tagSearch: '',
   examples: [{ input: '', output: '', explanation: '' }] as Array<ProblemExample>,
 })
@@ -115,7 +115,7 @@ function rememberTags(tags: Array<Partial<ProblemTagOption> & { name?: string }>
 
   const next = new Map(tagCatalog.value.map((tag) => [tag.id, tag]))
   for (const tag of tags) {
-    const id = typeof tag.id === 'string' ? tag.id.trim() : ''
+    const id = typeof tag.id === 'number' && Number.isInteger(tag.id) && tag.id > 0 ? tag.id : 0
     const name = tag.name?.trim() || ''
     if (!id || !name) {
       continue
@@ -164,7 +164,8 @@ function applyProblem(problem: any | null | undefined) {
   form.constraintsText = Array.isArray(problem?.constraints) ? problem.constraints.join('\n') : ''
   form.selectedTagIds = Array.isArray(problem?.tags)
     ? problem.tags
-        .map((tag: any) => (typeof tag?.id === 'string' ? tag.id : ''))
+        .map((tag: any) => Number(tag?.id))
+        .filter((tagId: number) => Number.isInteger(tagId) && tagId > 0)
         .filter(Boolean)
     : []
   form.tagSearch = ''
@@ -206,7 +207,7 @@ function normalizeLines(value: string) {
     .filter(Boolean)
 }
 
-function toggleTag(tagId: string) {
+function toggleTag(tagId: number) {
   const index = form.selectedTagIds.indexOf(tagId)
   if (index >= 0) {
     form.selectedTagIds.splice(index, 1)
@@ -217,7 +218,7 @@ function toggleTag(tagId: string) {
   form.tagSearch = ''
 }
 
-function removeSelectedTag(tagId: string) {
+function removeSelectedTag(tagId: number) {
   const index = form.selectedTagIds.indexOf(tagId)
   if (index >= 0) {
     form.selectedTagIds.splice(index, 1)

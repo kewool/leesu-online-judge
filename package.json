@@ -16,7 +16,7 @@
     "lint": "npm run lint --workspace api && npm run lint --workspace orchestrator",
     "prisma:generate": "prisma generate --schema prisma/main/schema.prisma && prisma generate --schema prisma/judge/schema.prisma",
     "db:push": "prisma db push --schema prisma/main/schema.prisma && prisma db push --schema prisma/judge/schema.prisma",
-    "db:migrate:deploy": "prisma migrate deploy --schema prisma/main/schema.prisma && prisma migrate deploy --schema prisma/judge/schema.prisma",
+    "db:migrate:deploy": "node scripts/deploy/migrate-deploy.mjs",
     "db:migrate:status": "prisma migrate status --schema prisma/main/schema.prisma && prisma migrate status --schema prisma/judge/schema.prisma",
     "db:seed:dev": "tsx scripts/seed-dev.ts",
     "storage:seed:dev": "tsx scripts/seed-storage-dev.ts",

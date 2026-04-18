@@ -41,7 +41,7 @@ if (targetServices.includes('api')) {
 ensureProxy(repoRoot)
 
 if (targetServices.includes('api')) {
-  runMigrations(repoRoot)
+  runMigrations(repoRoot, { allowContract })
 }
 
 for (const service of targetServices) {

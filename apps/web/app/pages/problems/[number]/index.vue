@@ -596,7 +596,7 @@ async function toggleBookmark() {
         <div class="mb-4 flex flex-wrap gap-2">
           <span
             v-for="tag in problem.tags"
-            :key="tag.slug"
+            :key="tag.id"
             class="ui-badge ui-badge-secondary"
           >
             {{ tag.name }}

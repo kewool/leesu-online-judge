@@ -168,6 +168,18 @@ export function stopService(repoRoot, service, slot) {
   })
 }
 
-export function runMigrations(repoRoot) {
-  run('docker', [...getComposeArgs(repoRoot), 'run', '--rm', 'migrate'], { cwd: repoRoot })
+export function runMigrations(repoRoot, options = {}) {
+  run(
+    'docker',
+    [
+      ...getComposeArgs(repoRoot),
+      'run',
+      '--rm',
+      'migrate',
+      ...(options.allowContract
+        ? ['npm', 'run', 'db:migrate:deploy', '--', '--allow-contract']
+        : []),
+    ],
+    { cwd: repoRoot },
+  )
 }

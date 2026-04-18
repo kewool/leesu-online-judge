@@ -2,7 +2,7 @@
 definePageMeta({ titleText: { ko: '카테고리 관리', en: 'Category Management' } })
 
 type ProblemTagItem = {
-  id: string
+  id: number
   name: string
   color: string
   problemCount: number
@@ -30,9 +30,9 @@ const pageSize = 20
 const createName = ref('')
 const errorMessage = ref('')
 const createSaving = ref(false)
-const savingId = ref('')
-const deletingId = ref('')
-const draftNames = reactive<Record<string, string>>({})
+const savingId = ref<number | null>(null)
+const deletingId = ref<number | null>(null)
+const draftNames = reactive<Record<number, string>>({})
 
 watch([search, sort], () => {
   page.value = 1
@@ -116,7 +116,7 @@ async function saveCategory(category: ProblemTagItem) {
   } catch (error: any) {
     errorMessage.value = error?.data?.message ?? text('카테고리를 수정하지 못했습니다.', 'Failed to update the category.')
   } finally {
-    savingId.value = ''
+    savingId.value = null
   }
 }
 
@@ -144,7 +144,7 @@ async function deleteCategory(category: ProblemTagItem) {
   } catch (error: any) {
     errorMessage.value = error?.data?.message ?? text('카테고리를 삭제하지 못했습니다.', 'Failed to delete the category.')
   } finally {
-    deletingId.value = ''
+    deletingId.value = null
   }
 }
 </script>

@@ -373,6 +373,7 @@ function runMigrations(region, cluster, orchestratorTaskDefinition, subnets, sec
     subnets.join(','),
     '--security-groups',
     securityGroups.join(','),
+    ...(hasFlag('--allow-contract') ? ['--allow-contract'] : []),
   ])
 }
 
@@ -524,6 +525,7 @@ Options:
   --judge0-worker-service Override ECS service name for judge0-worker
   --skip-build          Skip docker build/push
   --skip-migrate        Skip ECS migration task
+  --allow-contract      Allow unapplied contract migrations after safety check
   --no-wait             Do not wait for services to become stable
 `)
   process.exit(0)

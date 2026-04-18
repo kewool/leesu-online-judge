@@ -284,11 +284,11 @@ function getTierLabel(index: string) {
               type="button"
               :class="[
                 'ui-badge border px-3 py-1 text-xs transition-colors',
-                selectedTagId === tag.id
+                selectedTagId === String(tag.id)
                   ? 'border-foreground bg-foreground text-background'
                   : 'border-border bg-background text-foreground hover:border-foreground/30',
               ]"
-              @click="toggleTag(tag.id)"
+              @click="toggleTag(String(tag.id))"
             >
               {{ tag.name }} · {{ tag.problemCount }}
             </button>

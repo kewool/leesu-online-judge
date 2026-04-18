@@ -412,6 +412,7 @@ export function runMigrations(region, cluster, orchestratorTaskDefinition, subne
       subnets.join(','),
       '--security-groups',
       securityGroups.join(','),
+      ...(hasFlag('--allow-contract') ? ['--allow-contract'] : []),
     ],
     { cwd: repoRoot },
   )
@@ -1013,13 +1014,14 @@ export function waitForService(region, cluster, serviceName) {
     }
 
     if (
-      rolloutState === 'COMPLETED' &&
       primaryDesiredCount >= 0 &&
       primaryRunningCount >= primaryDesiredCount &&
-      runningCount === desiredCount &&
+      runningCount >= desiredCount &&
       pendingCount === 0
     ) {
-      console.log(`  ${serviceName}: primary deployment ready`)
+      console.log(
+        `  ${serviceName}: primary deployment ready; continuing without waiting for old target draining`,
+      )
       return service
     }
 

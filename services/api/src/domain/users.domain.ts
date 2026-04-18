@@ -322,7 +322,7 @@ export class UsersService {
       }),
       this.prisma.$queryRaw<
         Array<{
-          slug: string;
+          id: number;
           name: string;
           color: string;
           score: number | bigint;
@@ -346,7 +346,7 @@ export class UsersService {
             }
         )
         SELECT
-          t."slug",
+          t."id",
           t."name",
           t."color",
           COUNT(*)::int AS "solvedCount",
@@ -355,7 +355,7 @@ export class UsersService {
         INNER JOIN "Problem" p ON p."id" = solved."problemId"
         INNER JOIN "ProblemTagOnProblem" ptp ON ptp."problemId" = p."id"
         INNER JOIN "ProblemTag" t ON t."id" = ptp."tagId"
-        GROUP BY t."slug", t."name", t."color"
+        GROUP BY t."id", t."name", t."color"
         ORDER BY "score" DESC, "solvedCount" DESC, t."name" ASC
         LIMIT 10
       `),
@@ -415,7 +415,7 @@ export class UsersService {
         latestSubmissionAt: latestSubmission?.submittedAt ?? null,
         languages,
         topTags: topTags.map((entry) => ({
-          slug: entry.slug,
+          slug: String(entry.id),
           name: entry.name,
           color: entry.color,
           score: Number(entry.score),
@@ -1132,6 +1132,18 @@ export class UsersService {
       );
     }
 
+    const affectedProblems = await this.prisma.submission.findMany({
+      where: {
+        userId,
+        kind: 'NORMAL',
+      },
+      distinct: ['problemId'],
+      select: {
+        problemId: true,
+      },
+    });
+    const affectedProblemIds = affectedProblems.map((item) => item.problemId);
+
     await this.prisma.$transaction(async (tx) => {
       await tx.problemNote.deleteMany({ where: { userId } });
       await tx.comment.deleteMany({ where: { authorId: userId } });
@@ -1145,6 +1157,10 @@ export class UsersService {
       await tx.auditLog.deleteMany({ where: { actorId: userId } });
       await tx.rejudgeTask.deleteMany({ where: { createdById: userId } });
       await tx.user.delete({ where: { id: userId } });
+
+      for (const problemId of affectedProblemIds) {
+        await syncProblemSubmissionStats(tx, problemId);
+      }
     });
 
     return { deleted: true };
@@ -1485,6 +1501,55 @@ function serializeSelfUser(user: {
     ...rest,
     avatarUrl: buildAvatarUrl(user.handle, avatarKey),
   };
+}
+
+async function syncProblemSubmissionStats(
+  tx: Prisma.TransactionClient,
+  problemId: string,
+) {
+  const problem = await tx.problem.findUnique({
+    where: { id: problemId },
+    select: {
+      createdById: true,
+    },
+  });
+
+  if (!problem) {
+    return;
+  }
+
+  const [submissionCount, acceptedCount] = await Promise.all([
+    tx.submission.count({
+      where: {
+        problemId,
+        kind: 'NORMAL',
+        verdict: {
+          not: 'SYSTEM_ERROR',
+        },
+        userId: {
+          not: problem.createdById,
+        },
+      },
+    }),
+    tx.submission.count({
+      where: {
+        problemId,
+        kind: 'NORMAL',
+        verdict: 'ACCEPTED',
+        userId: {
+          not: problem.createdById,
+        },
+      },
+    }),
+  ]);
+
+  await tx.problem.update({
+    where: { id: problemId },
+    data: {
+      submissionCount,
+      acceptedCount,
+    },
+  });
 }
 
 function serializePublicUser(user: {

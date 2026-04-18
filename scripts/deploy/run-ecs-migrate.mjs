@@ -16,6 +16,20 @@ function readArg(flag, fallback = undefined) {
   return fallback
 }
 
+function hasFlag(flag) {
+  if (process.argv.includes(flag)) {
+    return true
+  }
+
+  const npmConfigKey = `npm_config_${flag.replace(/^-+/, '').replace(/-/g, '_')}`
+  const npmConfigValue = process.env[npmConfigKey]
+  if (npmConfigValue === undefined) {
+    return false
+  }
+
+  return !['', '0', 'false', 'no'].includes(String(npmConfigValue).toLowerCase())
+}
+
 function parseList(value) {
   return (value ?? '')
     .split(',')
@@ -53,6 +67,7 @@ Options:
   --subnets           Comma-separated subnet ids (required)
   --security-groups   Comma-separated security group ids (required)
   --command           Command override. Space or comma separated. Default: npm run db:migrate:deploy
+  --allow-contract    Allow unapplied contract migrations after safety check
   --assign-public-ip  ENABLED or DISABLED (default: DISABLED)
   --platform-version  Fargate platform version (default: LATEST)
   --help              Show this message
@@ -113,8 +128,13 @@ const subnets = parseList(readArg('--subnets', process.env.ECS_MIGRATE_SUBNETS))
 const securityGroups = parseList(
   readArg('--security-groups', process.env.ECS_MIGRATE_SECURITY_GROUPS),
 )
+const allowContract = hasFlag('--allow-contract')
 const command = parseCommand(
-  readArg('--command', process.env.ECS_MIGRATE_COMMAND ?? 'npm run db:migrate:deploy'),
+  readArg(
+    '--command',
+    process.env.ECS_MIGRATE_COMMAND ??
+      `npm run db:migrate:deploy${allowContract ? ' -- --allow-contract' : ''}`,
+  ),
 )
 const assignPublicIp = readArg(
   '--assign-public-ip',

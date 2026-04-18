@@ -38,7 +38,7 @@ const keepPreviousSlot =
 const cleanupAfterSwitch = !keepPreviousSlot
 const postSwitchStabilizeSeconds = Math.max(
   0,
-  Number(readArg('--post-switch-stabilize-seconds', '30')),
+  Number(readArg('--post-switch-stabilize-seconds', '5')),
 )
 
 if (hasFlag('--help')) {
@@ -73,11 +73,12 @@ Options:
   --web-green-service   Override the green web service name
   --skip-build          Skip docker build/push
   --skip-migrate        Skip ECS migration task
+  --allow-contract      Allow unapplied contract migrations after safety check
   --no-wait             Do not wait for ECS or target group health
   --cleanup-after-switch Compatibility alias. Previous slot cleanup is now the default.
   --keep-previous-slot Keep the previous slot running for rollback instead of cleaning it up
   --no-cleanup-after-switch Compatibility alias for --keep-previous-slot
-  --post-switch-stabilize-seconds Seconds to wait after traffic switch before cleanup (default: 30)
+  --post-switch-stabilize-seconds Seconds to wait after traffic switch before cleanup (default: 5)
 `)
   process.exit(0)
 }

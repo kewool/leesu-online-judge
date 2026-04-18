@@ -32,6 +32,7 @@ COPY --from=builder /app/package-lock.json ./package-lock.json
 COPY --from=builder /app/services/orchestrator ./services/orchestrator
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/packages/generated ./packages/generated
+COPY --from=builder /app/scripts ./scripts
 
 EXPOSE 4010
 

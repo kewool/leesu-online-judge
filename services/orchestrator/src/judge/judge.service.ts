@@ -6,7 +6,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import {
   DuelMatchStatus,
   Prisma,
@@ -51,6 +51,7 @@ const PROGRAM_COMPILE_ARTIFACT_VERSION = 'compile-artifact-v1';
 const PROGRAM_COMPILE_ARTIFACT_PREFIX = 'judge-artifacts';
 const PROGRAM_COMPILE_ARTIFACT_URL_TTL_SECONDS = 3600;
 const PROGRAM_RUN_MANY_RESULTS_VERSION = 'run-many-v1';
+const SUBMISSION_PROCESSING_LOCK_TTL_MS = 6 * 60 * 60 * 1000;
 const RUN_ONLY_SOURCE_PLACEHOLDER = '// compile artifact reuse';
 const COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS = new Set([
   'c',
@@ -190,7 +191,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         rejudgeTaskId,
       },
       {
-        jobId: `submission:${submissionId}:${Date.now()}`,
+        jobId: buildSubmissionQueueJobId(submissionId),
+        removeOnComplete: true,
+        removeOnFail: true,
       },
     );
     await this.updateQueueMetrics();
@@ -344,113 +347,173 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async processSubmissionJob(job: Job<SubmissionJobData>) {
-    const storedSubmission = await this.mainPrisma.submission.findUnique({
-      where: { id: job.data.submissionId },
-      include: {
-        user: true,
-        problem: true,
-        contest: {
-          select: {
-            id: true,
-            startAt: true,
-          },
-        },
-      },
-    });
-
-    if (!storedSubmission) {
-      throw new NotFoundException('Submission does not exist.');
-    }
-
-    const sourceCode = await this.getSubmissionSource(
-      storedSubmission.sourceStorageKey!,
-    );
-    const submission: LoadedSubmission = {
-      ...storedSubmission,
-      sourceStorageKey: storedSubmission.sourceStorageKey!,
-      sourceCode,
-    };
-
-    if (!job.data.rejudgeTaskId) {
-      const cachedSubmission = await this.findReusableSubmission(submission);
-      if (cachedSubmission) {
-        await this.applyCachedResult(submission, cachedSubmission);
-        await this.updateQueueMetrics();
-        return;
-      }
-    }
-
-    const manifest = await this.storage.getProblemJson<ProblemManifest>(
-      submission.problem.bundleManifestKey,
+    const lockKey = buildSubmissionProcessingLockKey(job.data.submissionId);
+    const lockToken = randomUUID();
+    const lockAcquired = await this.acquireSubmissionProcessingLock(
+      lockKey,
+      lockToken,
     );
 
-    if (manifest.strategy === 'INTERACTIVE') {
-      throw new InternalServerErrorException(
-        'Interactive judge manifests are not supported by the current runner.',
+    if (!lockAcquired) {
+      this.logger.warn(
+        `Skipping duplicate submission judge job for ${job.data.submissionId}.`,
       );
+      await this.updateQueueMetrics();
+      return;
     }
-
-    await this.mainPrisma.submission.update({
-      where: { id: submission.id },
-      data: {
-        status: SubmissionStatus.RUNNING,
-        verdict: SubmissionVerdict.RUNNING,
-        startedAt: new Date(),
-      },
-    });
-
-    const judgeBatch = await this.judgePrisma.judgeBatch.upsert({
-      where: { submissionId: submission.id },
-      create: {
-        submissionId: submission.id,
-        problemNumber: submission.problem.number,
-        strategy: manifest.strategy,
-        state: JudgeBatchState.DISPATCHING,
-        manifestSnapshot: manifest as Prisma.JsonObject,
-      },
-      update: {
-        strategy: manifest.strategy,
-        state: JudgeBatchState.DISPATCHING,
-        manifestSnapshot: manifest as Prisma.JsonObject,
-        errorMessage: null,
-        executions: {
-          deleteMany: {},
-        },
-      },
-    });
 
     try {
-      const finalizedCases = await this.runCases(submission, manifest, judgeBatch.id);
-      await this.finalizeSubmission(submission, judgeBatch.id, finalizedCases);
-      await this.judgePrisma.judgeBatch.update({
-        where: { id: judgeBatch.id },
-        data: {
-          state: JudgeBatchState.COMPLETED,
+      const storedSubmission = await this.mainPrisma.submission.findUnique({
+        where: { id: job.data.submissionId },
+        include: {
+          user: true,
+          problem: true,
+          contest: {
+            select: {
+              id: true,
+              startAt: true,
+            },
+          },
         },
       });
-    } catch (error) {
-      await this.judgePrisma.judgeBatch.update({
-        where: { id: judgeBatch.id },
-        data: {
-          state: JudgeBatchState.FAILED,
-          errorMessage:
-            error instanceof Error ? error.message : 'Unknown judge failure',
-        },
-      });
+
+      if (!storedSubmission) {
+        throw new NotFoundException('Submission does not exist.');
+      }
+
+      if (
+        !job.data.rejudgeTaskId &&
+        storedSubmission.status !== SubmissionStatus.QUEUED
+      ) {
+        this.logger.warn(
+          `Skipping stale submission judge job for ${storedSubmission.id} with status ${storedSubmission.status}.`,
+        );
+        return;
+      }
+
+      const sourceCode = await this.getSubmissionSource(
+        storedSubmission.sourceStorageKey!,
+      );
+      const submission: LoadedSubmission = {
+        ...storedSubmission,
+        sourceStorageKey: storedSubmission.sourceStorageKey!,
+        sourceCode,
+      };
+
+      if (!job.data.rejudgeTaskId) {
+        const cachedSubmission = await this.findReusableSubmission(submission);
+        if (cachedSubmission) {
+          await this.applyCachedResult(submission, cachedSubmission);
+          return;
+        }
+      }
+
+      const manifest = await this.storage.getProblemJson<ProblemManifest>(
+        submission.problem.bundleManifestKey,
+      );
+
+      if (manifest.strategy === 'INTERACTIVE') {
+        throw new InternalServerErrorException(
+          'Interactive judge manifests are not supported by the current runner.',
+        );
+      }
+
       await this.mainPrisma.submission.update({
         where: { id: submission.id },
         data: {
-          status: SubmissionStatus.FAILED,
-          verdict: SubmissionVerdict.SYSTEM_ERROR,
-          compilerOutput:
-            error instanceof Error ? error.message : 'Unknown judge failure',
-          finishedAt: new Date(),
+          status: SubmissionStatus.RUNNING,
+          verdict: SubmissionVerdict.RUNNING,
+          startedAt: new Date(),
         },
       });
-      throw error;
+
+      const judgeBatch = await this.judgePrisma.judgeBatch.upsert({
+        where: { submissionId: submission.id },
+        create: {
+          submissionId: submission.id,
+          problemNumber: submission.problem.number,
+          strategy: manifest.strategy,
+          state: JudgeBatchState.DISPATCHING,
+          manifestSnapshot: manifest as Prisma.JsonObject,
+        },
+        update: {
+          strategy: manifest.strategy,
+          state: JudgeBatchState.DISPATCHING,
+          manifestSnapshot: manifest as Prisma.JsonObject,
+          errorMessage: null,
+          executions: {
+            deleteMany: {},
+          },
+        },
+      });
+
+      try {
+        const finalizedCases = await this.runCases(submission, manifest, judgeBatch.id);
+        await this.finalizeSubmission(submission, judgeBatch.id, finalizedCases);
+        await this.judgePrisma.judgeBatch.update({
+          where: { id: judgeBatch.id },
+          data: {
+            state: JudgeBatchState.COMPLETED,
+          },
+        });
+      } catch (error) {
+        await this.judgePrisma.judgeBatch.update({
+          where: { id: judgeBatch.id },
+          data: {
+            state: JudgeBatchState.FAILED,
+            errorMessage:
+              error instanceof Error ? error.message : 'Unknown judge failure',
+          },
+        });
+        await this.mainPrisma.submission.update({
+          where: { id: submission.id },
+          data: {
+            status: SubmissionStatus.FAILED,
+            verdict: SubmissionVerdict.SYSTEM_ERROR,
+            compilerOutput:
+              error instanceof Error ? error.message : 'Unknown judge failure',
+            finishedAt: new Date(),
+          },
+        });
+        throw error;
+      }
     } finally {
-      await this.updateQueueMetrics();
+      await Promise.all([
+        this.releaseSubmissionProcessingLock(lockKey, lockToken),
+        this.updateQueueMetrics(),
+      ]);
     }
+  }
+
+  private async acquireSubmissionProcessingLock(
+    key: string,
+    token: string,
+  ): Promise<boolean> {
+    const result = await this.redis.judgeConnection.set(
+      key,
+      token,
+      'PX',
+      SUBMISSION_PROCESSING_LOCK_TTL_MS,
+      'NX',
+    );
+    return result === 'OK';
+  }
+
+  private async releaseSubmissionProcessingLock(
+    key: string,
+    token: string,
+  ): Promise<void> {
+    await this.redis.judgeConnection.eval(
+      `
+      if redis.call("get", KEYS[1]) == ARGV[1] then
+        return redis.call("del", KEYS[1])
+      end
+      return 0
+      `,
+      1,
+      key,
+      token,
+    );
   }
 
   private async findReusableSubmission(submission: {
@@ -2379,4 +2442,12 @@ function chunkArray<T>(items: T[], size: number): T[][] {
 
 function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function buildSubmissionQueueJobId(submissionId: string) {
+  return `submission:${submissionId}`;
+}
+
+function buildSubmissionProcessingLockKey(submissionId: string) {
+  return `oj:judge:submission-lock:${submissionId}`;
 }

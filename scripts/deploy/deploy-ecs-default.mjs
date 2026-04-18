@@ -116,6 +116,7 @@ Usage:
 
 Notes:
   - --services is required
+  - use --allow-contract when unapplied migrations intentionally contain contract changes
   - use npm run deploy:ecs:rolling for direct rolling deploys
   - use npm run deploy:ecs:blue-green for direct blue/green deploys
   - blue/green deploys now clean up the previous slot automatically
