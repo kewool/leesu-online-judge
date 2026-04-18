@@ -98,6 +98,7 @@ services:
     build:
       context: .
       dockerfile: infra/judge0/Dockerfile
+      target: runtime
     restart: unless-stopped
     privileged: true
     env_file:
@@ -112,6 +113,7 @@ services:
     build:
       context: .
       dockerfile: infra/judge0/Dockerfile
+      target: runtime
     restart: unless-stopped
     privileged: true
     command: ["./scripts/workers"]

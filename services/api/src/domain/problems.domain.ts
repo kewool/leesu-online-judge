@@ -291,7 +291,7 @@ export class ProblemsService {
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim();
-    const tag = query.tag?.trim();
+    const tagId = query.tagId?.trim();
     const status = user ? query.status?.trim() : undefined;
     const sort = query.sort?.trim();
     const createdByHandle = query.createdByHandle?.trim();
@@ -458,11 +458,11 @@ export class ProblemsService {
               lte: maxDifficulty,
             }
           : undefined,
-      tags: tag
+      tags: tagId
         ? {
             some: {
               tag: {
-                slug: tag,
+                id: tagId,
               },
             },
           }
@@ -590,26 +590,20 @@ export class ProblemsService {
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim();
+    const id = query.id?.trim();
     const sort = query.sort?.trim();
 
-    const where: Prisma.ProblemTagWhereInput = search
-      ? {
-          OR: [
-            {
-              slug: {
-                contains: search,
-                mode: 'insensitive',
-              },
+    const where: Prisma.ProblemTagWhereInput = {
+      id: id || undefined,
+      ...(search
+        ? {
+            name: {
+              contains: search,
+              mode: 'insensitive',
             },
-            {
-              name: {
-                contains: search,
-                mode: 'insensitive',
-              },
-            },
-          ],
-        }
-      : {};
+          }
+        : {}),
+    };
 
     const [tags, total] = await this.prisma.$transaction([
       this.prisma.problemTag.findMany({
@@ -663,19 +657,12 @@ export class ProblemsService {
       throw new BadRequestException('Tag name is required.');
     }
 
-    const slug = slugifyTag(name);
-
     const existing = await this.prisma.problemTag.findFirst({
       where: {
-        OR: [
-          { slug },
-          {
-            name: {
-              equals: name,
-              mode: 'insensitive',
-            },
-          },
-        ],
+        name: {
+          equals: name,
+          mode: 'insensitive',
+        },
       },
     });
 
@@ -685,7 +672,6 @@ export class ProblemsService {
 
     const tag = await this.prisma.problemTag.create({
       data: {
-        slug,
         name,
       },
     });
@@ -721,25 +707,15 @@ export class ProblemsService {
       throw new BadRequestException('Tag name is required.');
     }
 
-    const slug = slugifyTag(name);
-    if (!slug) {
-      throw new BadRequestException('Tag name must contain valid characters.');
-    }
-
     const conflict = await this.prisma.problemTag.findFirst({
       where: {
         NOT: {
           id: tagId,
         },
-        OR: [
-          { slug },
-          {
-            name: {
-              equals: name,
-              mode: 'insensitive',
-            },
-          },
-        ],
+        name: {
+          equals: name,
+          mode: 'insensitive',
+        },
       },
     });
 
@@ -750,7 +726,6 @@ export class ProblemsService {
     const tag = await this.prisma.problemTag.update({
       where: { id: tagId },
       data: {
-        slug,
         name,
       },
       include: {
@@ -901,7 +876,7 @@ export class ProblemsService {
           );
         }
 
-        throw error;
+        throw normalizeProblemUniqueConstraintError(error);
       }
     } finally {
       await this.redis.releaseLock(lockKey, lockToken);
@@ -1095,13 +1070,7 @@ export class ProblemsService {
         },
       });
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        throw new ConflictException('Problem number is already in use.');
-      }
-      throw error;
+      throw normalizeProblemUniqueConstraintError(error);
     }
 
     return { problem: serializeProblem(problem, actor) };
@@ -1328,17 +1297,28 @@ export class ProblemsService {
       return [];
     }
 
-    const slugs = normalized.map((tag) => slugifyTag(tag));
     const tags = await this.prisma.problemTag.findMany({
       where: {
-        slug: {
-          in: slugs,
-        },
+        OR: [
+          {
+            id: {
+              in: normalized,
+            },
+          },
+          {
+            name: {
+              in: normalized,
+            },
+          },
+        ],
       },
     });
 
-    const bySlug = new Map(tags.map((tag) => [tag.slug, tag]));
-    const missing = normalized.filter((tag) => !bySlug.has(slugifyTag(tag)));
+    const byId = new Map(tags.map((tag) => [tag.id, tag]));
+    const byName = new Map(tags.map((tag) => [tag.name, tag]));
+    const missing = normalized.filter(
+      (tag) => !byId.has(tag) && !byName.has(tag),
+    );
 
     if (missing.length > 0) {
       throw new BadRequestException(
@@ -1346,7 +1326,7 @@ export class ProblemsService {
       );
     }
 
-    return slugs.map((slug) => bySlug.get(slug)!);
+    return normalized.map((tag) => byId.get(tag) ?? byName.get(tag)!);
   }
 
   async uploadAsset(
@@ -2777,7 +2757,7 @@ function serializeProblem(
     createdBy?: { id: string; handle: string; displayName: string } | null;
     bookmarks?: Array<{ userId: string }>;
     submissions?: Array<{ id: string }>;
-    tags: Array<{ tag: { slug: string; name: string; color: string } }>;
+    tags: Array<{ tag: { id: string; name: string; color: string } }>;
   },
   user?: AuthenticatedUser,
 ) {
@@ -2886,6 +2866,27 @@ function findNextAvailableProblemNumber(
   }
 
   return nextNumber;
+}
+
+function normalizeProblemUniqueConstraintError(error: unknown) {
+  if (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2002'
+  ) {
+    const targets = Array.isArray(error.meta?.target)
+      ? error.meta.target.map((item) => String(item))
+      : [];
+
+    if (targets.includes('number')) {
+      throw new ConflictException('Problem number is already in use.');
+    }
+
+    if (targets.includes('title')) {
+      throw new ConflictException('Problem title is already in use.');
+    }
+  }
+
+  throw error;
 }
 
 function parseProblemNumber(value: string) {

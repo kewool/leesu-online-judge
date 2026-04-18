@@ -24,6 +24,7 @@ import {
   scaleService,
   runMigrations,
   SERVICE_CONFIG,
+  sleep,
   switchTraffic,
   waitForService,
   waitForTargetGroup,
@@ -35,6 +36,10 @@ const defaultMigrateTaskDefinition =
 const keepPreviousSlot =
   hasFlag('--keep-previous-slot') || hasFlag('--no-cleanup-after-switch')
 const cleanupAfterSwitch = !keepPreviousSlot
+const postSwitchStabilizeSeconds = Math.max(
+  0,
+  Number(readArg('--post-switch-stabilize-seconds', '30')),
+)
 
 if (hasFlag('--help')) {
   console.log(`Blue/green deploy for ECS services.
@@ -72,6 +77,7 @@ Options:
   --cleanup-after-switch Compatibility alias. Previous slot cleanup is now the default.
   --keep-previous-slot Keep the previous slot running for rollback instead of cleaning it up
   --no-cleanup-after-switch Compatibility alias for --keep-previous-slot
+  --post-switch-stabilize-seconds Seconds to wait after traffic switch before cleanup (default: 30)
 `)
   process.exit(0)
 }
@@ -178,14 +184,13 @@ if (services.includes('api')) {
     )
 
   const apiOverrides =
-    services.includes('orchestrator') &&
-    serviceContexts.api.inactive.slot === 'green'
+    services.includes('orchestrator')
       ? {
           removeSecrets: ['ORCHESTRATOR_BASE_URL'],
           environment: [
             {
               name: 'ORCHESTRATOR_BASE_URL',
-              value: `http://${SERVICE_CONFIG.orchestrator.slotHostNames.green}:4010`,
+              value: `http://${serviceContexts.orchestrator.inactive.hostName}:4010`,
             },
           ],
         }
@@ -247,12 +252,40 @@ function cleanupServiceSlot(serviceName, context) {
   scaleService(region, cluster, context.active.serviceName, 0)
 }
 
+function waitPostSwitchBeforeCleanup(serviceName, context, desiredCount) {
+  if (!cleanupAfterSwitch || !shouldWait || !context) {
+    return
+  }
+
+  console.log(
+    `Waiting for switched ${serviceName} slot ${context.inactive.slot} (${context.inactive.serviceName}) before cleanup...`,
+  )
+  waitForService(region, cluster, context.inactive.serviceName)
+
+  if (context.inactive.targetGroupArn) {
+    waitForTargetGroup(region, context.inactive.targetGroupArn, desiredCount)
+  }
+
+  if (postSwitchStabilizeSeconds > 0) {
+    console.log(
+      `  ${serviceName}: waiting ${postSwitchStabilizeSeconds}s for ALB/client cutover to settle before cleanup`,
+    )
+    sleep(postSwitchStabilizeSeconds * 1000)
+  }
+}
+
 if (services.includes('orchestrator')) {
   const context = serviceContexts.orchestrator
-  const desiredCount = getDesiredCountForActiveService(
-    region,
-    cluster,
-    context.active.serviceName,
+  const desiredCount = Math.max(
+    Number(
+      describeService(region, cluster, context.active.serviceName)?.desiredCount ??
+        0,
+    ),
+    Number(
+      describeService(region, cluster, context.inactive.serviceName)?.desiredCount ??
+        0,
+    ),
+    1,
   )
 
   ensureServiceSlot(
@@ -340,6 +373,15 @@ if (services.includes('api')) {
     )
   }
 
+  waitPostSwitchBeforeCleanup('api', context, desiredCount)
+  if (services.includes('orchestrator')) {
+    waitPostSwitchBeforeCleanup(
+      'orchestrator',
+      serviceContexts.orchestrator,
+      desiredCount,
+    )
+  }
+
   cleanupServiceSlot('api', context)
   if (services.includes('orchestrator')) {
     cleanupServiceSlot('orchestrator', serviceContexts.orchestrator)
@@ -392,6 +434,8 @@ if (services.includes('web')) {
       `  desired counts -> active:${inactiveService.desiredCount ?? 0} previous:${activeService.desiredCount ?? 0}`,
     )
   }
+
+  waitPostSwitchBeforeCleanup('web', context, desiredCount)
 
   cleanupServiceSlot('web', context)
 }

@@ -3,7 +3,6 @@ definePageMeta({ titleText: { ko: '카테고리 관리', en: 'Category Managemen
 
 type ProblemTagItem = {
   id: string
-  slug: string
   name: string
   color: string
   problemCount: number
@@ -209,7 +208,7 @@ async function deleteCategory(category: ProblemTagItem) {
                 v-model="search"
                 type="search"
                 class="ui-input"
-                :placeholder="text('카테고리 이름 또는 슬러그 검색', 'Search category names or slugs')"
+                :placeholder="text('카테고리 이름 검색', 'Search category names')"
               />
             </div>
             <div>
@@ -246,7 +245,6 @@ async function deleteCategory(category: ProblemTagItem) {
                   {{ text('{count}문제', '{count} problems', { count: category.problemCount }) }}
                 </span>
               </div>
-              <div class="text-sm text-muted-foreground">/{{ category.slug }}</div>
               <div class="text-xs text-muted-foreground">
                 {{ text('생성일 {date}', 'Created {date}', { date: formatDateTime(category.createdAt) }) }}
               </div>

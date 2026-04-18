@@ -173,7 +173,7 @@ model User {
   submissionBlocked            Boolean                      @default(false)
   submissionBlockedUntil       DateTime?
   submissionBlockedReason      String?                      @db.Text
-  displayName                  String
+  displayName                  String                       @unique
   bio                          String?                      @db.Text
   avatarKey                    String?
   school                       String?
@@ -240,7 +240,7 @@ model RefreshToken {
 model Problem {
   id                     String                       @id @default(cuid())
   number                 Int                          @unique
-  title                  String
+  title                  String                       @unique
   difficulty             Int?
   visibility             ProblemVisibility            @default(DRAFT)
   judgeDataStatus        ProblemJudgeDataStatus       @default(EMPTY)
@@ -356,7 +356,6 @@ model ProblemBookmark {
 
 model ProblemTag {
   id        String                @id @default(cuid())
-  slug      String                @unique
   name      String                @unique
   color     String                @default("#265CFF")
   createdAt DateTime              @default(now())

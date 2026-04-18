@@ -16,6 +16,7 @@ import JSZip from 'jszip';
 
 const PROGRAM_ARTIFACT_METADATA_FILE = '.oj-internal.json';
 const PROGRAM_COMPILE_ARTIFACT_VERSION = 'compile-artifact-v1';
+const PROGRAM_RUN_MANY_RESULTS_VERSION = 'run-many-v1';
 const RUN_ONLY_SOURCE_PLACEHOLDER = '// compile artifact reuse';
 const DEFAULT_BASE_URL = 'http://127.0.0.1:2358';
 const DEFAULT_POLL_INTERVAL_MS = 1000;
@@ -65,6 +66,25 @@ async function main() {
 int main() { std::cout << "OK\\n"; }
 `,
     expectedOutput: 'OK\n',
+  });
+
+  await runCompileArtifactRunManySmoke(config, presignS3, hostS3, {
+    label: 'C++ run_many artifact flow',
+    languageId: languageIds.cpp,
+    source: `
+#include <iostream>
+int main() {
+  long long value;
+  if (!(std::cin >> value)) {
+    return 0;
+  }
+  std::cout << (value * 2) << "\\n";
+}
+`,
+    cases: [
+      { case_index: 0, stdin: '1\n', expected_output: '2\n' },
+      { case_index: 1, stdin: '5\n', expected_output: '10\n' },
+    ],
   });
 
   await runAcceptedSubmissionSmoke(config, {
@@ -296,6 +316,118 @@ async function runAcceptedSubmissionSmoke(config, scenario) {
   );
 }
 
+async function runCompileArtifactRunManySmoke(
+  config,
+  presignS3,
+  hostS3,
+  scenario,
+) {
+  const artifactKey = crypto.randomUUID();
+  const objectKey = `${config.artifactPrefix}/${artifactKey}.tar.gz`;
+  const [artifactUploadUrl, artifactDownloadUrl] = await Promise.all([
+    getSignedUrl(
+      presignS3,
+      new PutObjectCommand({
+        Bucket: config.artifactBucket,
+        Key: objectKey,
+        ContentType: 'application/gzip',
+      }),
+      { expiresIn: config.signedUrlTtlSeconds },
+    ),
+    getSignedUrl(
+      presignS3,
+      new GetObjectCommand({
+        Bucket: config.artifactBucket,
+        Key: objectKey,
+      }),
+      { expiresIn: config.signedUrlTtlSeconds },
+    ),
+  ]);
+
+  try {
+    const compileResult = await runSubmission(config, {
+      language_id: scenario.languageId,
+      source_code: encodeText(scenario.source),
+      additional_files: await buildAdditionalFiles({
+        version: PROGRAM_COMPILE_ARTIFACT_VERSION,
+        mode: 'compile_only',
+        artifact_key: artifactKey,
+        artifact_object_key: objectKey,
+        artifact_upload_url: artifactUploadUrl,
+        artifact_download_url: artifactDownloadUrl,
+      }),
+      redirect_stderr_to_stdout: false,
+      enable_network: false,
+    });
+
+    assertStatus(compileResult, STATUS.accepted, `${scenario.label} compile_only`);
+    await assertObjectExists(hostS3, config.artifactBucket, objectKey);
+    console.log(`[pass] ${scenario.label}: compile_only uploaded artifact.`);
+
+    const runManyResult = await runSubmission(config, {
+      language_id: scenario.languageId,
+      source_code: encodeText(RUN_ONLY_SOURCE_PLACEHOLDER),
+      additional_files: await buildAdditionalFiles({
+        version: PROGRAM_COMPILE_ARTIFACT_VERSION,
+        mode: 'run_many',
+        artifact_key: artifactKey,
+        artifact_object_key: objectKey,
+        artifact_download_url: artifactDownloadUrl,
+        cases: scenario.cases.map((item) => ({
+          ...item,
+          cpu_time_limit: 1,
+          wall_time_limit: 2,
+          memory_limit: 262144,
+        })),
+      }),
+      redirect_stderr_to_stdout: false,
+      enable_network: false,
+    });
+
+    assertStatus(runManyResult, STATUS.accepted, `${scenario.label} run_many`);
+    const payload = parseRunManyPayload(runManyResult.stdout);
+    if (payload.cases.length !== scenario.cases.length) {
+      throw new Error(
+        `${scenario.label} expected ${scenario.cases.length} run_many cases, got ${payload.cases.length}.`,
+      );
+    }
+
+    for (const expectedCase of scenario.cases) {
+      const actual = payload.cases.find(
+        (item) => item.case_index === expectedCase.case_index,
+      );
+      if (!actual) {
+        throw new Error(
+          `${scenario.label} missing case ${expectedCase.case_index} in run_many payload.`,
+        );
+      }
+      if (actual.status_id !== STATUS.accepted) {
+        throw new Error(
+          `${scenario.label} case ${expectedCase.case_index} returned status ${actual.status_id}.`,
+        );
+      }
+      if (actual.stdout !== expectedCase.expected_output) {
+        throw new Error(
+          `${scenario.label} case ${expectedCase.case_index} stdout mismatch: expected ${JSON.stringify(expectedCase.expected_output)}, got ${JSON.stringify(actual.stdout)}.`,
+        );
+      }
+    }
+
+    console.log(
+      `[pass] ${scenario.label}: run_many returned ${payload.cases.length} aggregated case results.`,
+    );
+  } finally {
+    await hostS3.send(
+      new DeleteObjectCommand({
+        Bucket: config.artifactBucket,
+        Key: objectKey,
+      }),
+    );
+    await assertObjectMissing(hostS3, config.artifactBucket, objectKey);
+    console.log(`[pass] ${scenario.label}: artifact cleanup verified.`);
+  }
+}
+
 async function runExpectedStatusSmoke(config, scenario) {
   const result = await runSubmission(config, {
     language_id: scenario.languageId,
@@ -450,6 +582,32 @@ function assertDecodedIncludes(value, expectedSubstring, field) {
       `expected ${field} to include ${JSON.stringify(expectedSubstring)}, got ${JSON.stringify(value)}`,
     );
   }
+}
+
+function parseRunManyPayload(encodedStdout) {
+  const decoded = decodeText(encodedStdout);
+  if (!decoded) {
+    throw new Error('run_many stdout payload is empty.');
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(decoded);
+  } catch (error) {
+    throw new Error(
+      `run_many stdout payload could not be parsed: ${formatError(error)}`,
+    );
+  }
+
+  if (
+    !payload ||
+    payload.version !== PROGRAM_RUN_MANY_RESULTS_VERSION ||
+    !Array.isArray(payload.cases)
+  ) {
+    throw new Error('run_many stdout payload has an unexpected structure.');
+  }
+
+  return payload;
 }
 
 async function assertObjectExists(s3, bucket, key) {

@@ -9,11 +9,34 @@ The current direction is to keep Judge0 as the execution engine and extend it fo
 The stack already supports these Judge0 extensions:
 
 - compile-only and run-only execution modes
+- run-many execution mode for standard judging on compiled languages
+- chunked run-many dispatch so large testcase sets can use multiple Judge0 worker slots
 - temporary compile artifacts stored in shared object storage
 - per-submission artifact cleanup after judging
 - multi-worker-safe artifact restore through presigned URLs
 
-This removed the largest source of wasted work for compiled languages, but the system still pays too much per-testcase orchestration cost.
+Standard compiled-language submissions now use one compile-only step and chunked run-many steps instead of one Judge0 execution per testcase. The current orchestrator chunk policy is 16 cases per run-many job with up to 4 run-many jobs in flight for one submission.
+
+The main remaining performance gaps are outside that core path:
+
+- special judge checker compilation still is not on the same compile-once path
+- interpreted languages still use per-case Judge0 executions
+- run-many progress is still chunk-grained because Judge0 only exposes one token per run-many chunk
+
+## Current Validation Commands
+
+The fork now has two concrete regression entry points:
+
+- `npm run tests:judge0:smoke`
+  - Runs a live local smoke check against `judge0-server`, shared object storage, and the current artifact judging path.
+  - Covers C++ compile-only/run-only flow, C++ run-many flow, Python accepted, Java artifact flow, compile error, runtime error, time limit, low-memory kill, and a `sleep(1)` CPU-time sanity submission.
+- `bundle exec rspec spec/jobs/isolate_job_spec.rb spec/models/submission_spec.rb`
+  - Runs targeted Judge0 unit coverage for artifact flow helpers, run-many aggregation, metric selection, and decoded submission-field cache invalidation inside [`infra/judge0/app/jobs/isolate_job.rb`](</C:/Users/kewool/Downloads/online_judge/infra/judge0/app/jobs/isolate_job.rb>) and [`infra/judge0/app/models/submission.rb`](</C:/Users/kewool/Downloads/online_judge/infra/judge0/app/models/submission.rb>).
+
+Current live-smoke behavior to remember:
+
+- Low-memory pressure currently comes back as Judge0 `Runtime Error (NZEC)` with exit code `137`, not as a distinct `MLE` status.
+- The smoke suite intentionally locks that current behavior in until the platform introduces a separate memory-limit verdict mapping.
 
 ## Goals
 
@@ -25,46 +48,49 @@ This removed the largest source of wasted work for compiled languages, but the s
 
 ## Priority 0: Regression Safety
 
-Before deeper Judge0 changes, the fork needs a repeatable regression suite.
+The fork now has a real regression entry point. This priority stays active because every deeper Judge0 change should extend the suite instead of going back to ad-hoc manual checks.
 
 Work:
 
-- Add smoke tests for compile-only, run-only, and artifact cleanup flows.
-- Add language coverage for at least `cpp17`, `python3`, and `java17`.
-- Add sanity cases for compile error, runtime error, time limit, memory limit, and accepted output.
-- Add metric sanity tests such as `sleep(1)` and busy-loop programs.
+- Keep compile-only, run-only, run-many, and artifact cleanup flows covered.
+- Keep language coverage for at least `cpp17`, `python3`, and `java17`.
+- Keep sanity cases for compile error, runtime error, time limit, memory limit, and accepted output.
+- Expand metric sanity tests beyond `sleep(1)` to include a busy-loop case.
 - Add a multi-worker artifact test that verifies compile and run can land on different workers.
 
 Done when:
 
 - A future Judge0 image change can be validated without manual ad-hoc testing.
-- The shared-artifact path is covered by automated checks.
+- The shared-artifact path is covered by automated checks, including different-worker execution.
 
 ## Priority 1: Run Many Inside Judge0
 
-The current stack still creates one Judge0 run-only submission per testcase. That means the platform still pays for per-case submission creation, queueing, polling, and Judge0 bookkeeping.
+The baseline run-many path now exists for standard judging on compiled languages. This priority is now about finishing and hardening that path instead of inventing it.
 
 Target direction:
 
-- Add a `run_many` style execution mode inside the Judge0 fork.
 - Keep one compiled artifact per submission.
 - Restore that artifact into a fresh sandbox for each testcase inside the worker.
 - Return one aggregated result payload that includes per-case outcomes.
+- Keep per-case judge metadata available in the orchestrator even though Judge0 only returns one token per run-many chunk.
+- Revisit payload size if embedding testcase data directly into Judge0 metadata becomes too large.
+- Tune run-many chunk size and chunk concurrency using production data.
 
 Why this matters:
 
-- This is the largest remaining performance win after compile-once reuse.
-- It reduces poll overhead and Judge0 submission churn for problems with many cases.
+- This already removed the largest remaining standard-judge overhead after compile-once reuse.
+- The remaining work is about operational safety, observability, and scaling limits rather than raw feasibility.
 
 Main files likely affected:
 
-- [`infra/judge0/overrides/isolate_job_compile_artifacts.rb`](</C:/Users/kewool/Downloads/online_judge/infra/judge0/overrides/isolate_job_compile_artifacts.rb>)
+- [`infra/judge0/app/jobs/isolate_job.rb`](</C:/Users/kewool/Downloads/online_judge/infra/judge0/app/jobs/isolate_job.rb>)
 - [`services/orchestrator/src/judge/judge.service.ts`](</C:/Users/kewool/Downloads/online_judge/services/orchestrator/src/judge/judge.service.ts>)
 
 Done when:
 
-- A compiled submission with many testcases uses one compile step and one Judge0 run-many step instead of one run-only submission per testcase.
+- Standard compiled-language submissions reliably use one compile step and chunked Judge0 run-many steps.
 - Case-level verdict data is still available in judge metadata.
+- Payload size and progress reporting are acceptable in production.
 
 ## Priority 2: Special Judge Checker Compile Once
 
@@ -168,10 +194,9 @@ These are intentionally not the next step:
 
 ## Recommended Order
 
-1. Regression safety
-2. Run many inside Judge0
-3. Special judge checker compile once
-4. Metric model hardening
-5. Judge versioning and rejudge policy
-6. Operational hardening
-7. Interactive support
+1. Keep regression coverage current
+2. Special judge checker compile once
+3. Metric model hardening
+4. Judge versioning and rejudge policy
+5. Operational hardening
+6. Interactive support

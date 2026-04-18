@@ -56,13 +56,13 @@ const status = ref(
   user.value && isValidStatus(getQueryValue('status')) ? getQueryValue('status') : 'all',
 )
 const bookmarkedOnly = ref(user.value && ['true', '1'].includes(getQueryValue('bookmarked')))
-const selectedTag = ref(getQueryValue('tag'))
+const selectedTagId = ref(getQueryValue('tagId') || getQueryValue('tag'))
 const minDifficulty = ref(getInitialTier('minDifficulty'))
 const maxDifficulty = ref(getInitialTier('maxDifficulty'))
 const page = ref(getInitialPage())
 const pageSize = 20
 
-watch([search, sort, status, bookmarkedOnly, selectedTag, minDifficulty, maxDifficulty], () => {
+watch([search, sort, status, bookmarkedOnly, selectedTagId, minDifficulty, maxDifficulty], () => {
   page.value = 1
 })
 
@@ -94,7 +94,7 @@ const routeQuery = computed<Record<string, string>>(() => {
   if (sort.value !== 'number_asc') query.sort = sort.value
   if (user.value && status.value !== 'all') query.status = status.value
   if (user.value && bookmarkedOnly.value) query.bookmarked = 'true'
-  if (selectedTag.value) query.tag = selectedTag.value
+  if (selectedTagId.value) query.tagId = selectedTagId.value
   if (normalizedDifficulty.value.min !== null) query.minDifficulty = String(normalizedDifficulty.value.min)
   if (normalizedDifficulty.value.max !== null) query.maxDifficulty = String(normalizedDifficulty.value.max)
   if (page.value > 1) query.page = String(page.value)
@@ -112,7 +112,7 @@ const queryString = computed(() => {
   if (sort.value !== 'number_asc') params.set('sort', sort.value)
   if (user.value && status.value !== 'all') params.set('status', status.value)
   if (user.value && bookmarkedOnly.value) params.set('bookmarked', 'true')
-  if (selectedTag.value) params.set('tag', selectedTag.value)
+  if (selectedTagId.value) params.set('tagId', selectedTagId.value)
   if (normalizedDifficulty.value.min !== null) params.set('minDifficulty', String(normalizedDifficulty.value.min))
   if (normalizedDifficulty.value.max !== null) params.set('maxDifficulty', String(normalizedDifficulty.value.max))
 
@@ -159,7 +159,7 @@ const activeFilterCount = computed(() => {
   if (sort.value !== 'number_asc') count += 1
   if (user.value && status.value !== 'all') count += 1
   if (user.value && bookmarkedOnly.value) count += 1
-  if (selectedTag.value) count += 1
+  if (selectedTagId.value) count += 1
   if (normalizedDifficulty.value.min !== null || normalizedDifficulty.value.max !== null) count += 1
   return count
 })
@@ -169,14 +169,14 @@ function clearFilters() {
   sort.value = 'number_asc'
   status.value = 'all'
   bookmarkedOnly.value = false
-  selectedTag.value = ''
+  selectedTagId.value = ''
   minDifficulty.value = ''
   maxDifficulty.value = ''
   page.value = 1
 }
 
-function toggleTag(slug: string) {
-  selectedTag.value = selectedTag.value === slug ? '' : slug
+function toggleTag(tagId: string) {
+  selectedTagId.value = selectedTagId.value === tagId ? '' : tagId
 }
 
 function getTierLabel(index: string) {
@@ -280,15 +280,15 @@ function getTierLabel(index: string) {
           <div v-else class="flex flex-wrap gap-2">
             <button
               v-for="tag in tags"
-              :key="tag.slug"
+              :key="tag.id"
               type="button"
               :class="[
                 'ui-badge border px-3 py-1 text-xs transition-colors',
-                selectedTag === tag.slug
+                selectedTagId === tag.id
                   ? 'border-foreground bg-foreground text-background'
                   : 'border-border bg-background text-foreground hover:border-foreground/30',
               ]"
-              @click="toggleTag(tag.slug)"
+              @click="toggleTag(tag.id)"
             >
               {{ tag.name }} · {{ tag.problemCount }}
             </button>

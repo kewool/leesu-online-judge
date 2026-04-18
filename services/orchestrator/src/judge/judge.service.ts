@@ -44,10 +44,13 @@ import {
 const DUEL_RATING_K = 32;
 const JUDGE0_BATCH_LIMIT = 20;
 const PROGRAM_CASE_BATCH_CONCURRENCY = 4;
+const PROGRAM_RUN_MANY_CHUNK_SIZE = 16;
+const PROGRAM_RUN_MANY_CHUNK_CONCURRENCY = PROGRAM_CASE_BATCH_CONCURRENCY;
 const PROGRAM_ARTIFACT_METADATA_FILE = '.oj-internal.json';
 const PROGRAM_COMPILE_ARTIFACT_VERSION = 'compile-artifact-v1';
 const PROGRAM_COMPILE_ARTIFACT_PREFIX = 'judge-artifacts';
 const PROGRAM_COMPILE_ARTIFACT_URL_TTL_SECONDS = 3600;
+const PROGRAM_RUN_MANY_RESULTS_VERSION = 'run-many-v1';
 const RUN_ONLY_SOURCE_PLACEHOLDER = '// compile artifact reuse';
 const COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS = new Set([
   'c',
@@ -76,6 +79,27 @@ type FinalizedCase = {
   stderrPreview?: string;
   checkerMessage?: string;
   compilerOutput?: string;
+};
+
+type LoadedProgramCase = {
+  testcase: ProblemManifest['cases'][number];
+  stdin: string;
+  expectedOutput?: string;
+};
+
+type RunManyJudge0CaseResult = {
+  case_index: number;
+  status_id: number;
+  status_description?: string;
+  time?: string | number | null;
+  wall_time?: string | number | null;
+  memory?: number | null;
+  stdout?: string | null;
+  stderr?: string | null;
+  compile_output?: string | null;
+  message?: string | null;
+  exit_code?: number | null;
+  exit_signal?: number | null;
 };
 
 type LoadedSubmission = {
@@ -500,17 +524,27 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         return [this.toFinalizedCase(0, 0, compileResult)];
       }
 
-      const runOnlyAdditionalFiles = await this.buildProgramArtifactAdditionalFiles({
-        mode: 'run_only',
-        artifactKey,
-      });
+      if (manifest.strategy !== 'STANDARD') {
+        const runOnlyAdditionalFiles =
+          await this.buildProgramArtifactAdditionalFiles({
+            mode: 'run_only',
+            artifactKey,
+          });
 
-      return this.runProgramCaseBatches(
+        return this.runProgramCaseBatches(
+          submission,
+          manifest,
+          judgeBatchId,
+          this.judge0.encodeText(RUN_ONLY_SOURCE_PLACEHOLDER)!,
+          runOnlyAdditionalFiles,
+        );
+      }
+
+      return this.runProgramCasesRunMany(
         submission,
         manifest,
         judgeBatchId,
-        this.judge0.encodeText(RUN_ONLY_SOURCE_PLACEHOLDER)!,
-        runOnlyAdditionalFiles,
+        artifactKey,
       );
     } finally {
       try {
@@ -538,22 +572,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       manifest.cases,
       PROGRAM_CASE_BATCH_CONCURRENCY,
     )) {
-      const loadedBatch = await Promise.all(
-        testcaseBatch.map(async (testcase) => {
-          const [stdin, expectedOutput] = await Promise.all([
-            this.storage.getProblemText(testcase.inputKey),
-            testcase.outputKey
-              ? this.storage.getProblemText(testcase.outputKey)
-              : Promise.resolve(undefined),
-          ]);
-
-          return {
-            testcase,
-            stdin,
-            expectedOutput,
-          };
-        }),
-      );
+      const loadedBatch = await this.loadProgramCases(testcaseBatch);
 
       const tokens = await this.submitProgramRequests(
         loadedBatch.map(({ testcase, stdin, expectedOutput }) => ({
@@ -655,6 +674,208 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     return finalizedCases;
   }
 
+  private async runProgramCasesRunMany(
+    submission: LoadedSubmission,
+    manifest: ProblemManifest,
+    judgeBatchId: string,
+    artifactKey: string,
+  ): Promise<FinalizedCase[]> {
+    const loadedCases = await this.loadProgramCases(manifest.cases);
+
+    await this.judgePrisma.judgeExecution.createMany({
+      data: loadedCases.map(({ testcase }) => ({
+        batchId: judgeBatchId,
+        caseIndex: testcase.index,
+        stage: JudgeExecutionStage.PROGRAM,
+        state: JudgeExecutionState.SENT,
+        languageKey: submission.languageKey,
+        token: null,
+        stdinKey: testcase.inputKey,
+        expectedKey: testcase.outputKey,
+        sourceHash: hashSource(submission.sourceCode),
+      })),
+    });
+
+    const loadedCaseByIndex = new Map(
+      loadedCases.map((loadedCase) => [loadedCase.testcase.index, loadedCase] as const),
+    );
+    const finalizedCases: FinalizedCase[] = [];
+
+    const runManyChunks = chunkArray(loadedCases, PROGRAM_RUN_MANY_CHUNK_SIZE);
+    for (const chunkGroup of chunkArray(
+      runManyChunks,
+      PROGRAM_RUN_MANY_CHUNK_CONCURRENCY,
+    )) {
+      const additionalFilesList = await Promise.all(
+        chunkGroup.map((chunk) =>
+          this.buildProgramArtifactAdditionalFiles({
+            mode: 'run_many',
+            artifactKey,
+            cases: chunk.map(({ testcase, stdin, expectedOutput }) => ({
+              case_index: testcase.index,
+              stdin,
+              expected_output: expectedOutput,
+              cpu_time_limit:
+                (testcase.timeLimitMs ?? submission.problem.timeLimitMs) / 1000,
+              wall_time_limit:
+                ((testcase.timeLimitMs ?? submission.problem.timeLimitMs) * 2) /
+                1000,
+              memory_limit:
+                testcase.memoryLimitKb ?? submission.problem.memoryLimitKb,
+            })),
+          }),
+        ),
+      );
+
+      const tokens = await this.submitProgramRequests(
+        additionalFilesList.map((additionalFiles) => ({
+          language_id: this.resolveLanguageId(submission.languageKey),
+          source_code: this.judge0.encodeText(RUN_ONLY_SOURCE_PLACEHOLDER)!,
+          additional_files: additionalFiles,
+          redirect_stderr_to_stdout: false,
+          enable_network: false,
+        })),
+      );
+
+      if (
+        tokens.length !== chunkGroup.length ||
+        tokens.some((token) => !token?.token)
+      ) {
+        throw new InternalServerErrorException(
+          `Judge0 did not return run_many tokens for submission ${submission.id}.`,
+        );
+      }
+
+      await Promise.all(
+        chunkGroup.map((chunk, index) =>
+          this.judgePrisma.judgeExecution.update({
+            where: {
+              batchId_caseIndex_stage: {
+                batchId: judgeBatchId,
+                caseIndex: chunk[0]!.testcase.index,
+                stage: JudgeExecutionStage.PROGRAM,
+              },
+            },
+            data: {
+              token: tokens[index]!.token,
+            },
+          }),
+        ),
+      );
+
+      const programResults = await this.pollForResults(
+        tokens.map((token) => token.token),
+      );
+
+      const tokenByCaseIndex = new Map(
+        chunkGroup.map((chunk, index) => [
+          chunk[0]!.testcase.index,
+          tokens[index]!.token,
+        ] as const),
+      );
+      const caseResults = programResults
+        .flatMap((programResult) => {
+          if (!programResult) {
+            throw new InternalServerErrorException(
+              `Judge0 did not return a run_many result for submission ${submission.id}.`,
+            );
+          }
+          return this.parseRunManyResult(programResult).map((caseResult) => ({
+            caseResult,
+            token: programResult.token,
+          }));
+        })
+        .sort((left, right) => left.caseResult.case_index - right.caseResult.case_index);
+
+      for (const { caseResult, token } of caseResults) {
+        const loadedCase = loadedCaseByIndex.get(caseResult.case_index);
+        if (!loadedCase) {
+          throw new InternalServerErrorException(
+            `Judge0 returned run_many result for unknown case ${caseResult.case_index + 1}.`,
+          );
+        }
+
+        const normalizedResult = this.toJudge0CaseResult(
+          token ?? tokenByCaseIndex.get(loadedCase.testcase.index) ?? '',
+          caseResult,
+        );
+        await this.updateExecutionRecord(
+          judgeBatchId,
+          loadedCase.testcase.index,
+          JudgeExecutionStage.PROGRAM,
+          submission.languageKey,
+          normalizedResult,
+        );
+        const finalizedCase = this.toFinalizedCase(
+          loadedCase.testcase.index,
+          loadedCase.testcase.score,
+          normalizedResult,
+        );
+        finalizedCases.push(finalizedCase);
+
+        if (finalizedCase.verdict !== SubmissionVerdict.ACCEPTED) {
+          await this.markRunManySkippedCases(
+            judgeBatchId,
+            loadedCases,
+            finalizedCase.caseIndex,
+          );
+          return finalizedCases;
+        }
+      }
+    }
+
+    return finalizedCases;
+  }
+
+  private async markRunManySkippedCases(
+    judgeBatchId: string,
+    loadedCases: LoadedProgramCase[],
+    afterCaseIndex: number,
+  ) {
+    const skippedCaseIndexes = loadedCases
+      .map((item) => item.testcase.index)
+      .filter((caseIndex) => caseIndex > afterCaseIndex);
+
+    if (skippedCaseIndexes.length === 0) {
+      return;
+    }
+
+    await this.judgePrisma.judgeExecution.updateMany({
+      where: {
+        batchId: judgeBatchId,
+        caseIndex: {
+          in: skippedCaseIndexes,
+        },
+        stage: JudgeExecutionStage.PROGRAM,
+      },
+      data: {
+        state: JudgeExecutionState.COMPLETED,
+        statusDescription: 'Skipped after first failing case',
+      },
+    });
+  }
+
+  private async loadProgramCases(
+    cases: ProblemManifest['cases'],
+  ): Promise<LoadedProgramCase[]> {
+    return Promise.all(
+      cases.map(async (testcase) => {
+        const [stdin, expectedOutput] = await Promise.all([
+          this.storage.getProblemText(testcase.inputKey),
+          testcase.outputKey
+            ? this.storage.getProblemText(testcase.outputKey)
+            : Promise.resolve(undefined),
+        ]);
+
+        return {
+          testcase,
+          stdin,
+          expectedOutput,
+        };
+      }),
+    );
+  }
+
   private async compileProgramArtifact(
     submission: LoadedSubmission,
     artifactKey: string,
@@ -691,8 +912,16 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async buildProgramArtifactAdditionalFiles(metadata: {
-    mode: 'compile_only' | 'run_only';
+    mode: 'compile_only' | 'run_only' | 'run_many';
     artifactKey: string;
+    cases?: Array<{
+      case_index: number;
+      stdin: string;
+      expected_output?: string;
+      cpu_time_limit: number;
+      wall_time_limit: number;
+      memory_limit: number;
+    }>;
   }) {
     const artifactObjectKey = this.buildCompileArtifactObjectKey(
       metadata.artifactKey,
@@ -717,6 +946,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         artifact_key: metadata.artifactKey,
         artifact_object_key: artifactObjectKey,
         artifact_download_url: downloadUrl,
+        ...(metadata.cases ? { cases: metadata.cases } : {}),
         ...(uploadUrl ? { artifact_upload_url: uploadUrl } : {}),
       }),
     });
@@ -974,6 +1204,125 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         exitSignal: result.exit_signal,
       },
     });
+  }
+
+  private parseRunManyResult(
+    result: Awaited<ReturnType<JudgeService['pollForResults']>>[number],
+  ): RunManyJudge0CaseResult[] {
+    if (!result.stdout) {
+      throw new InternalServerErrorException(
+        'Judge0 run_many submission did not return aggregated case results.',
+      );
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(result.stdout);
+    } catch (error) {
+      throw new InternalServerErrorException(
+        `Judge0 run_many result could not be parsed: ${
+          error instanceof Error ? error.message : 'Unknown JSON parse failure'
+        }`,
+      );
+    }
+
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      (parsed as { version?: unknown }).version !== PROGRAM_RUN_MANY_RESULTS_VERSION ||
+      !Array.isArray((parsed as { cases?: unknown[] }).cases)
+    ) {
+      throw new InternalServerErrorException(
+        'Judge0 run_many result is missing the expected versioned case payload.',
+      );
+    }
+
+    return (parsed as { cases: unknown[] }).cases.map((item, index) => {
+      if (!item || typeof item !== 'object') {
+        throw new InternalServerErrorException(
+          `Judge0 run_many case payload #${index + 1} is invalid.`,
+        );
+      }
+
+      const candidate = item as Record<string, unknown>;
+      const caseIndex = Number(candidate.case_index);
+      const statusId = Number(candidate.status_id);
+
+      if (!Number.isInteger(caseIndex) || !Number.isInteger(statusId)) {
+        throw new InternalServerErrorException(
+          `Judge0 run_many case payload #${index + 1} is missing case_index or status_id.`,
+        );
+      }
+
+      return {
+        case_index: caseIndex,
+        status_id: statusId,
+        status_description:
+          typeof candidate.status_description === 'string'
+            ? candidate.status_description
+            : undefined,
+        time:
+          candidate.time === null ||
+          candidate.time === undefined ||
+          typeof candidate.time === 'string' ||
+          typeof candidate.time === 'number'
+            ? (candidate.time as string | number | null | undefined)
+            : undefined,
+        wall_time:
+          candidate.wall_time === null ||
+          candidate.wall_time === undefined ||
+          typeof candidate.wall_time === 'string' ||
+          typeof candidate.wall_time === 'number'
+            ? (candidate.wall_time as string | number | null | undefined)
+            : undefined,
+        memory:
+          candidate.memory === null || candidate.memory === undefined
+            ? null
+            : Number(candidate.memory),
+        stdout:
+          typeof candidate.stdout === 'string' ? candidate.stdout : null,
+        stderr:
+          typeof candidate.stderr === 'string' ? candidate.stderr : null,
+        compile_output:
+          typeof candidate.compile_output === 'string'
+            ? candidate.compile_output
+            : null,
+        message:
+          typeof candidate.message === 'string' ? candidate.message : null,
+        exit_code:
+          candidate.exit_code === null || candidate.exit_code === undefined
+            ? null
+            : Number(candidate.exit_code),
+        exit_signal:
+          candidate.exit_signal === null || candidate.exit_signal === undefined
+            ? null
+            : Number(candidate.exit_signal),
+      };
+    });
+  }
+
+  private toJudge0CaseResult(
+    token: string,
+    caseResult: RunManyJudge0CaseResult,
+  ): Awaited<ReturnType<JudgeService['pollForResults']>>[number] {
+    return {
+      token,
+      status_id: caseResult.status_id,
+      status: {
+        id: caseResult.status_id,
+        description:
+          caseResult.status_description ??
+          `Run-many status ${caseResult.status_id}`,
+      },
+      stdout: caseResult.stdout ?? undefined,
+      stderr: caseResult.stderr ?? undefined,
+      compile_output: caseResult.compile_output ?? undefined,
+      message: caseResult.message ?? undefined,
+      time: caseResult.time ?? null,
+      memory: caseResult.memory ?? null,
+      exit_code: caseResult.exit_code ?? null,
+      exit_signal: caseResult.exit_signal ?? null,
+    };
   }
 
   private toFinalizedCase(

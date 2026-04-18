@@ -1013,8 +1013,10 @@ export function waitForService(region, cluster, serviceName) {
     }
 
     if (
+      rolloutState === 'COMPLETED' &&
       primaryDesiredCount >= 0 &&
       primaryRunningCount >= primaryDesiredCount &&
+      runningCount === desiredCount &&
       pendingCount === 0
     ) {
       console.log(`  ${serviceName}: primary deployment ready`)

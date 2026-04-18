@@ -11,7 +11,6 @@ type ProblemExample = {
 
 type ProblemTagOption = {
   id: string
-  slug: string
   name: string
   color: string
   problemCount?: number
@@ -58,7 +57,7 @@ const form = reactive({
   memoryLimitKb: 262144,
   outputLimitKb: 1024,
   constraintsText: '',
-  selectedTagSlugs: [] as string[],
+  selectedTagIds: [] as string[],
   tagSearch: '',
   examples: [{ input: '', output: '', explanation: '' }] as Array<ProblemExample>,
 })
@@ -87,14 +86,14 @@ const { data: tagsData } = await useAsyncData(
 
 const tagCatalog = ref<ProblemTagOption[]>([])
 const hasTagSearch = computed(() => form.tagSearch.trim().length > 0)
-const tagMap = computed(() => new Map(tagCatalog.value.map((tag) => [tag.slug, tag])))
+const tagMap = computed(() => new Map(tagCatalog.value.map((tag) => [tag.id, tag])))
 const selectedTags = computed(() =>
-  form.selectedTagSlugs
-    .map((slug) => tagMap.value.get(slug))
+  form.selectedTagIds
+    .map((tagId) => tagMap.value.get(tagId))
     .filter((tag): tag is ProblemTagOption => Boolean(tag)),
 )
 const searchResults = computed(() =>
-  (tagsData.value?.items ?? []).filter((tag) => !form.selectedTagSlugs.includes(tag.slug)),
+  (tagsData.value?.items ?? []).filter((tag) => !form.selectedTagIds.includes(tag.id)),
 )
 
 function makeEmptyExample(): ProblemExample {
@@ -109,24 +108,24 @@ function slugifyTag(value: string) {
     .replace(/^-+|-+$/g, '')
 }
 
-function rememberTags(tags: Array<Partial<ProblemTagOption> & { slug?: string; name?: string }> | undefined) {
+function rememberTags(tags: Array<Partial<ProblemTagOption> & { name?: string }> | undefined) {
   if (!tags?.length) {
     return
   }
 
-  const next = new Map(tagCatalog.value.map((tag) => [tag.slug, tag]))
+  const next = new Map(tagCatalog.value.map((tag) => [tag.id, tag]))
   for (const tag of tags) {
-    const slug = slugifyTag(tag.slug ?? tag.name ?? '')
-    if (!slug) {
+    const id = typeof tag.id === 'string' ? tag.id.trim() : ''
+    const name = tag.name?.trim() || ''
+    if (!id || !name) {
       continue
     }
 
-    next.set(slug, {
-      id: tag.id ?? slug,
-      slug,
-      name: tag.name?.trim() || slug,
+    next.set(id, {
+      id,
+      name,
       color: tag.color ?? '#265CFF',
-      problemCount: tag.problemCount ?? next.get(slug)?.problemCount,
+      problemCount: tag.problemCount ?? next.get(id)?.problemCount,
     })
   }
 
@@ -146,9 +145,7 @@ watch(
 function applyProblem(problem: any | null | undefined) {
   const initialTags = Array.isArray(problem?.tags)
     ? problem.tags
-    : Array.isArray(problem?.categories)
-      ? problem.categories.map((tag: string) => ({ name: tag, slug: tag }))
-      : []
+    : []
 
   rememberTags(initialTags)
 
@@ -165,13 +162,11 @@ function applyProblem(problem: any | null | undefined) {
   form.memoryLimitKb = Number(problem?.memoryLimitKb ?? 262144)
   form.outputLimitKb = Number(problem?.outputLimitKb ?? 1024)
   form.constraintsText = Array.isArray(problem?.constraints) ? problem.constraints.join('\n') : ''
-  form.selectedTagSlugs = Array.isArray(problem?.tags)
+  form.selectedTagIds = Array.isArray(problem?.tags)
     ? problem.tags
-        .map((tag: any) => slugifyTag(tag?.slug ?? tag?.name ?? tag))
+        .map((tag: any) => (typeof tag?.id === 'string' ? tag.id : ''))
         .filter(Boolean)
-    : Array.isArray(problem?.categories)
-      ? problem.categories.map((tag: string) => slugifyTag(tag)).filter(Boolean)
-      : []
+    : []
   form.tagSearch = ''
   form.examples =
     Array.isArray(problem?.examples) && problem.examples.length > 0
@@ -211,21 +206,21 @@ function normalizeLines(value: string) {
     .filter(Boolean)
 }
 
-function toggleTag(slug: string) {
-  const index = form.selectedTagSlugs.indexOf(slug)
+function toggleTag(tagId: string) {
+  const index = form.selectedTagIds.indexOf(tagId)
   if (index >= 0) {
-    form.selectedTagSlugs.splice(index, 1)
+    form.selectedTagIds.splice(index, 1)
     return
   }
 
-  form.selectedTagSlugs.push(slug)
+  form.selectedTagIds.push(tagId)
   form.tagSearch = ''
 }
 
-function removeSelectedTag(slug: string) {
-  const index = form.selectedTagSlugs.indexOf(slug)
+function removeSelectedTag(tagId: string) {
+  const index = form.selectedTagIds.indexOf(tagId)
   if (index >= 0) {
-    form.selectedTagSlugs.splice(index, 1)
+    form.selectedTagIds.splice(index, 1)
   }
 }
 
@@ -250,7 +245,7 @@ function handleSubmit() {
     timeLimitMs: Number(form.timeLimitMs),
     memoryLimitKb: Number(form.memoryLimitKb),
     outputLimitKb: Number(form.outputLimitKb),
-    tags: [...new Set(form.selectedTagSlugs)],
+    tags: [...new Set(form.selectedTagIds)],
   }
 
   if (props.allowTitleEdit) {
@@ -467,10 +462,10 @@ function handleSubmit() {
             <div v-if="selectedTags.length > 0" class="flex flex-wrap gap-2">
               <button
                 v-for="tag in selectedTags"
-                :key="`selected-${tag.slug}`"
+                :key="`selected-${tag.id}`"
                 type="button"
                 class="ui-badge ui-badge-secondary"
-                @click="removeSelectedTag(tag.slug)"
+                @click="removeSelectedTag(tag.id)"
               >
                 {{ tag.name }} 횞
               </button>
@@ -482,7 +477,7 @@ function handleSubmit() {
                 :key="tag.id"
                 type="button"
                 class="flex w-full items-center justify-between rounded-md border border-border bg-background px-3 py-2 text-left text-sm transition-colors hover:border-foreground/30 hover:bg-muted/40"
-                @click="toggleTag(tag.slug)"
+                @click="toggleTag(tag.id)"
               >
                 <span>{{ tag.name }}</span>
                 <span class="text-xs text-muted-foreground">{{ text('{count}문제', '{count} problems', { count: tag.problemCount ?? 0 }) }}</span>

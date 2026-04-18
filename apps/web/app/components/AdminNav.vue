@@ -1,6 +1,12 @@
 <script setup lang="ts">
 const props = defineProps<{
-  current: 'users' | 'categories' | 'reports' | 'similarity' | 'automation'
+  current:
+    | 'users'
+    | 'categories'
+    | 'reports'
+    | 'similarity'
+    | 'automation'
+    | 'judging'
 }>()
 
 const { text } = useLocale()
@@ -14,6 +20,11 @@ const links = computed(() => {
       key: 'users' as const,
       href: '/admin/users',
       label: text('사용자 관리', 'User management'),
+    },
+    {
+      key: 'judging' as const,
+      href: '/admin/judging',
+      label: text('채점 현황', 'Judging monitor'),
     },
     {
       key: 'reports' as const,

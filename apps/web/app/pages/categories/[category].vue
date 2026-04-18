@@ -35,7 +35,7 @@ function getInitialTier(key: 'minDifficulty' | 'maxDifficulty') {
   return String(parsed)
 }
 
-const category = computed(() => String(route.params.category))
+const categoryId = computed(() => String(route.params.category))
 const search = ref(getQueryValue('search'))
 const sort = ref(sortOptions.value.some((item) => item.value === getQueryValue('sort')) ? getQueryValue('sort') : 'number_asc')
 const status = ref(user.value && statusOptions.value.some((item) => item.value === getQueryValue('status')) ? getQueryValue('status') : 'all')
@@ -44,7 +44,7 @@ const maxDifficulty = ref(getInitialTier('maxDifficulty'))
 const page = ref(Number(getQueryValue('page')) > 0 ? Number(getQueryValue('page')) : 1)
 const pageSize = 20
 
-watch([category, search, sort, status, minDifficulty, maxDifficulty], () => {
+watch([categoryId, search, sort, status, minDifficulty, maxDifficulty], () => {
   page.value = 1
 })
 
@@ -79,7 +79,7 @@ const routeQuery = computed<Record<string, string>>(() => {
 
 const queryString = computed(() => {
   const params = new URLSearchParams({
-    tag: category.value,
+    tagId: categoryId.value,
     page: String(page.value),
     pageSize: String(pageSize),
     sort: sort.value,
@@ -112,13 +112,25 @@ if (import.meta.client) {
 }
 
 const { data, refresh } = await useAsyncData(
-  () => `category-page-${category.value}-${queryString.value}`,
+  () => `category-page-${categoryId.value}-${queryString.value}`,
   () => useApi<any>(`/problems?${queryString.value}`),
-  { watch: [queryString, category, () => user.value?.id ?? 'guest'] },
+  { watch: [queryString, categoryId, () => user.value?.id ?? 'guest'] },
+)
+
+const { data: categoryData } = await useAsyncData(
+  () => `category-detail-${categoryId.value}`,
+  async () => {
+    const response = await useApi<any>(
+      `/problem-tags?id=${encodeURIComponent(categoryId.value)}&page=1&pageSize=1`,
+    )
+    return response?.items?.[0] ?? null
+  },
+  { watch: [categoryId] },
 )
 
 const problems = computed(() => data.value?.items ?? [])
 const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
+const categoryName = computed(() => categoryData.value?.name ?? categoryId.value)
 
 function getTierLabel(index: string) {
   const parsed = Number(index)
@@ -149,7 +161,7 @@ function clearFilters() {
       </NuxtLink>
 
       <div class="mb-8">
-        <h1 class="mb-2 text-3xl font-bold">{{ category }}</h1>
+        <h1 class="mb-2 text-3xl font-bold">{{ categoryName }}</h1>
         <p class="text-muted-foreground">{{ text('이 카테고리에는 {count}개의 문제가 있습니다.', 'There are {count} problems in this category.', { count: pagination.total }) }}</p>
       </div>
 

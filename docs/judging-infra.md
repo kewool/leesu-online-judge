@@ -21,9 +21,11 @@ In local development, these services are wired together through [`docker-compose
 1. The API accepts a submission and persists it in the main database.
 2. The API dispatches the submission to the orchestrator using the internal service token.
 3. The orchestrator loads the problem manifest and testcase files from object storage.
-4. The orchestrator first creates one Judge0 compile-only request for the submission and gives it a presigned upload URL for a temporary compile artifact in shared object storage.
-5. The orchestrator then creates one Judge0 run-only request per testcase with a presigned download URL so any Judge0 worker can restore the compile artifact into a fresh sandbox before execution.
-6. The orchestrator maps Judge0 statuses to platform verdicts, stores per-case judge metadata, and writes the final aggregate result back to the main database.
+4. For compiled languages that support artifacts, the orchestrator first creates one Judge0 compile-only request and gives it a presigned upload URL for a temporary compile artifact in shared object storage.
+5. For standard judging on those languages, the orchestrator then creates Judge0 run-many requests that include testcase inputs, expected outputs, and per-case limits. Large testcase sets are split into small contiguous chunks so the judge can still use multiple worker slots.
+6. Each run-many job restores the compile artifact and executes its testcase chunk in fresh sandboxes. The orchestrator currently uses 16 cases per run-many chunk and runs up to 4 chunks concurrently.
+7. Each run-many job returns one aggregated payload with per-case outcomes. The orchestrator expands those payloads back into case-level judge metadata and writes the final aggregate result to the main database.
+8. For paths that do not use run-many yet, such as interpreted-language standard judging or special judge flows, the orchestrator still falls back to per-case Judge0 executions.
 
 For special judge problems, the orchestrator also runs a separate checker execution after the contestant program finishes.
 
@@ -33,9 +35,11 @@ The current system is designed for correctness and operational simplicity, not f
 
 Important details:
 
-- The orchestrator compiles each supported compiled-language submission once, then executes testcase runs in fresh sandboxes using a temporary compile artifact.
+- Standard judging for supported compiled languages now uses one Judge0 compile-only request and chunked Judge0 run-many requests.
+- Even under run-many, each testcase still executes in a fresh sandbox. The optimization is in job orchestration, not sandbox reuse.
+- Large testcase sets are split into 16-case run-many chunks and up to 4 chunks are submitted concurrently so one large submission does not pin only one Judge0 worker for the entire testcase set.
 - Temporary compile artifacts are scoped to one submission, stored in shared object storage, and deleted by the orchestrator after judging finishes.
-- Judge workers only sweep stale local fallback artifacts by file age. Shared-object-storage leftovers should be handled by explicit deletion and bucket lifecycle policy.
+- Shared-object-storage leftovers should still be protected by explicit deletion and bucket lifecycle policy.
 - The displayed `runtimeMs` and `memoryKb` values are derived directly from Judge0 response fields.
 - The final submission runtime and memory are the maximum values across all testcase results.
 - Small programs can still show numbers that are dominated by language runtime startup, sandbox overhead, or Judge0 measurement characteristics rather than algorithmic cost.

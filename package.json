@@ -22,6 +22,7 @@
     "storage:seed:dev": "tsx scripts/seed-storage-dev.ts",
     "tests:upload": "node tests/scripts/upload-problem-bundles.mjs --",
     "tests:verify": "node tests/scripts/verify-uploaded-problems.mjs --",
+    "tests:judge0:smoke": "npm run smoke:judge0 --workspace orchestrator --",
     "setup": "npm ci && npm run prisma:generate",
     "test": "npm run test --workspace api && npm run test --workspace orchestrator",
     "compose:up": "docker compose up --build -d",

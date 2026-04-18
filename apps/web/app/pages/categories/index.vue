@@ -111,20 +111,18 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
 
       <div class="mb-4 text-sm text-muted-foreground">{{ text('총 {count}개 카테고리', '{count} categories', { count: pagination.total }) }}</div>
 
-      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div class="overflow-hidden border border-border bg-card">
         <NuxtLink
           v-for="category in categories"
-          :key="category.slug"
-          :to="`/categories/${category.slug}`"
-          class="block"
+          :key="category.id"
+          :to="`/categories/${category.id}`"
+          class="flex items-center justify-between gap-4 border-b border-border px-4 py-3 transition-colors hover:bg-muted/40 last:border-b-0"
         >
-          <div class="ui-card h-full transition-colors hover:border-foreground/20">
-            <div class="ui-card-header py-4">
-              <div class="flex items-center justify-between gap-3">
-                <div class="ui-card-title text-lg">{{ category.name }}</div>
-                <span class="ui-badge ui-badge-secondary">{{ text('{count}문제', '{count} problems', { count: category.problemCount }) }}</span>
-              </div>
-            </div>
+          <div class="min-w-0">
+            <div class="truncate text-sm font-semibold text-foreground">{{ category.name }}</div>
+          </div>
+          <div class="shrink-0 text-sm font-medium text-muted-foreground">
+            {{ text('{count}문제', '{count} problems', { count: category.problemCount }) }}
           </div>
         </NuxtLink>
       </div>

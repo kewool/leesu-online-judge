@@ -510,34 +510,45 @@ export class UsersService {
   }
 
   async updateMe(userId: string, dto: UpdateProfileDto) {
-    const user = await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        displayName: dto.displayName?.trim(),
-        bio: dto.bio,
-        school: dto.school,
-        countryCode: dto.countryCode?.trim().toUpperCase(),
-      },
-      select: {
-        id: true,
-        handle: true,
-        displayName: true,
-        bio: true,
-        avatarKey: true,
-        school: true,
-        countryCode: true,
-        rating: true,
-        duelRating: true,
-        duelWins: true,
-        duelLosses: true,
-        duelDraws: true,
-        solvedCount: true,
-        acceptedCount: true,
-        submissionCount: true,
-      },
-    });
+    try {
+      const user = await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          displayName: dto.displayName?.trim(),
+          bio: dto.bio,
+          school: dto.school,
+          countryCode: dto.countryCode?.trim().toUpperCase(),
+        },
+        select: {
+          id: true,
+          handle: true,
+          displayName: true,
+          bio: true,
+          avatarKey: true,
+          school: true,
+          countryCode: true,
+          rating: true,
+          duelRating: true,
+          duelWins: true,
+          duelLosses: true,
+          duelDraws: true,
+          solvedCount: true,
+          acceptedCount: true,
+          submissionCount: true,
+        },
+      });
 
-    return { user: serializeSelfUser(user) };
+      return { user: serializeSelfUser(user) };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Handle, email, or display name is already in use.');
+      }
+
+      throw error;
+    }
   }
 
   async uploadAvatar(userId: string, file: UploadedImageFile | undefined) {
@@ -708,7 +719,7 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        throw new ConflictException('Handle or email is already in use.');
+        throw new ConflictException('Handle, email, or display name is already in use.');
       }
       throw error;
     }
@@ -950,7 +961,7 @@ export class UsersService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        throw new ConflictException('Handle or email is already in use.');
+        throw new ConflictException('Handle, email, or display name is already in use.');
       }
       throw error;
     }

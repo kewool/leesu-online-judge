@@ -138,12 +138,12 @@ export class AuthService {
 
     const existing = await this.prisma.user.findFirst({
       where: {
-        OR: [{ handle }, { email }],
+        OR: [{ handle }, { email }, { displayName }],
       },
     });
 
     if (existing) {
-      throw new ConflictException('Registration could not be completed.');
+      throw new ConflictException('Handle, email, or display name is already in use.');
     }
 
     let user;
@@ -162,7 +162,7 @@ export class AuthService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        throw new ConflictException('Registration could not be completed.');
+        throw new ConflictException('Handle, email, or display name is already in use.');
       }
       throw error;
     }

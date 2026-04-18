@@ -94,6 +94,7 @@ type SubmissionJudgingProgress = {
   percent: number;
   totalCases: number;
   completedCases: number;
+  processingCases?: number;
   currentCase: number | null;
   currentStatusDescription: string | null;
   pollAttempts: number;
@@ -200,7 +201,7 @@ export class SubmissionsService {
     );
 
     try {
-      if (cooldownWindowMs > 0) {
+      if (cooldownWindowMs > 0 && user.role !== UserRole.ADMIN) {
         const recentSubmission = await this.prisma.submission.findFirst({
           where: {
             userId: user.sub,
@@ -526,6 +527,134 @@ export class SubmissionsService {
             judgingProgress,
           }
         : serialized,
+    };
+  }
+
+  async listAdminJudgingOverview(query: Record<string, string | undefined>) {
+    const recentPage = Math.max(1, Number(query.recentPage ?? '1'));
+    const recentPageSize = Math.min(
+      50,
+      Math.max(1, Number(query.recentPageSize ?? '20')),
+    );
+
+    const activeWhere: Prisma.SubmissionWhereInput = {
+      status: {
+        in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
+      },
+    };
+
+    const recentWhere: Prisma.SubmissionWhereInput = {
+      status: {
+        in: [SubmissionStatus.COMPLETED, SubmissionStatus.FAILED],
+      },
+    };
+
+    const [activeItems, recentItems, queuedCount, runningCount, verificationQueuedCount, verificationRunningCount, recentTotal] =
+      await this.prisma.$transaction([
+        this.prisma.submission.findMany({
+          where: activeWhere,
+          include: {
+            problem: {
+              select: {
+                number: true,
+                title: true,
+              },
+            },
+            user: {
+              select: {
+                handle: true,
+                displayName: true,
+                role: true,
+              },
+            },
+          },
+          orderBy: [{ status: 'asc' }, { submittedAt: 'asc' }],
+          take: 100,
+        }),
+        this.prisma.submission.findMany({
+          where: recentWhere,
+          include: {
+            problem: {
+              select: {
+                number: true,
+                title: true,
+              },
+            },
+            user: {
+              select: {
+                handle: true,
+                displayName: true,
+                role: true,
+              },
+            },
+          },
+          orderBy: [{ finishedAt: 'desc' }, { submittedAt: 'desc' }],
+          skip: (recentPage - 1) * recentPageSize,
+          take: recentPageSize,
+        }),
+        this.prisma.submission.count({
+          where: {
+            status: SubmissionStatus.QUEUED,
+          },
+        }),
+        this.prisma.submission.count({
+          where: {
+            status: SubmissionStatus.RUNNING,
+          },
+        }),
+        this.prisma.submission.count({
+          where: {
+            status: SubmissionStatus.QUEUED,
+            kind: SubmissionKind.VERIFICATION,
+          },
+        }),
+        this.prisma.submission.count({
+          where: {
+            status: SubmissionStatus.RUNNING,
+            kind: SubmissionKind.VERIFICATION,
+          },
+        }),
+        this.prisma.submission.count({
+          where: recentWhere,
+        }),
+      ]);
+
+    const activeItemsWithProgress = await Promise.all(
+      activeItems.map(async (item) => ({
+        ...serializeAdminJudgingSubmission(item),
+        judgingProgress: await this.fetchJudgingProgress(item.id, item.status),
+      })),
+    );
+
+    activeItemsWithProgress.sort((a, b) => {
+      const aPriority = a.status === SubmissionStatus.RUNNING ? 0 : 1;
+      const bPriority = b.status === SubmissionStatus.RUNNING ? 0 : 1;
+      if (aPriority !== bPriority) {
+        return aPriority - bPriority;
+      }
+
+      return (
+        new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime()
+      );
+    });
+
+    const counts = {
+      active: activeItems.length,
+      queued: queuedCount,
+      running: runningCount,
+      verificationQueued: verificationQueuedCount,
+      verificationRunning: verificationRunningCount,
+    };
+
+    return {
+      activeItems: activeItemsWithProgress,
+      recentItems: recentItems.map((item) => serializeAdminJudgingSubmission(item)),
+      counts,
+      recentPagination: {
+        page: recentPage,
+        pageSize: recentPageSize,
+        total: recentTotal,
+      },
     };
   }
 
@@ -991,6 +1120,12 @@ export class SubmissionsController {
   }
 
   @Roles('ADMIN', 'MODERATOR')
+  @Get('admin/submissions/judging')
+  async judgingOverview(@Query() query: Record<string, string | undefined>) {
+    return this.submissionsService.listAdminJudgingOverview(query);
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
   @Post('admin/submissions/:id/rejudge')
   async rejudge(
     @Param('id') id: string,
@@ -1036,6 +1171,7 @@ function serializeSubmission(
 ) {
   return {
     id: submission.id,
+    kind: (submission as { kind?: SubmissionKind }).kind ?? SubmissionKind.NORMAL,
     languageKey: submission.languageKey,
     sourceLength: submission.sourceLength,
     sourceCode,
@@ -1054,6 +1190,44 @@ function serializeSubmission(
     problem: submission.problem,
     user: submission.user,
     testcaseResults: submission.testcaseResults,
+  };
+}
+
+function serializeAdminJudgingSubmission(
+  submission: {
+    id: string;
+    kind: SubmissionKind;
+    languageKey: string;
+    status: SubmissionStatus;
+    verdict: SubmissionVerdict;
+    score: number;
+    runtimeMs: number | null;
+    memoryKb: number | null;
+    submittedAt: Date;
+    startedAt: Date | null;
+    finishedAt: Date | null;
+    problem: { number: number; title: string };
+    user: {
+      handle: string;
+      displayName: string;
+      role?: UserRole;
+    };
+  },
+) {
+  return {
+    id: submission.id,
+    kind: submission.kind,
+    languageKey: submission.languageKey,
+    status: submission.status,
+    verdict: submission.verdict,
+    score: submission.score,
+    runtimeMs: submission.runtimeMs,
+    memoryKb: submission.memoryKb,
+    submittedAt: submission.submittedAt,
+    startedAt: submission.startedAt,
+    finishedAt: submission.finishedAt,
+    problem: submission.problem,
+    user: submission.user,
   };
 }
 
