@@ -6,7 +6,6 @@ const mobileMenuOpen = ref(false)
 const userMenuOpen = ref(false)
 const menuRoot = ref<HTMLElement | null>(null)
 const { user, logout, loaded } = useSession()
-const hasRefreshCookie = useState<boolean>('session-has-refresh-cookie', () => false)
 const { text } = useLocale()
 
 const navLinks = computed(() => [
@@ -25,7 +24,7 @@ const currentAvatarUrl = computed(() => user.value?.avatarUrl ?? null)
 const isStaff = computed(() => user.value?.role === 'ADMIN' || user.value?.role === 'MODERATOR')
 const isAdmin = computed(() => user.value?.role === 'ADMIN')
 const loginRedirectPath = computed(() => buildLoginRedirectPath(route.fullPath))
-const waitingForSession = computed(() => hasRefreshCookie.value && !loaded.value)
+const waitingForSession = computed(() => !loaded.value && !user.value)
 
 function closeMenus() {
   mobileMenuOpen.value = false

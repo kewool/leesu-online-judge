@@ -14,11 +14,11 @@ if (import.meta.server) {
       // Session bootstrap must not take the whole app down.
     }
   }
-} else if (hasRefreshCookie.value && !user.value) {
+} else if (!loaded.value && !user.value) {
   try {
     await fetchMe({ force: true })
   } catch {
-    // Ignore transient bootstrap failures and let the page render.
+      // Ignore transient bootstrap failures and let the page render.
   }
 }
 
