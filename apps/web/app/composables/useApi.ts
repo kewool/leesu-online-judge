@@ -8,12 +8,17 @@ type RawFetchResponse<T> = Awaited<ReturnType<typeof $fetch.raw<T>>>
 type RequestEventWithAccessToken = ReturnType<typeof useRequestEvent> & {
   context: {
     ojAccessToken?: string
+    ojAccessTokenRefreshPromise?: Promise<{ accessToken: string } | null>
   }
+}
+
+function getRequestEventWithAccessToken() {
+  return useRequestEvent() as RequestEventWithAccessToken | null
 }
 
 function getStoredAccessToken() {
   if (import.meta.server) {
-    const event = useRequestEvent() as RequestEventWithAccessToken | null
+    const event = getRequestEventWithAccessToken()
     return event?.context.ojAccessToken ?? null
   }
 
@@ -22,7 +27,7 @@ function getStoredAccessToken() {
 
 export function setAccessToken(token: string | null | undefined) {
   if (import.meta.server) {
-    const event = useRequestEvent() as RequestEventWithAccessToken | null
+    const event = getRequestEventWithAccessToken()
     if (event) {
       if (token) {
         event.context.ojAccessToken = token
@@ -79,6 +84,38 @@ function buildApiRequestOptions<T>(
       credentials: 'include' as const,
       headers,
     },
+  }
+}
+
+function hasRefreshCookie() {
+  if (!import.meta.server) {
+    return false
+  }
+
+  const cookieHeader = useRequestHeaders(['cookie']).cookie ?? ''
+  return cookieHeader.includes('oj_refresh=')
+}
+
+async function ensureServerAccessToken() {
+  if (!import.meta.server) {
+    return
+  }
+
+  const event = getRequestEventWithAccessToken()
+  if (!event?.context || event.context.ojAccessToken || !hasRefreshCookie()) {
+    return
+  }
+
+  if (!event.context.ojAccessTokenRefreshPromise) {
+    event.context.ojAccessTokenRefreshPromise = refreshAccessToken().catch(
+      () => null,
+    )
+  }
+
+  try {
+    await event.context.ojAccessTokenRefreshPromise
+  } finally {
+    delete event.context.ojAccessTokenRefreshPromise
   }
 }
 
@@ -145,6 +182,10 @@ async function performApiRequest<T>(
   options: Parameters<typeof $fetch<T>>[1] = {},
   attemptedRefresh = false,
 ): Promise<T> {
+  if (import.meta.server && !path.startsWith('/auth/')) {
+    await ensureServerAccessToken()
+  }
+
   const request = buildApiRequestOptions(path, options)
 
   try {
@@ -170,6 +211,10 @@ async function performApiRawRequest<T>(
   options: Parameters<typeof $fetch<T>>[1] = {},
   attemptedRefresh = false,
 ): Promise<RawFetchResponse<T>> {
+  if (import.meta.server && !path.startsWith('/auth/')) {
+    await ensureServerAccessToken()
+  }
+
   const request = buildApiRequestOptions(path, options)
 
   try {

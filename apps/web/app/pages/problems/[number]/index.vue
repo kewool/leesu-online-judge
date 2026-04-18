@@ -8,7 +8,7 @@ definePageMeta({
 
 const route = useRoute()
 const router = useRouter()
-const { user } = useSession()
+const { user, loaded } = useSession()
 const { text } = useLocale()
 const {
   formatDate,
@@ -32,6 +32,9 @@ const discussionPage = ref(1)
 const shortCodeLanguageKey = ref('all')
 const solvedLanguageKey = ref('all')
 const bookmarkBusy = ref(false)
+const refreshingProblemPermissions = ref(false)
+const recoveringProblem = ref(false)
+const problemRecoveryAttempted = ref(false)
 
 watch(problemNumber, () => {
   submissionsPage.value = 1
@@ -41,6 +44,8 @@ watch(problemNumber, () => {
   discussionPage.value = 1
   shortCodeLanguageKey.value = 'all'
   solvedLanguageKey.value = 'all'
+  recoveringProblem.value = false
+  problemRecoveryAttempted.value = false
 })
 
 watch(shortCodeLanguageKey, () => {
@@ -183,6 +188,15 @@ const canSubmit = computed(
     ((problem.value?.visibility === 'PUBLIC' && !isOwnPublishedProblem.value) ||
       (problem.value?.visibility !== 'PUBLIC' && problem.value?.canEdit)),
 )
+const shouldBeAbleToEdit = computed(
+  () =>
+    !!user.value &&
+    !!problem.value &&
+    (problem.value.createdBy?.id === user.value.id ||
+      problem.value.createdBy?.handle === user.value.handle ||
+      user.value.role === 'ADMIN' ||
+      user.value.role === 'MODERATOR'),
+)
 const submitButtonLabel = computed(() =>
   problem.value?.canEdit && problem.value?.visibility !== 'PUBLIC'
     ? text('검증 제출', 'Verification submission')
@@ -208,6 +222,32 @@ const hasOutputDescription = computed(() =>
   !!(problem.value?.outputDescription ?? problem.value?.outputSpecMd ?? '').trim(),
 )
 const constraintHtml = computed(() => useMarkdown(problem.value?.constraintMd ?? ''))
+
+async function reloadProblem() {
+  problemData.value = await useApi<any>(`/problems/${problemNumber.value}`)
+}
+
+async function recoverProblemIfMissing() {
+  if (
+    import.meta.server ||
+    problem.value ||
+    recoveringProblem.value ||
+    problemRecoveryAttempted.value
+  ) {
+    return
+  }
+
+  recoveringProblem.value = true
+  problemRecoveryAttempted.value = true
+
+  try {
+    await reloadProblem()
+  } catch {
+    // Keep the current not-found state if the client retry also fails.
+  } finally {
+    recoveringProblem.value = false
+  }
+}
 
 function resetLazyTabData() {
   submissionsData.value = null
@@ -342,6 +382,43 @@ watch(activeTab, async (tab) => {
 watch(problemNumber, () => {
   resetLazyTabData()
 })
+
+onMounted(async () => {
+  await recoverProblemIfMissing()
+  if (shouldBeAbleToEdit.value && !problem.value?.canEdit) {
+    await reloadProblem()
+  }
+})
+
+watch(
+  [() => user.value?.id ?? null, () => user.value?.role ?? null, loaded],
+  async ([currentUserId, currentRole, sessionLoaded], [previousUserId, previousRole]) => {
+    if (!sessionLoaded || !problem.value || refreshingProblemPermissions.value) {
+      return
+    }
+
+    const userChanged =
+      currentUserId !== previousUserId || currentRole !== previousRole
+    if (!userChanged) {
+      return
+    }
+
+    const shouldRefreshForPermissions =
+      (shouldBeAbleToEdit.value && !problem.value.canEdit) ||
+      (!shouldBeAbleToEdit.value && !!problem.value.canEdit)
+
+    if (!shouldRefreshForPermissions) {
+      return
+    }
+
+    refreshingProblemPermissions.value = true
+    try {
+      await reloadProblem()
+    } finally {
+      refreshingProblemPermissions.value = false
+    }
+  },
+)
 
 watch([problemNumber, submissionsPage], async () => {
   if (activeTab.value === 'submissions' || submissionsData.value) {
@@ -1050,6 +1127,10 @@ async function toggleBookmark() {
           </div>
         </div>
       </div>
+    </main>
+
+    <main v-else-if="recoveringProblem" class="page-container">
+      <div class="ui-empty">{{ text('문제를 불러오는 중입니다.', 'Loading problem...') }}</div>
     </main>
 
     <main v-else class="page-container">
