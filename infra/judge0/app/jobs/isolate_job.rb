@@ -3,6 +3,7 @@ require "json"
 require "net/http"
 require "securerandom"
 require "shellwords"
+require "tmpdir"
 require "uri"
 
 class IsolateJob < ApplicationJob
@@ -17,6 +18,7 @@ class IsolateJob < ApplicationJob
   ADDITIONAL_FILES_ARCHIVE_FILE_NAME = "additional_files.zip"
   INTERNAL_METADATA_FILE_NAME = ".oj-internal.json"
   COMPILED_ARTIFACT_GLOB = "*.tar.gz"
+  RUN_MANY_RESULTS_VERSION = "run-many-v1"
 
   attr_reader :submission, :cgroups,
               :box_id, :workdir, :boxdir, :tmpdir,
@@ -56,6 +58,11 @@ class IsolateJob < ApplicationJob
         persist_compiled_artifact
         mark_compile_only_success
         cleanup
+        return
+      end
+
+      if oj_run_many?
+        perform_run_many_submission
         return
       end
 
@@ -109,7 +116,7 @@ class IsolateJob < ApplicationJob
     end
 
     File.open(source_file, "wb") { |f| f.write(submission.source_code) } unless submission.is_project
-    File.open(stdin_file, "wb") { |f| f.write(submission.stdin) }
+    File.open(stdin_file, "wb") { |f| f.write(active_stdin) }
 
     extract_archive
     @oj_internal_metadata = load_oj_internal_metadata
@@ -244,13 +251,13 @@ class IsolateJob < ApplicationJob
     -M #{metadata_file} \
     #{submission.redirect_stderr_to_stdout ? "--stderr-to-stdout" : ""} \
     #{submission.enable_network ? "--share-net" : ""} \
-    -t #{submission.cpu_time_limit} \
+    -t #{active_cpu_time_limit} \
     -x #{submission.cpu_extra_time} \
-    -w #{submission.wall_time_limit} \
+    -w #{active_wall_time_limit} \
     -k #{submission.stack_limit} \
     -p#{submission.max_processes_and_or_threads} \
     #{submission.enable_per_process_and_thread_time_limit ? (cgroups.present? ? "--no-cg-timing" : "") : "--cg-timing"} \
-    #{submission.enable_per_process_and_thread_memory_limit ? "-m " : "--cg-mem="}#{submission.memory_limit} \
+    #{submission.enable_per_process_and_thread_memory_limit ? "-m " : "--cg-mem="}#{active_memory_limit} \
     -f #{submission.max_file_size} \
     -E HOME=/tmp \
     -E PATH=\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\" \
@@ -289,7 +296,12 @@ class IsolateJob < ApplicationJob
     submission.exit_code = metadata[:exitcode].try(:to_i) || 0
     submission.exit_signal = metadata[:exitsig].try(:to_i)
     submission.message = metadata[:message]
-    submission.status = determine_status(metadata[:status], submission.exit_signal)
+    submission.status = determine_status(
+      metadata[:status],
+      submission.exit_signal,
+      active_expected_output,
+      program_stdout,
+    )
 
     if submission.status == Status.boxerr &&
        (
@@ -355,7 +367,7 @@ class IsolateJob < ApplicationJob
     end.reduce({}, :merge)
   end
 
-  def determine_status(status, exit_signal)
+  def determine_status(status, exit_signal, expected_output, program_stdout)
     if status == "TO"
       Status.tle
     elsif status == "SG"
@@ -364,7 +376,7 @@ class IsolateJob < ApplicationJob
       Status.nzec
     elsif status == "XX"
       Status.boxerr
-    elsif submission.expected_output.nil? || strip(submission.expected_output) == strip(submission.stdout)
+    elsif expected_output.nil? || strip(expected_output) == strip(program_stdout)
       Status.ac
     else
       Status.wa
@@ -403,8 +415,49 @@ class IsolateJob < ApplicationJob
     oj_execution_mode == "run_only"
   end
 
+  def oj_run_many?
+    oj_execution_mode == "run_many"
+  end
+
   def oj_cleanup_only?
     oj_execution_mode == "cleanup_only"
+  end
+
+  def oj_current_case_overrides
+    @oj_current_case_overrides ||= {}
+  end
+
+  def active_stdin
+    oj_current_case_overrides.fetch("stdin", submission.stdin)
+  end
+
+  def active_expected_output
+    if oj_current_case_overrides.has_key?("expected_output")
+      oj_current_case_overrides["expected_output"]
+    else
+      submission.expected_output
+    end
+  end
+
+  def active_cpu_time_limit
+    oj_current_case_overrides.fetch("cpu_time_limit", submission.cpu_time_limit)
+  end
+
+  def active_wall_time_limit
+    oj_current_case_overrides.fetch("wall_time_limit", submission.wall_time_limit)
+  end
+
+  def active_memory_limit
+    oj_current_case_overrides.fetch("memory_limit", submission.memory_limit)
+  end
+
+  def oj_run_many_cases
+    raw_cases = (@oj_internal_metadata || {})["cases"]
+    raise "Run-many metadata is missing cases." unless raw_cases.is_a?(Array) && raw_cases.present?
+
+    raw_cases.map.with_index do |raw_case, index|
+      normalize_run_many_case(raw_case, index)
+    end
   end
 
   def compiled_artifact_key
@@ -453,6 +506,161 @@ class IsolateJob < ApplicationJob
     return false if compiled_artifact_uses_remote_store?
 
     File.file?(compiled_artifact_path)
+  end
+
+  def perform_run_many_submission
+    cases = oj_run_many_cases
+    staged_artifact = stage_run_many_artifact
+
+    cleanup
+
+    case_results = []
+    cases.each do |case_overrides|
+      @oj_current_case_overrides = case_overrides
+
+      initialize_workdir
+      restore_compiled_artifact_from(staged_artifact[:path])
+      prepare_run_many_case_runtime(case_overrides)
+      run
+      verify
+
+      case_results << build_run_many_case_result(case_overrides)
+      cleanup
+
+      break if submission.status != Status.ac
+    end
+
+    persist_run_many_results(case_results, cases.size)
+  ensure
+    @oj_current_case_overrides = {}
+
+    if defined?(staged_artifact) && staged_artifact
+      FileUtils.rm_f(staged_artifact[:path]) if staged_artifact[:cleanup_path]
+      FileUtils.remove_entry(staged_artifact[:cleanup_dir], true) if staged_artifact[:cleanup_dir]
+    end
+  end
+
+  def normalize_run_many_case(raw_case, fallback_index)
+    raise "Invalid run-many case metadata." unless raw_case.is_a?(Hash)
+
+    {
+      "case_index" => normalize_run_many_integer(raw_case["case_index"], fallback_index),
+      "stdin" => raw_case.fetch("stdin", "").to_s,
+      "expected_output" => raw_case.has_key?("expected_output") ? raw_case["expected_output"] : nil,
+      "cpu_time_limit" => normalize_run_many_decimal(raw_case["cpu_time_limit"], submission.cpu_time_limit),
+      "wall_time_limit" => normalize_run_many_decimal(raw_case["wall_time_limit"], submission.wall_time_limit),
+      "memory_limit" => normalize_run_many_integer(raw_case["memory_limit"], submission.memory_limit),
+    }
+  end
+
+  def normalize_run_many_integer(value, fallback)
+    return fallback if value.nil?
+
+    Integer(value)
+  rescue ArgumentError, TypeError
+    fallback
+  end
+
+  def normalize_run_many_decimal(value, fallback)
+    return fallback if value.nil?
+
+    value.to_s
+  end
+
+  def stage_run_many_artifact
+    unless compiled_artifact_download_url
+      raise "Compiled artifact #{compiled_artifact_key} does not exist." unless compiled_artifact_present?
+
+      return {
+        path: compiled_artifact_path,
+        cleanup_path: false,
+        cleanup_dir: nil,
+      }
+    end
+
+    dir = Dir.mktmpdir("judge0-run-many-")
+    path = File.join(dir, compiled_artifact_archive_name)
+    download_compiled_artifact(path)
+
+    {
+      path: path,
+      cleanup_path: true,
+      cleanup_dir: dir,
+    }
+  end
+
+  def restore_compiled_artifact_from(path)
+    extract_compiled_artifact_archive(path)
+  end
+
+  def build_run_many_case_result(case_overrides)
+    {
+      "case_index" => case_overrides["case_index"],
+      "status_id" => submission.status_id,
+      "status_description" => submission.status&.name,
+      "time" => submission.time&.to_s,
+      "wall_time" => submission.wall_time&.to_s,
+      "memory" => submission.memory,
+      "stdout" => submission.stdout,
+      "stderr" => submission.stderr,
+      "compile_output" => submission.compile_output,
+      "message" => submission.message,
+      "exit_code" => submission.exit_code,
+      "exit_signal" => submission.exit_signal,
+    }
+  end
+
+  def prepare_run_many_case_runtime(case_overrides)
+    File.open(stdin_file, "wb") { |f| f.write(case_overrides["stdin"]) }
+  end
+
+  def persist_run_many_results(case_results, total_case_count)
+    aggregate = aggregate_run_many_case_results(case_results)
+
+    submission.finished_at ||= DateTime.now
+    submission.time = aggregate[:time]
+    submission.wall_time = aggregate[:wall_time]
+    submission.memory = aggregate[:memory]
+    submission.stdout = JSON.generate(
+      {
+        "version" => RUN_MANY_RESULTS_VERSION,
+        "total_case_count" => total_case_count,
+        "executed_case_count" => case_results.size,
+        "cases" => case_results,
+      }
+    )
+    submission.stderr = nil
+    submission.compile_output = nil
+    submission.message = aggregate[:message]
+    submission.exit_code = aggregate[:exit_code]
+    submission.exit_signal = aggregate[:exit_signal]
+    submission.status = aggregate[:status]
+    submission.save
+  end
+
+  def aggregate_run_many_case_results(case_results)
+    raise "Run-many execution did not produce any case results." if case_results.empty?
+
+    reference = case_results.find { |result| result["status_id"] != Status.ac.id } || case_results.last
+    time = case_results.filter_map { |result| numeric_or_nil(result["time"]) }.max
+    wall_time = case_results.filter_map { |result| numeric_or_nil(result["wall_time"]) }.max
+    memory = case_results.filter_map { |result| result["memory"]&.to_i }.max
+
+    {
+      time: time,
+      wall_time: wall_time,
+      memory: memory,
+      message: reference["message"],
+      exit_code: reference["exit_code"],
+      exit_signal: reference["exit_signal"],
+      status: Status.find_by(id: reference["status_id"]) || Status.boxerr,
+    }
+  end
+
+  def numeric_or_nil(value)
+    return nil if value.nil?
+
+    value.to_f
   end
 
   def persist_compiled_artifact

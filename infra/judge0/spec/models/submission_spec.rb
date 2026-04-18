@@ -23,4 +23,16 @@ RSpec.describe Submission, type: :model do
     submission = build(:submission, { language_id: language.id })
     expect(submission).to be_valid
   end
+
+  describe 'decoded attribute cache' do
+    let(:submission) { build(:submission) }
+
+    it 'refreshes stdout after multiple writes on the same instance' do
+      submission.stdout = "first\n"
+      expect(submission.stdout).to eq("first\n")
+
+      submission.stdout = "second\n"
+      expect(submission.stdout).to eq("second\n")
+    end
+  end
 end

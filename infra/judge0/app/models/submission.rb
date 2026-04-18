@@ -91,6 +91,7 @@ class Submission < ApplicationRecord
   def source_code=(value)
     super(value)
     self[:source_code] = Base64Service.encode(self[:source_code])
+    @decoded_source_code = nil
   end
 
 
@@ -101,6 +102,7 @@ class Submission < ApplicationRecord
   def stdin=(value)
     super(value)
     self[:stdin] = Base64Service.encode(self[:stdin])
+    @decoded_stdin = nil
   end
 
 
@@ -111,6 +113,7 @@ class Submission < ApplicationRecord
   def stdout=(value)
     super(value)
     self[:stdout] = Base64Service.encode(self[:stdout])
+    @decoded_stdout = nil
   end
 
 
@@ -121,6 +124,7 @@ class Submission < ApplicationRecord
   def expected_output=(value)
     super(value)
     self[:expected_output] = Base64Service.encode(self[:expected_output])
+    @decoded_expected_output = nil
   end
 
 
@@ -131,6 +135,7 @@ class Submission < ApplicationRecord
   def stderr=(value)
     super(value)
     self[:stderr] = Base64Service.encode(self[:stderr])
+    @decoded_stderr = nil
   end
 
 
@@ -141,6 +146,7 @@ class Submission < ApplicationRecord
   def compile_output=(value)
     super(value)
     self[:compile_output] = Base64Service.encode(self[:compile_output])
+    @decoded_compile_output = nil
   end
 
 

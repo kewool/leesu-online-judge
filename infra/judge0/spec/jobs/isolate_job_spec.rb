@@ -120,6 +120,32 @@ RSpec.describe IsolateJob, type: :job do
       end
     end
 
+    context 'when execution mode is run_many' do
+      before do
+        allow(job).to receive(:initialize_workdir) do
+          job.instance_variable_set(
+            :@oj_internal_metadata,
+            {
+              'mode' => 'run_many',
+              'artifact_key' => artifact_key,
+              'cases' => [{ 'case_index' => 0, 'stdin' => '', 'expected_output' => "OK\n" }],
+            }
+          )
+        end
+        allow(job).to receive(:perform_run_many_submission)
+        allow(job).to receive(:compile)
+        allow(job).to receive(:run)
+      end
+
+      it 'delegates execution to the run_many handler' do
+        job.perform(submission.id)
+
+        expect(job).to have_received(:perform_run_many_submission)
+        expect(job).not_to have_received(:compile)
+        expect(job).not_to have_received(:run)
+      end
+    end
+
     context 'when execution mode is cleanup_only' do
       before do
         allow(job).to receive(:initialize_workdir) do
@@ -179,6 +205,42 @@ RSpec.describe IsolateJob, type: :job do
       value = job.send(:reported_memory_kb, { :'cg-mem' => '32768' })
 
       expect(value).to eq('32768')
+    end
+  end
+
+  describe '#aggregate_run_many_case_results' do
+    it 'returns the first non-accepted status and max time/memory' do
+      aggregate = job.send(
+        :aggregate_run_many_case_results,
+        [
+          {
+            'case_index' => 0,
+            'status_id' => Status.ac.id,
+            'time' => '0.001',
+            'wall_time' => '0.001',
+            'memory' => 3200,
+            'message' => nil,
+            'exit_code' => 0,
+            'exit_signal' => nil,
+          },
+          {
+            'case_index' => 1,
+            'status_id' => Status.tle.id,
+            'time' => '1.100',
+            'wall_time' => '2.000',
+            'memory' => 4096,
+            'message' => 'Time limit exceeded',
+            'exit_code' => 0,
+            'exit_signal' => nil,
+          },
+        ],
+      )
+
+      expect(aggregate[:status]).to eq(Status.tle)
+      expect(aggregate[:time]).to eq(1.1)
+      expect(aggregate[:wall_time]).to eq(2.0)
+      expect(aggregate[:memory]).to eq(4096)
+      expect(aggregate[:message]).to eq('Time limit exceeded')
     end
   end
 end
