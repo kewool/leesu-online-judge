@@ -157,6 +157,37 @@ services:
       <<: *domjudge-judgehost-env
       DAEMON_ID: 3
 
+  loj-fastrunner:
+    build:
+      context: infra/loj-fastrunner
+    image: local/loj/fastrunner:dev
+    restart: unless-stopped
+    profiles: ["fastrunner"]
+    privileged: true
+    environment:
+      FAST_RUNNER_LISTEN_ADDR: ":4020"
+      FAST_RUNNER_EXECUTION_ENABLED: "false"
+      FAST_RUNNER_MAX_PARALLEL_JOBS: 4
+      FAST_RUNNER_MAX_QUEUE_SIZE: 64
+      FAST_RUNNER_JOB_RETENTION_SECONDS: 3600
+      FAST_RUNNER_CACHE_DIR: /var/lib/loj/testcase-cache
+      FAST_RUNNER_WORK_DIR: /run/loj-fastrunner
+      FAST_RUNNER_CGROUP_ROOT: /sys/fs/cgroup/loj-fastrunner
+      FAST_RUNNER_RUN_UID: 50000
+      FAST_RUNNER_RUN_GID: 50000
+      FAST_RUNNER_MIN_FREE_DISK_MB: 4096
+      FAST_RUNNER_NETWORK_DISABLED: "true"
+      FAST_RUNNER_REQUIRE_CGROUP_V2: "true"
+      FAST_RUNNER_REQUIRE_TMPFS_WORKDIR: "true"
+      FAST_RUNNER_CPU_AFFINITY: "0,1,2,3"
+    ports:
+      - "4020:4020"
+    tmpfs:
+      - /run/loj-fastrunner:size=512m,rw,nosuid,nodev,uid=50000,gid=50000,mode=700
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - loj-fastrunner-cache:/var/lib/loj/testcase-cache
+
   api:
     build:
       context: .
@@ -237,3 +268,4 @@ volumes:
   judge-meta-db-data:
   minio-data:
   domjudge-mariadb-data:
+  loj-fastrunner-cache:

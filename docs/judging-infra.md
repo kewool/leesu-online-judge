@@ -106,3 +106,5 @@ That would require a stricter runner and host policy, such as:
 - explicit normalization or display policy for language-specific overhead
 
 Until then, runtime and memory should be presented as judge-local reference values rather than absolute performance scores.
+
+For the planned `STANDARD`-only fast path, see [`standard-fast-runner-plan.md`](./standard-fast-runner-plan.md).

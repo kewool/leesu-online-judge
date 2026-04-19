@@ -1,0 +1,155 @@
+//go:build linux
+
+package host
+
+import (
+	"fmt"
+	"os"
+	"runtime"
+	"syscall"
+
+	"github.com/ohxorud-dev/puri/infra/loj-fastrunner/internal/config"
+)
+
+const tmpfsMagic = 0x01021994
+
+func runPreflightPlatform(cfg config.Config, report PreflightReport) PreflightReport {
+	ensureDirectory(&report, "work_dir", cfg.WorkDir)
+	ensureDirectory(&report, "cache_dir", cfg.CacheDir)
+	checkCgroupV2(&report, cfg)
+	checkCgroupRoot(&report, cfg)
+	checkTmpfsWorkdir(&report, cfg)
+	checkDiskSpace(&report, "cache_dir_disk", cfg.CacheDir, cfg.MinFreeDiskMB)
+	checkCPUCapacity(&report, cfg)
+	checkNetworkPolicy(&report, cfg)
+	return report
+}
+
+func ensureDirectory(report *PreflightReport, name string, path string) {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		report.add(name, CheckFailed, fmt.Sprintf("cannot create %s: %v", path, err))
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		report.add(name, CheckFailed, fmt.Sprintf("cannot stat %s: %v", path, err))
+		return
+	}
+	if !info.IsDir() {
+		report.add(name, CheckFailed, fmt.Sprintf("%s is not a directory", path))
+		return
+	}
+	report.add(name, CheckOK, path)
+}
+
+func checkCgroupV2(report *PreflightReport, cfg config.Config) {
+	if !cfg.RequireCgroupV2 {
+		report.add("cgroup_v2", CheckWarning, "cgroup v2 requirement disabled; production should not run this way")
+		return
+	}
+	if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); err != nil {
+		report.add("cgroup_v2", CheckFailed, "missing /sys/fs/cgroup/cgroup.controllers")
+		return
+	}
+	report.add("cgroup_v2", CheckOK, "unified cgroup hierarchy detected")
+}
+
+func checkCgroupRoot(report *PreflightReport, cfg config.Config) {
+	if !cfg.RequireCgroupV2 {
+		report.add("cgroup_root", CheckWarning, "cgroup root check skipped because cgroup v2 requirement is disabled")
+		return
+	}
+	if _, err := os.Stat("/sys/fs/cgroup/cgroup.controllers"); err != nil {
+		report.add("cgroup_root", CheckFailed, "cannot validate cgroup root without unified cgroup v2")
+		return
+	}
+
+	if err := os.MkdirAll(cfg.CgroupRoot, 0o755); err != nil {
+		report.add("cgroup_root", CheckFailed, fmt.Sprintf("cannot create %s: %v", cfg.CgroupRoot, err))
+		return
+	}
+
+	testFile, err := os.CreateTemp(cfg.CgroupRoot, ".write-test-")
+	if err != nil {
+		report.add("cgroup_root", CheckFailed, fmt.Sprintf("%s is not writable: %v", cfg.CgroupRoot, err))
+		return
+	}
+	testPath := testFile.Name()
+	_ = testFile.Close()
+	_ = os.Remove(testPath)
+
+	report.add("cgroup_root", CheckOK, cfg.CgroupRoot)
+}
+
+func checkTmpfsWorkdir(report *PreflightReport, cfg config.Config) {
+	if !cfg.RequireTmpfsWorkdir {
+		report.add("tmpfs_workdir", CheckWarning, "tmpfs workdir requirement disabled; production should not run this way")
+		return
+	}
+
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(cfg.WorkDir, &stat); err != nil {
+		report.add("tmpfs_workdir", CheckFailed, fmt.Sprintf("cannot statfs %s: %v", cfg.WorkDir, err))
+		return
+	}
+	if uint64(stat.Type) != tmpfsMagic {
+		report.add("tmpfs_workdir", CheckFailed, fmt.Sprintf("%s is not tmpfs", cfg.WorkDir))
+		return
+	}
+	totalMB := (stat.Blocks * uint64(stat.Bsize)) / 1024 / 1024
+	freeMB := (stat.Bavail * uint64(stat.Bsize)) / 1024 / 1024
+	report.add("tmpfs_workdir", CheckOK, fmt.Sprintf("%s is tmpfs with %dMB total, %dMB free", cfg.WorkDir, totalMB, freeMB))
+}
+
+func checkDiskSpace(report *PreflightReport, name string, path string, minFreeMB int) {
+	if minFreeMB == 0 {
+		report.add(name, CheckWarning, "free-space guard disabled")
+		return
+	}
+
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(path, &stat); err != nil {
+		report.add(name, CheckFailed, fmt.Sprintf("cannot statfs %s: %v", path, err))
+		return
+	}
+
+	freeBytes := stat.Bavail * uint64(stat.Bsize)
+	freeMB := freeBytes / 1024 / 1024
+	if freeMB < uint64(minFreeMB) {
+		report.add(name, CheckFailed, fmt.Sprintf("free space %dMB below required %dMB", freeMB, minFreeMB))
+		return
+	}
+	report.add(name, CheckOK, fmt.Sprintf("free space %dMB", freeMB))
+}
+
+func checkCPUCapacity(report *PreflightReport, cfg config.Config) {
+	availableCPUs := runtime.NumCPU()
+	slotCapacity := availableCPUs
+
+	if len(cfg.CPUAffinity) > 0 {
+		slotCapacity = len(cfg.CPUAffinity)
+		for _, cpu := range cfg.CPUAffinity {
+			if cpu >= availableCPUs {
+				report.add("cpu_affinity", CheckFailed, fmt.Sprintf("CPU %d is outside available range 0..%d", cpu, availableCPUs-1))
+				return
+			}
+		}
+		report.add("cpu_affinity", CheckOK, fmt.Sprintf("configured CPUs: %v", cfg.CPUAffinity))
+	} else {
+		report.add("cpu_affinity", CheckWarning, "FAST_RUNNER_CPU_AFFINITY is empty; production should pin worker slots")
+	}
+
+	if cfg.MaxParallelJobs > slotCapacity {
+		report.add("worker_slots", CheckFailed, fmt.Sprintf("max parallel jobs %d exceeds CPU slot capacity %d", cfg.MaxParallelJobs, slotCapacity))
+		return
+	}
+	report.add("worker_slots", CheckOK, fmt.Sprintf("max parallel jobs %d within CPU slot capacity %d", cfg.MaxParallelJobs, slotCapacity))
+}
+
+func checkNetworkPolicy(report *PreflightReport, cfg config.Config) {
+	if !cfg.NetworkDisabled {
+		report.add("network_policy", CheckFailed, "FAST_RUNNER_NETWORK_DISABLED must be true")
+		return
+	}
+	report.add("network_policy", CheckOK, "network denial is required for execution")
+}

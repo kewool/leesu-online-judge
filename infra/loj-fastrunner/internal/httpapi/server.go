@@ -1,0 +1,178 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/ohxorud-dev/puri/infra/loj-fastrunner/internal/config"
+	"github.com/ohxorud-dev/puri/infra/loj-fastrunner/internal/host"
+	"github.com/ohxorud-dev/puri/infra/loj-fastrunner/internal/runner"
+)
+
+type Server struct {
+	cfg     config.Config
+	version string
+	engine  *runner.Engine
+	jobs    *JobManager
+	mux     *http.ServeMux
+}
+
+func NewServer(cfg config.Config, version string) *Server {
+	server := &Server{
+		cfg:     cfg,
+		version: version,
+		engine:  runner.NewEngine(cfg, version),
+		jobs:    NewJobManager(cfg, version),
+		mux:     http.NewServeMux(),
+	}
+
+	server.mux.HandleFunc("GET /healthz", server.handleHealth)
+	server.mux.HandleFunc("GET /readyz", server.handleReady)
+	server.mux.HandleFunc("GET /v1/capacity", server.handleCapacity)
+	server.mux.HandleFunc("POST /v1/jobs", server.handleSubmitJob)
+	server.mux.HandleFunc("GET /v1/jobs/", server.handleGetJob)
+	server.mux.HandleFunc("POST /v1/jobs:run", server.handleRunJob)
+
+	return server
+}
+
+func (server *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	server.mux.ServeHTTP(w, r)
+}
+
+func (server *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"version": server.version,
+	})
+}
+
+func (server *Server) handleReady(w http.ResponseWriter, _ *http.Request) {
+	report := host.RunPreflight(server.cfg)
+	status := http.StatusOK
+	if !report.Ready {
+		status = http.StatusServiceUnavailable
+	}
+	writeJSON(w, status, report)
+}
+
+func (server *Server) handleCapacity(w http.ResponseWriter, _ *http.Request) {
+	stats := server.jobs.Stats()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version":            server.version,
+		"maxParallelJobs":    server.cfg.MaxParallelJobs,
+		"maxQueueSize":       server.cfg.MaxQueueSize,
+		"supportedLanguages": runner.SupportedLanguageKeys(),
+		"checkerPolicies":    []string{"loj-default-v1"},
+		"executionEnabled":   server.cfg.ExecutionEnabled,
+		"jobs":               stats,
+		"config":             server.cfg,
+	})
+}
+
+func (server *Server) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
+	request, ok := server.decodeAndValidateJob(w, r)
+	if !ok {
+		return
+	}
+	if !server.requireReadyForExecution(w) {
+		return
+	}
+
+	snapshot, err := server.jobs.Submit(request)
+	if err != nil {
+		writeJSON(w, http.StatusTooManyRequests, map[string]any{
+			"error":  "queue_full",
+			"detail": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, snapshot)
+}
+
+func (server *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
+	jobID := strings.TrimPrefix(r.URL.Path, "/v1/jobs/")
+	if strings.TrimSpace(jobID) == "" {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job_not_found"})
+		return
+	}
+	snapshot, ok := server.jobs.Get(jobID)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job_not_found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (server *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
+	request, ok := server.decodeAndValidateJob(w, r)
+	if !ok {
+		return
+	}
+	if !server.requireReadyForExecution(w) {
+		return
+	}
+	response, err := server.engine.Execute(r.Context(), request)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{
+			"error":  "execution_failed",
+			"detail": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (server *Server) decodeAndValidateJob(w http.ResponseWriter, r *http.Request) (runner.JobRequest, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+	defer r.Body.Close()
+
+	var request runner.JobRequest
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":  "invalid_json",
+			"detail": err.Error(),
+		})
+		return runner.JobRequest{}, false
+	}
+
+	if validationErrors := request.Validate(); len(validationErrors) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":  "invalid_job_request",
+			"detail": validationErrors,
+		})
+		return runner.JobRequest{}, false
+	}
+
+	return request, true
+}
+
+func (server *Server) requireReadyForExecution(w http.ResponseWriter) bool {
+	report := host.RunPreflight(server.cfg)
+	if !report.Ready {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error":     "runner_not_ready",
+			"preflight": report,
+		})
+		return false
+	}
+
+	if !server.cfg.ExecutionEnabled {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error":   "execution_disabled",
+			"message": "FAST_RUNNER_EXECUTION_ENABLED is false; production routing must remain disabled until the runner acceptance criteria are satisfied",
+		})
+		return false
+	}
+
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

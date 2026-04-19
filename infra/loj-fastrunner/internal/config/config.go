@@ -1,0 +1,142 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+)
+
+type Config struct {
+	ListenAddr          string `json:"listenAddr"`
+	ExecutionEnabled    bool   `json:"executionEnabled"`
+	MaxParallelJobs     int    `json:"maxParallelJobs"`
+	MaxQueueSize        int    `json:"maxQueueSize"`
+	JobRetentionSeconds int    `json:"jobRetentionSeconds"`
+	CacheDir            string `json:"cacheDir"`
+	WorkDir             string `json:"workDir"`
+	CgroupRoot          string `json:"cgroupRoot"`
+	RunUID              uint32 `json:"runUid"`
+	RunGID              uint32 `json:"runGid"`
+	MinFreeDiskMB       int    `json:"minFreeDiskMb"`
+	NetworkDisabled     bool   `json:"networkDisabled"`
+	RequireCgroupV2     bool   `json:"requireCgroupV2"`
+	RequireTmpfsWorkdir bool   `json:"requireTmpfsWorkdir"`
+	CPUAffinity         []int  `json:"cpuAffinity"`
+}
+
+func Load() (Config, error) {
+	cfg := Config{
+		ListenAddr:          envString("FAST_RUNNER_LISTEN_ADDR", ":4020"),
+		ExecutionEnabled:    envBool("FAST_RUNNER_EXECUTION_ENABLED", false),
+		MaxParallelJobs:     envInt("FAST_RUNNER_MAX_PARALLEL_JOBS", 1),
+		MaxQueueSize:        envInt("FAST_RUNNER_MAX_QUEUE_SIZE", 64),
+		JobRetentionSeconds: envInt("FAST_RUNNER_JOB_RETENTION_SECONDS", 3600),
+		CacheDir:            envString("FAST_RUNNER_CACHE_DIR", "/var/lib/loj/testcase-cache"),
+		WorkDir:             envString("FAST_RUNNER_WORK_DIR", "/run/loj-fastrunner"),
+		CgroupRoot:          envString("FAST_RUNNER_CGROUP_ROOT", "/sys/fs/cgroup/loj-fastrunner"),
+		RunUID:              uint32(envInt("FAST_RUNNER_RUN_UID", 50000)),
+		RunGID:              uint32(envInt("FAST_RUNNER_RUN_GID", 50000)),
+		MinFreeDiskMB:       envInt("FAST_RUNNER_MIN_FREE_DISK_MB", 4096),
+		NetworkDisabled:     envBool("FAST_RUNNER_NETWORK_DISABLED", true),
+		RequireCgroupV2:     envBool("FAST_RUNNER_REQUIRE_CGROUP_V2", true),
+		RequireTmpfsWorkdir: envBool("FAST_RUNNER_REQUIRE_TMPFS_WORKDIR", true),
+	}
+
+	cpuAffinity, err := envCPUList("FAST_RUNNER_CPU_AFFINITY")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.CPUAffinity = cpuAffinity
+
+	if cfg.MaxParallelJobs < 1 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_MAX_PARALLEL_JOBS must be >= 1")
+	}
+	if cfg.MaxQueueSize < 0 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_MAX_QUEUE_SIZE must be >= 0")
+	}
+	if cfg.JobRetentionSeconds < 60 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_JOB_RETENTION_SECONDS must be >= 60")
+	}
+	if cfg.MinFreeDiskMB < 0 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_MIN_FREE_DISK_MB must be >= 0")
+	}
+	if strings.TrimSpace(cfg.CacheDir) == "" {
+		return Config{}, fmt.Errorf("FAST_RUNNER_CACHE_DIR is required")
+	}
+	if strings.TrimSpace(cfg.WorkDir) == "" {
+		return Config{}, fmt.Errorf("FAST_RUNNER_WORK_DIR is required")
+	}
+	if strings.TrimSpace(cfg.CgroupRoot) == "" {
+		return Config{}, fmt.Errorf("FAST_RUNNER_CGROUP_ROOT is required")
+	}
+
+	return cfg, nil
+}
+
+func envString(name string, fallback string) string {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func envInt(name string, fallback int) int {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func envBool(name string, fallback bool) bool {
+	value := strings.TrimSpace(strings.ToLower(os.Getenv(name)))
+	if value == "" {
+		return fallback
+	}
+	switch value {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
+}
+
+func envCPUList(name string) ([]int, error) {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return nil, nil
+	}
+
+	parts := strings.Split(value, ",")
+	cpus := make([]int, 0, len(parts))
+	seen := make(map[int]struct{}, len(parts))
+
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		cpu, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, fmt.Errorf("%s contains invalid CPU id %q", name, part)
+		}
+		if cpu < 0 {
+			return nil, fmt.Errorf("%s contains negative CPU id %d", name, cpu)
+		}
+		if _, ok := seen[cpu]; ok {
+			return nil, fmt.Errorf("%s contains duplicate CPU id %d", name, cpu)
+		}
+		seen[cpu] = struct{}{}
+		cpus = append(cpus, cpu)
+	}
+
+	return cpus, nil
+}

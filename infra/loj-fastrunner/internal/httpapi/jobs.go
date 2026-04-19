@@ -1,0 +1,273 @@
+package httpapi
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/ohxorud-dev/puri/infra/loj-fastrunner/internal/config"
+	"github.com/ohxorud-dev/puri/infra/loj-fastrunner/internal/runner"
+)
+
+type JobStatus string
+
+const (
+	JobQueued    JobStatus = "QUEUED"
+	JobRunning   JobStatus = "RUNNING"
+	JobCompleted JobStatus = "COMPLETED"
+	JobFailed    JobStatus = "FAILED"
+)
+
+type CaseStatus string
+
+const (
+	CasePending   CaseStatus = "PENDING"
+	CaseRunning   CaseStatus = "RUNNING"
+	CaseCompleted CaseStatus = "COMPLETED"
+)
+
+type JobManager struct {
+	mu        sync.Mutex
+	engine    *runner.Engine
+	slots     chan struct{}
+	maxQueue  int
+	retention time.Duration
+	jobs      map[string]*managedJob
+}
+
+type managedJob struct {
+	ID          string
+	Status      JobStatus
+	CreatedAt   time.Time
+	StartedAt   *time.Time
+	CompletedAt *time.Time
+	Request     runner.JobRequest
+	Response    *runner.JobResponse
+	Error       string
+	Cases       map[int]managedCase
+}
+
+type managedCase struct {
+	CaseIndex int                `json:"caseIndex"`
+	Status    CaseStatus         `json:"status"`
+	Result    *runner.CaseResult `json:"result,omitempty"`
+}
+
+type JobSnapshot struct {
+	JobID       string              `json:"jobId"`
+	Status      JobStatus           `json:"status"`
+	CreatedAt   time.Time           `json:"createdAt"`
+	StartedAt   *time.Time          `json:"startedAt,omitempty"`
+	CompletedAt *time.Time          `json:"completedAt,omitempty"`
+	Response    *runner.JobResponse `json:"response,omitempty"`
+	Error       string              `json:"error,omitempty"`
+	Cases       []managedCase       `json:"cases"`
+}
+
+type JobStats struct {
+	ActiveJobs int `json:"activeJobs"`
+	QueuedJobs int `json:"queuedJobs"`
+	StoredJobs int `json:"storedJobs"`
+}
+
+func NewJobManager(cfg config.Config, version string) *JobManager {
+	manager := &JobManager{
+		engine:    runner.NewEngine(cfg, version),
+		slots:     make(chan struct{}, cfg.MaxParallelJobs),
+		maxQueue:  cfg.MaxQueueSize,
+		retention: time.Duration(cfg.JobRetentionSeconds) * time.Second,
+		jobs:      make(map[string]*managedJob),
+	}
+	go manager.cleanupLoop()
+	return manager
+}
+
+func (manager *JobManager) Submit(request runner.JobRequest) (JobSnapshot, error) {
+	manager.mu.Lock()
+	if manager.maxQueue > 0 && manager.queuedLocked() >= manager.maxQueue {
+		manager.mu.Unlock()
+		return JobSnapshot{}, fmt.Errorf("runner queue is full")
+	}
+
+	jobID := newJobID(request.SubmissionID)
+	job := &managedJob{
+		ID:        jobID,
+		Status:    JobQueued,
+		CreatedAt: time.Now().UTC(),
+		Request:   request,
+		Cases:     make(map[int]managedCase, len(request.Cases)),
+	}
+	for _, c := range request.Cases {
+		job.Cases[c.Index] = managedCase{CaseIndex: c.Index, Status: CasePending}
+	}
+	manager.jobs[jobID] = job
+	snapshot := job.snapshot()
+	manager.mu.Unlock()
+
+	go manager.run(jobID)
+	return snapshot, nil
+}
+
+func (manager *JobManager) Get(jobID string) (JobSnapshot, bool) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+
+	job, ok := manager.jobs[jobID]
+	if !ok {
+		return JobSnapshot{}, false
+	}
+	return job.snapshot(), true
+}
+
+func (manager *JobManager) Stats() JobStats {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+
+	stats := JobStats{StoredJobs: len(manager.jobs)}
+	for _, job := range manager.jobs {
+		switch job.Status {
+		case JobQueued:
+			stats.QueuedJobs++
+		case JobRunning:
+			stats.ActiveJobs++
+		}
+	}
+	return stats
+}
+
+func (manager *JobManager) run(jobID string) {
+	manager.slots <- struct{}{}
+	defer func() {
+		<-manager.slots
+	}()
+
+	now := time.Now().UTC()
+	manager.mu.Lock()
+	job, ok := manager.jobs[jobID]
+	if !ok {
+		manager.mu.Unlock()
+		return
+	}
+	job.Status = JobRunning
+	job.StartedAt = &now
+	request := job.Request
+	manager.mu.Unlock()
+
+	response, err := manager.engine.ExecuteWithEvents(context.Background(), request, func(event runner.Event) {
+		manager.recordEvent(jobID, event)
+	})
+
+	completedAt := time.Now().UTC()
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+
+	job, ok = manager.jobs[jobID]
+	if !ok {
+		return
+	}
+	job.CompletedAt = &completedAt
+	if err != nil {
+		job.Status = JobFailed
+		job.Error = err.Error()
+		return
+	}
+	job.Status = JobCompleted
+	job.Response = &response
+}
+
+func (manager *JobManager) recordEvent(jobID string, event runner.Event) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+
+	job, ok := manager.jobs[jobID]
+	if !ok {
+		return
+	}
+
+	switch event.Type {
+	case runner.EventCaseStarted:
+		job.Cases[event.CaseIndex] = managedCase{CaseIndex: event.CaseIndex, Status: CaseRunning}
+	case runner.EventCaseFinished:
+		if event.Result == nil {
+			return
+		}
+		result := *event.Result
+		job.Cases[event.CaseIndex] = managedCase{CaseIndex: event.CaseIndex, Status: CaseCompleted, Result: &result}
+	}
+}
+
+func (manager *JobManager) queuedLocked() int {
+	queued := 0
+	for _, job := range manager.jobs {
+		if job.Status == JobQueued {
+			queued++
+		}
+	}
+	return queued
+}
+
+func (manager *JobManager) cleanupLoop() {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		manager.cleanupCompleted()
+	}
+}
+
+func (manager *JobManager) cleanupCompleted() {
+	cutoff := time.Now().UTC().Add(-manager.retention)
+
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+
+	for jobID, job := range manager.jobs {
+		if job.CompletedAt == nil {
+			continue
+		}
+		if job.CompletedAt.Before(cutoff) {
+			delete(manager.jobs, jobID)
+		}
+	}
+}
+
+func (job *managedJob) snapshot() JobSnapshot {
+	cases := make([]managedCase, 0, len(job.Cases))
+	for _, c := range job.Cases {
+		cases = append(cases, c)
+	}
+	sort.Slice(cases, func(i int, j int) bool {
+		return cases[i].CaseIndex < cases[j].CaseIndex
+	})
+
+	return JobSnapshot{
+		JobID:       job.ID,
+		Status:      job.Status,
+		CreatedAt:   job.CreatedAt,
+		StartedAt:   job.StartedAt,
+		CompletedAt: job.CompletedAt,
+		Response:    job.Response,
+		Error:       job.Error,
+		Cases:       cases,
+	}
+}
+
+func newJobID(submissionID string) string {
+	prefix := safeID(submissionID)
+	if prefix == "" {
+		prefix = "job"
+	}
+	return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())
+}
+
+func safeID(value string) string {
+	runes := make([]rune, 0, len(value))
+	for _, r := range value {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' {
+			runes = append(runes, r)
+		}
+	}
+	return string(runes)
+}
