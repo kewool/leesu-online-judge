@@ -31,6 +31,10 @@ import {
   getProblemScoring,
   getUserTierFamily,
 } from './scoring';
+import {
+  serializeSubmissionMemoryKb,
+  serializeSubmissionRuntimeMs,
+} from './submission-metrics';
 
 const DUEL_RATING_K = 32;
 const MATCH_WINDOW_BASE = 150;
@@ -54,39 +58,41 @@ export class DuelsService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    const [profile, queueEntry, activeMatch, recentMatches] = await Promise.all([
-      this.prisma.user.findUnique({
-        where: { id: user.sub },
-        select: {
-          id: true,
-          handle: true,
-          displayName: true,
-          duelRating: true,
-          duelWins: true,
-          duelLosses: true,
-          duelDraws: true,
-        },
-      }),
-      this.prisma.duelQueueEntry.findUnique({
-        where: { userId: user.sub },
-      }),
-      this.prisma.duelMatch.findFirst({
-        where: {
-          status: DuelMatchStatus.ACTIVE,
-          OR: [{ playerAId: user.sub }, { playerBId: user.sub }],
-        },
-        include: duelMatchInclude,
-      }),
-      this.prisma.duelMatch.findMany({
-        where: {
-          status: DuelMatchStatus.COMPLETED,
-          OR: [{ playerAId: user.sub }, { playerBId: user.sub }],
-        },
-        include: duelMatchInclude,
-        orderBy: [{ finishedAt: 'desc' }, { startedAt: 'desc' }],
-        take: 10,
-      }),
-    ]);
+    const [profile, queueEntry, activeMatch, recentMatches] = await Promise.all(
+      [
+        this.prisma.user.findUnique({
+          where: { id: user.sub },
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+            duelRating: true,
+            duelWins: true,
+            duelLosses: true,
+            duelDraws: true,
+          },
+        }),
+        this.prisma.duelQueueEntry.findUnique({
+          where: { userId: user.sub },
+        }),
+        this.prisma.duelMatch.findFirst({
+          where: {
+            status: DuelMatchStatus.ACTIVE,
+            OR: [{ playerAId: user.sub }, { playerBId: user.sub }],
+          },
+          include: duelMatchInclude,
+        }),
+        this.prisma.duelMatch.findMany({
+          where: {
+            status: DuelMatchStatus.COMPLETED,
+            OR: [{ playerAId: user.sub }, { playerBId: user.sub }],
+          },
+          include: duelMatchInclude,
+          orderBy: [{ finishedAt: 'desc' }, { startedAt: 'desc' }],
+          take: 10,
+        }),
+      ],
+    );
 
     if (!profile) {
       throw new UnauthorizedException('User does not exist.');
@@ -95,7 +101,9 @@ export class DuelsService {
     return {
       profile: serializeDuelProfile(profile),
       queueEntry: queueEntry ? serializeQueueEntry(queueEntry) : null,
-      activeMatch: activeMatch ? serializeDuelMatch(activeMatch, user.sub) : null,
+      activeMatch: activeMatch
+        ? serializeDuelMatch(activeMatch, user.sub)
+        : null,
       recentMatches: recentMatches.map((match) =>
         serializeDuelMatch(match, user.sub),
       ),
@@ -391,7 +399,8 @@ export class DuelsService {
               queueEntry.duelRatingSnapshot - candidate.duelRatingSnapshot,
             );
             const standardScoreGap = Math.abs(
-              queueEntry.standardScoreSnapshot - candidate.standardScoreSnapshot,
+              queueEntry.standardScoreSnapshot -
+                candidate.standardScoreSnapshot,
             );
             const window = Math.max(
               getMatchWindow(queueEntry.joinedAt, now),
@@ -414,7 +423,10 @@ export class DuelsService {
               return left.standardScoreGap - right.standardScoreGap;
             }
 
-            return left.candidate.joinedAt.getTime() - right.candidate.joinedAt.getTime();
+            return (
+              left.candidate.joinedAt.getTime() -
+              right.candidate.joinedAt.getTime()
+            );
           });
 
         const preferredCandidates = allCandidates.filter(
@@ -892,7 +904,9 @@ function serializeDuelMatch(
     ? match.playerBRatingAfter
     : match.playerARatingAfter;
   const myRatingDelta = isPlayerA ? match.ratingDeltaA : match.ratingDeltaB;
-  const opponentRatingDelta = isPlayerA ? match.ratingDeltaB : match.ratingDeltaA;
+  const opponentRatingDelta = isPlayerA
+    ? match.ratingDeltaB
+    : match.ratingDeltaA;
   const drawRequestedByMe = isPlayerA
     ? match.drawRequestedByA
     : match.drawRequestedByB;
@@ -938,7 +952,8 @@ function serializeDuelMatch(
       title: match.problem.title,
       difficulty: match.problemDifficultySnapshot,
       currentDifficulty: match.problem.difficulty,
-      problemTier: getProblemScoring(match.problemDifficultySnapshot).problemTier,
+      problemTier: getProblemScoring(match.problemDifficultySnapshot)
+        .problemTier,
       problemScore: match.problemScoreSnapshot,
     },
   };
@@ -961,8 +976,14 @@ function serializeDuelSubmission(submission: {
     status: submission.status,
     verdict: submission.verdict,
     score: submission.score,
-    runtimeMs: submission.runtimeMs,
-    memoryKb: submission.memoryKb,
+    runtimeMs: serializeSubmissionRuntimeMs(
+      submission.runtimeMs,
+      submission.verdict,
+    ),
+    memoryKb: serializeSubmissionMemoryKb(
+      submission.memoryKb,
+      submission.verdict,
+    ),
     submittedAt: submission.submittedAt,
     finishedAt: submission.finishedAt,
   };
@@ -1075,7 +1096,9 @@ async function pickProblemForMatch(
       }
 
       if (left.isHigherThanTarget !== right.isHigherThanTarget) {
-        return Number(left.isHigherThanTarget) - Number(right.isHigherThanTarget);
+        return (
+          Number(left.isHigherThanTarget) - Number(right.isHigherThanTarget)
+        );
       }
 
       if (left.distance !== right.distance) {
@@ -1101,7 +1124,10 @@ function getMatchWindow(joinedAt: Date, now: Date) {
     Math.floor((now.getTime() - joinedAt.getTime()) / 1000),
   );
   const steps = Math.floor(waitSeconds / MATCH_WINDOW_STEP_SECONDS);
-  return Math.min(MATCH_WINDOW_BASE + steps * MATCH_WINDOW_STEP, MATCH_WINDOW_MAX);
+  return Math.min(
+    MATCH_WINDOW_BASE + steps * MATCH_WINDOW_STEP,
+    MATCH_WINDOW_MAX,
+  );
 }
 
 function mapStandardScoreToTargetProblemScore(score: number) {

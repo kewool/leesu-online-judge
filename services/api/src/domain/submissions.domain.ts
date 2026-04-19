@@ -53,6 +53,10 @@ import {
   getRestrictionErrorMessage,
   getRestrictionSnapshot,
 } from '../common/restrictions';
+import {
+  serializeSubmissionMemoryKb,
+  serializeSubmissionRuntimeMs,
+} from './submission-metrics';
 
 class CreateSubmissionDto {
   @IsInt()
@@ -532,7 +536,7 @@ export class SubmissionsService {
         currentUser.role === UserRole.MODERATOR);
 
     const sourceCode = canViewSource
-      ? await this.getSubmissionSource(submission.sourceStorageKey!)
+      ? await this.getSubmissionSource(submission.sourceStorageKey)
       : undefined;
 
     const serialized = serializeSubmission(submission, sourceCode);
@@ -1317,8 +1321,14 @@ function serializeSubmission(
     status: submission.status,
     verdict: submission.verdict,
     score: submission.score,
-    runtimeMs: submission.runtimeMs,
-    memoryKb: submission.memoryKb,
+    runtimeMs: serializeSubmissionRuntimeMs(
+      submission.runtimeMs,
+      submission.verdict,
+    ),
+    memoryKb: serializeSubmissionMemoryKb(
+      submission.memoryKb,
+      submission.verdict,
+    ),
     compilerOutput: submission.compilerOutput,
     stdoutPreview: submission.stdoutPreview,
     stderrPreview: submission.stderrPreview,
@@ -1330,7 +1340,11 @@ function serializeSubmission(
       title: submission.problemTitleSnapshot ?? submission.problem.title,
     },
     user: submission.user,
-    testcaseResults: submission.testcaseResults,
+    testcaseResults: submission.testcaseResults?.map((item) => ({
+      ...item,
+      runtimeMs: serializeSubmissionRuntimeMs(item.runtimeMs, item.verdict),
+      memoryKb: serializeSubmissionMemoryKb(item.memoryKb, item.verdict),
+    })),
   };
 }
 
@@ -1362,8 +1376,14 @@ function serializeAdminJudgingSubmission(submission: {
     status: submission.status,
     verdict: submission.verdict,
     score: submission.score,
-    runtimeMs: submission.runtimeMs,
-    memoryKb: submission.memoryKb,
+    runtimeMs: serializeSubmissionRuntimeMs(
+      submission.runtimeMs,
+      submission.verdict,
+    ),
+    memoryKb: serializeSubmissionMemoryKb(
+      submission.memoryKb,
+      submission.verdict,
+    ),
     submittedAt: submission.submittedAt,
     startedAt: submission.startedAt,
     finishedAt: submission.finishedAt,
@@ -1395,8 +1415,10 @@ function buildQueuedProgress(
 function toPublicJudgingProgress(
   progress: SubmissionJudgingProgress,
 ): PublicSubmissionJudgingProgress {
-  const { currentStatusDescription: _currentStatusDescription, ...publicProgress } =
-    progress;
+  const {
+    currentStatusDescription: _currentStatusDescription,
+    ...publicProgress
+  } = progress;
   return publicProgress;
 }
 

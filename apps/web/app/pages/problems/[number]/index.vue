@@ -819,10 +819,10 @@ async function toggleBookmark() {
                   </NuxtLink>
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground md:table-cell">
-                  {{ formatRuntimeMs(submission.runtimeMs) }}
+                  {{ formatRuntimeMs(submission.runtimeMs, submission.verdict) }}
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
-                  {{ formatMemoryKb(submission.memoryKb) }}
+                  {{ formatMemoryKb(submission.memoryKb, submission.verdict) }}
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
                   {{ formatSourceLength(submission.sourceLength) }}
@@ -881,10 +881,10 @@ async function toggleBookmark() {
                   </NuxtLink>
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground md:table-cell">
-                  {{ formatRuntimeMs(submission.runtimeMs) }}
+                  {{ formatRuntimeMs(submission.runtimeMs, submission.verdict) }}
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
-                  {{ formatMemoryKb(submission.memoryKb) }}
+                  {{ formatMemoryKb(submission.memoryKb, submission.verdict) }}
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
                   {{ formatSourceLength(submission.sourceLength) }}

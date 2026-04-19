@@ -359,11 +359,11 @@ onBeforeUnmount(() => {
                     </span>
                     <span class="whitespace-nowrap">
                       {{ text("실행 시간", "Runtime") }}:
-                      {{ formatRuntimeMs(item.runtimeMs) }}
+                      {{ formatRuntimeMs(item.runtimeMs, item.verdict) }}
                     </span>
                     <span class="whitespace-nowrap">
                       {{ text("메모리", "Memory") }}:
-                      {{ formatMemoryKb(item.memoryKb) }}
+                      {{ formatMemoryKb(item.memoryKb, item.verdict) }}
                     </span>
                   </div>
                 </div>

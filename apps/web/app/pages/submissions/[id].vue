@@ -242,7 +242,7 @@ onBeforeUnmount(() => {
               {{ text("실행 시간", "Runtime") }}
             </div>
             <div class="ui-card-title text-xl font-mono">
-              {{ formatRuntimeMs(submission.runtimeMs) }}
+              {{ formatRuntimeMs(submission.runtimeMs, submission.verdict) }}
             </div>
           </div>
         </div>
@@ -252,7 +252,7 @@ onBeforeUnmount(() => {
               {{ text("메모리", "Memory") }}
             </div>
             <div class="ui-card-title text-xl font-mono">
-              {{ formatMemoryKb(submission.memoryKb) }}
+              {{ formatMemoryKb(submission.memoryKb, submission.verdict) }}
             </div>
           </div>
         </div>
@@ -487,12 +487,12 @@ onBeforeUnmount(() => {
                   <td
                     class="p-4 text-right align-middle font-mono text-muted-foreground"
                   >
-                    {{ formatRuntimeMs(item.runtimeMs) }}
+                    {{ formatRuntimeMs(item.runtimeMs, item.verdict) }}
                   </td>
                   <td
                     class="p-4 text-right align-middle font-mono text-muted-foreground"
                   >
-                    {{ formatMemoryKb(item.memoryKb) }}
+                    {{ formatMemoryKb(item.memoryKb, item.verdict) }}
                   </td>
                   <td
                     class="p-4 text-right align-middle font-mono text-muted-foreground"

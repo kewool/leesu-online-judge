@@ -307,8 +307,7 @@ export class ProblemsService {
       ? Number(query.maxDifficulty)
       : undefined;
     const onlyMine = query.mine === 'true' || query.mine === '1';
-    const publicOnly =
-      query.publicOnly === 'true' || query.publicOnly === '1';
+    const publicOnly = query.publicOnly === 'true' || query.publicOnly === '1';
     const onlyBookmarked =
       query.bookmarked === 'true' || query.bookmarked === '1';
 
@@ -427,12 +426,13 @@ export class ProblemsService {
         ? undefined
         : publicOnly
           ? ProblemVisibility.PUBLIC
-        : canViewPrivateActivityByHandle
-          ? undefined
-          : user &&
-              (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)
-          ? undefined
-          : ProblemVisibility.PUBLIC,
+          : canViewPrivateActivityByHandle
+            ? undefined
+            : user &&
+                (user.role === UserRole.ADMIN ||
+                  user.role === UserRole.MODERATOR)
+              ? undefined
+              : ProblemVisibility.PUBLIC,
       OR: search
         ? [
             {
@@ -579,7 +579,12 @@ export class ProblemsService {
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
     const languageKey = parseProblemLanguageKey(query.languageKey);
 
-    return this.getProblemSolvedUsersState(problem.id, page, pageSize, languageKey);
+    return this.getProblemSolvedUsersState(
+      problem.id,
+      page,
+      pageSize,
+      languageKey,
+    );
   }
 
   async listRanking(
@@ -628,7 +633,10 @@ export class ProblemsService {
         },
         orderBy:
           sort === 'popular'
-            ? [{ problems: { _count: 'desc' as const } }, { name: 'asc' as const }]
+            ? [
+                { problems: { _count: 'desc' as const } },
+                { name: 'asc' as const },
+              ]
             : [{ name: 'asc' as const }],
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -837,14 +845,10 @@ export class ProblemsService {
             verificationStatus: ProblemVerificationStatus.PENDING,
             judgeStrategy: dto.judgeStrategy,
             summary: dto.summary,
-            statementMd:
-              migratedDraftAssets?.statementMd ?? dto.statementMd,
-            inputSpecMd:
-              migratedDraftAssets?.inputSpecMd ?? dto.inputSpecMd,
-            outputSpecMd:
-              migratedDraftAssets?.outputSpecMd ?? dto.outputSpecMd,
-            constraintMd:
-              migratedDraftAssets?.constraintMd ?? dto.constraintMd,
+            statementMd: migratedDraftAssets?.statementMd ?? dto.statementMd,
+            inputSpecMd: migratedDraftAssets?.inputSpecMd ?? dto.inputSpecMd,
+            outputSpecMd: migratedDraftAssets?.outputSpecMd ?? dto.outputSpecMd,
+            constraintMd: migratedDraftAssets?.constraintMd ?? dto.constraintMd,
             constraints: dto.constraints ?? [],
             examplesJson: normalizeExamples(
               migratedDraftAssets?.examples ?? dto.examples,
@@ -1024,11 +1028,13 @@ export class ProblemsService {
     }
 
     const nextVisibility =
-      invalidatesVerification && existing.visibility === ProblemVisibility.PUBLIC
+      invalidatesVerification &&
+      existing.visibility === ProblemVisibility.PUBLIC
         ? ProblemVisibility.DRAFT
         : dto.visibility;
     const shouldMarkFirstPublished =
-      nextVisibility === ProblemVisibility.PUBLIC && existing.firstPublishedAt === null;
+      nextVisibility === ProblemVisibility.PUBLIC &&
+      existing.firstPublishedAt === null;
 
     const tagsUpdate =
       dto.tags === undefined
@@ -1064,8 +1070,7 @@ export class ProblemsService {
           judgeStrategy: dto.judgeStrategy,
           summary: dto.summary,
           statementMd: renumberedProblemAssets?.statementMd ?? dto.statementMd,
-          inputSpecMd:
-            renumberedProblemAssets?.inputSpecMd ?? dto.inputSpecMd,
+          inputSpecMd: renumberedProblemAssets?.inputSpecMd ?? dto.inputSpecMd,
           outputSpecMd:
             renumberedProblemAssets?.outputSpecMd ?? dto.outputSpecMd,
           constraintMd:
@@ -1267,10 +1272,9 @@ export class ProblemsService {
     let cases: JudgeEditorCase[] = [];
 
     try {
-      const manifest =
-        await this.storage.getProblemJson<StoredProblemManifest>(
-          problem.bundleManifestKey,
-        );
+      const manifest = await this.storage.getProblemJson<StoredProblemManifest>(
+        problem.bundleManifestKey,
+      );
       cases = await Promise.all(
         manifest.cases.map(async (testcase) => ({
           input: await this.storage.getProblemText(testcase.inputKey),
@@ -1336,14 +1340,8 @@ export class ProblemsService {
         'application/zip',
       ),
       ...normalizedCases.flatMap((testcase) => [
-        this.storage.putProblemText(
-          testcase.inputKey,
-          testcase.input,
-        ),
-        this.storage.putProblemText(
-          testcase.outputKey,
-          testcase.output,
-        ),
+        this.storage.putProblemText(testcase.inputKey, testcase.input),
+        this.storage.putProblemText(testcase.outputKey, testcase.output),
       ]),
     ]);
 
@@ -1390,7 +1388,9 @@ export class ProblemsService {
   }
 
   private async resolveProblemTags(inputs: Array<string | number>) {
-    const normalized = [...new Set(inputs.map(normalizeProblemTagInput).filter(Boolean))];
+    const normalized = [
+      ...new Set(inputs.map(normalizeProblemTagInput).filter(Boolean)),
+    ];
 
     if (normalized.length === 0) {
       return [];
@@ -1888,7 +1888,9 @@ export class ProblemsService {
         : Number(aggregate._avg.tierIndex);
     const voteLimit =
       user && solved
-        ? getDifficultyVoteLimit(await this.getUserProblemRankingScore(user.sub))
+        ? getDifficultyVoteLimit(
+            await this.getUserProblemRankingScore(user.sub),
+          )
         : null;
 
     return {
@@ -1910,8 +1912,7 @@ export class ProblemsService {
     const problem = await this.getAccessibleProblem(problemNumber, user);
     const parsedPage = Number.parseInt(query.page ?? '1', 10);
     const parsedPageSize = Number.parseInt(query.pageSize ?? '10', 10);
-    const page =
-      Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+    const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
     const pageSize =
       Number.isFinite(parsedPageSize) && parsedPageSize > 0
         ? Math.min(20, parsedPageSize)
@@ -2384,7 +2385,11 @@ export class ProblemsService {
       const targetKey = `${targetStorage.assetPrefix}/${fileName}`;
       const object = await this.storage.getProblemObject(sourceKey);
 
-      await this.storage.putProblemBuffer(targetKey, object.body, object.contentType);
+      await this.storage.putProblemBuffer(
+        targetKey,
+        object.body,
+        object.contentType,
+      );
 
       replacements.set(
         buildProblemDraftAssetUrl(draftKey, fileName),
@@ -2466,7 +2471,9 @@ export class ProblemsService {
         this.logger.error(
           `Problem DOMjudge sync failed with ${response.status} for problem #${problemNumber}. url=${syncUrl} body=${truncateForLog(responseBody)}`,
         );
-        throw new BadGatewayException('Failed to sync problem to judge backend.');
+        throw new BadGatewayException(
+          'Failed to sync problem to judge backend.',
+        );
       }
 
       return (await response.json()) as {
@@ -2493,7 +2500,9 @@ export class ProblemsService {
       throw new UnauthorizedException('Authentication is required.');
     }
     if (user.role !== UserRole.ADMIN && user.role !== UserRole.MODERATOR) {
-      throw new ForbiddenException('Admin or moderator permission is required.');
+      throw new ForbiddenException(
+        'Admin or moderator permission is required.',
+      );
     }
 
     const problem = await this.prisma.problem.findFirst({
@@ -3064,9 +3073,7 @@ function parseProblemSort(
   }
 }
 
-function findNextAvailableProblemNumber(
-  problems: Array<{ number: number }>,
-) {
+function findNextAvailableProblemNumber(problems: Array<{ number: number }>) {
   let nextNumber = 1;
 
   for (const problem of problems) {
@@ -3125,9 +3132,7 @@ function truncateForLog(value: string | null | undefined, maxLength = 400) {
     return '';
   }
 
-  return value.length > maxLength
-    ? `${value.slice(0, maxLength)}...`
-    : value;
+  return value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
 }
 
 function parseProblemTagId(value: string) {
@@ -3165,7 +3170,11 @@ function parseProblemLanguageKey(value: string | undefined) {
     return undefined;
   }
 
-  if (!SUPPORTED_LANGUAGE_KEYS.includes(normalized as (typeof SUPPORTED_LANGUAGE_KEYS)[number])) {
+  if (
+    !SUPPORTED_LANGUAGE_KEYS.includes(
+      normalized as (typeof SUPPORTED_LANGUAGE_KEYS)[number],
+    )
+  ) {
     throw new BadRequestException('Unsupported language.');
   }
 
@@ -3289,7 +3298,9 @@ function resolveStoredProblemAssetPrefix(problem: {
   number: number;
   assetPrefix?: string | null;
 }) {
-  return problem.assetPrefix ?? resolveProblemStorage(problem.number).assetPrefix;
+  return (
+    problem.assetPrefix ?? resolveProblemStorage(problem.number).assetPrefix
+  );
 }
 
 function resolveProblemAssetStorage(problem: {
@@ -3331,10 +3342,7 @@ function normalizeProblemAssetContentType(mimeType: string) {
   return null;
 }
 
-function buildProblemAssetFileName(
-  originalName: string,
-  contentType: string,
-) {
+function buildProblemAssetFileName(originalName: string, contentType: string) {
   const extension = getProblemAssetExtension(contentType);
   const baseName = originalName.replace(/\.[^.]+$/, '');
   const slug = baseName
@@ -3559,13 +3567,23 @@ function normalizeJudgeCases(
   defaultTimeLimitMs: number,
   defaultMemoryLimitKb: number,
 ): StoredJudgeCase[] {
-  const defaultScores = buildDefaultJudgeCaseScores(cases.length);
+  const nonEmptyCases = cases.filter((testcase) => {
+    const input = testcase.input ?? '';
+    const output = testcase.output ?? '';
+    return input.length > 0 || output.length > 0;
+  });
+  if (nonEmptyCases.length === 0) {
+    throw new BadRequestException(
+      'At least one non-empty judge case is required.',
+    );
+  }
+  const defaultScores = buildDefaultJudgeCaseScores(nonEmptyCases.length);
 
-  return cases.map((testcase, index) => ({
+  return nonEmptyCases.map((testcase, index) => ({
     index: index + 1,
     input: testcase.input ?? '',
     output: testcase.output ?? '',
-    score: defaultScores[index]!,
+    score: defaultScores[index],
     timeLimitMs: defaultTimeLimitMs,
     memoryLimitKb: defaultMemoryLimitKb,
     inputKey: `problems/${problemNumber}/cases/${index + 1}.in`,

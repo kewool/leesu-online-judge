@@ -9,14 +9,15 @@ import {
   Param,
   UnauthorizedException,
 } from '@nestjs/common';
-import {
-  Prisma,
-  SubmissionSimilarityReviewStatus,
-} from '@prisma/client';
+import { Prisma, SubmissionSimilarityReviewStatus } from '@prisma/client';
 import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
 import { CurrentUser, Roles, type AuthenticatedUser } from '../common/auth';
 import { MainPrismaService } from '../common/prisma.service';
 import { StorageService } from '../common/storage.service';
+import {
+  serializeSubmissionMemoryKb,
+  serializeSubmissionRuntimeMs,
+} from './submission-metrics';
 
 class UpdateSimilarityReviewDto {
   @IsEnum(SubmissionSimilarityReviewStatus)
@@ -114,52 +115,52 @@ export class CodeSimilarityService {
 
     const [items, total, pendingCount, confirmedCount, dismissedCount] =
       await this.prisma.$transaction([
-      this.prisma.submissionSimilarityReview.findMany({
-        where,
-        include: {
-          problem: {
-            select: {
-              number: true,
-              title: true,
+        this.prisma.submissionSimilarityReview.findMany({
+          where,
+          include: {
+            problem: {
+              select: {
+                number: true,
+                title: true,
+              },
+            },
+            baselineUser: {
+              select: {
+                handle: true,
+                displayName: true,
+              },
+            },
+            candidateUser: {
+              select: {
+                handle: true,
+                displayName: true,
+              },
             },
           },
-          baselineUser: {
-            select: {
-              handle: true,
-              displayName: true,
-            },
+          orderBy: [{ createdAt: 'desc' }],
+          skip: (page - 1) * pageSize,
+          take: pageSize,
+        }),
+        this.prisma.submissionSimilarityReview.count({ where }),
+        this.prisma.submissionSimilarityReview.count({
+          where: {
+            ...baseWhere,
+            status: SubmissionSimilarityReviewStatus.PENDING,
           },
-          candidateUser: {
-            select: {
-              handle: true,
-              displayName: true,
-            },
+        }),
+        this.prisma.submissionSimilarityReview.count({
+          where: {
+            ...baseWhere,
+            status: SubmissionSimilarityReviewStatus.CONFIRMED,
           },
-        },
-        orderBy: [{ createdAt: 'desc' }],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-      this.prisma.submissionSimilarityReview.count({ where }),
-      this.prisma.submissionSimilarityReview.count({
-        where: {
-          ...baseWhere,
-          status: SubmissionSimilarityReviewStatus.PENDING,
-        },
-      }),
-      this.prisma.submissionSimilarityReview.count({
-        where: {
-          ...baseWhere,
-          status: SubmissionSimilarityReviewStatus.CONFIRMED,
-        },
-      }),
-      this.prisma.submissionSimilarityReview.count({
-        where: {
-          ...baseWhere,
-          status: SubmissionSimilarityReviewStatus.DISMISSED,
-        },
-      }),
-    ]);
+        }),
+        this.prisma.submissionSimilarityReview.count({
+          where: {
+            ...baseWhere,
+            status: SubmissionSimilarityReviewStatus.DISMISSED,
+          },
+        }),
+      ]);
 
     return {
       items: items.map((item) => serializeSimilarityReviewListItem(item)),
@@ -244,8 +245,12 @@ export class CodeSimilarityService {
     }
 
     const [baselineSource, candidateSource] = await Promise.all([
-      this.storage.getSubmissionText(review.baselineSubmission.sourceStorageKey),
-      this.storage.getSubmissionText(review.candidateSubmission.sourceStorageKey),
+      this.storage.getSubmissionText(
+        review.baselineSubmission.sourceStorageKey,
+      ),
+      this.storage.getSubmissionText(
+        review.candidateSubmission.sourceStorageKey,
+      ),
     ]);
 
     return {
@@ -364,8 +369,12 @@ export class CodeSimilarityService {
     });
 
     const [baselineSource, candidateSource] = await Promise.all([
-      this.storage.getSubmissionText(review.baselineSubmission.sourceStorageKey),
-      this.storage.getSubmissionText(review.candidateSubmission.sourceStorageKey),
+      this.storage.getSubmissionText(
+        review.baselineSubmission.sourceStorageKey,
+      ),
+      this.storage.getSubmissionText(
+        review.candidateSubmission.sourceStorageKey,
+      ),
     ]);
 
     return {
@@ -559,8 +568,14 @@ function serializeSimilarityReviewDetail(
       sourceLength: review.baselineSubmission.sourceLength,
       verdict: review.baselineSubmission.verdict,
       score: review.baselineSubmission.score,
-      runtimeMs: review.baselineSubmission.runtimeMs,
-      memoryKb: review.baselineSubmission.memoryKb,
+      runtimeMs: serializeSubmissionRuntimeMs(
+        review.baselineSubmission.runtimeMs,
+        review.baselineSubmission.verdict,
+      ),
+      memoryKb: serializeSubmissionMemoryKb(
+        review.baselineSubmission.memoryKb,
+        review.baselineSubmission.verdict,
+      ),
       submittedAt: review.baselineSubmission.submittedAt,
       finishedAt: review.baselineSubmission.finishedAt,
       sourceCode: sources.baselineSource,
@@ -570,8 +585,14 @@ function serializeSimilarityReviewDetail(
       sourceLength: review.candidateSubmission.sourceLength,
       verdict: review.candidateSubmission.verdict,
       score: review.candidateSubmission.score,
-      runtimeMs: review.candidateSubmission.runtimeMs,
-      memoryKb: review.candidateSubmission.memoryKb,
+      runtimeMs: serializeSubmissionRuntimeMs(
+        review.candidateSubmission.runtimeMs,
+        review.candidateSubmission.verdict,
+      ),
+      memoryKb: serializeSubmissionMemoryKb(
+        review.candidateSubmission.memoryKb,
+        review.candidateSubmission.verdict,
+      ),
       submittedAt: review.candidateSubmission.submittedAt,
       finishedAt: review.candidateSubmission.finishedAt,
       sourceCode: sources.candidateSource,

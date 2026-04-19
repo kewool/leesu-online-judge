@@ -486,7 +486,7 @@ async function submitCode() {
                     text("실행 시간:", "Runtime:")
                   }}</span>
                   <span class="font-mono">{{
-                    formatRuntimeMs(result.runtimeMs)
+                    formatRuntimeMs(result.runtimeMs, result.verdict)
                   }}</span>
                 </div>
                 <div>
@@ -494,7 +494,7 @@ async function submitCode() {
                     text("메모리:", "Memory:")
                   }}</span>
                   <span class="font-mono">
-                    {{ formatMemoryKb(result.memoryKb) }}
+                    {{ formatMemoryKb(result.memoryKb, result.verdict) }}
                   </span>
                 </div>
               </div>

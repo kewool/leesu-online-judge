@@ -142,12 +142,16 @@ function getRecentResultClass(match: any) {
   return 'bg-muted text-muted-foreground border-border'
 }
 
-function formatRuntime(runtimeMs?: number | null) {
+function formatRuntime(runtimeMs?: number | null, verdict?: string | null) {
+  if (verdict === 'TIME_LIMIT_EXCEEDED') {
+    return '-'
+  }
+
   return runtimeMs == null ? '-' : `${runtimeMs} ms`
 }
 
-function formatMemory(memoryKb?: number | null) {
-  return memoryKb == null ? '-' : `${memoryKb} KB`
+function formatMemory(memoryKb?: number | null, verdict?: string | null) {
+  return memoryKb == null || verdict === 'TIME_LIMIT_EXCEEDED' ? '-' : `${memoryKb} KB`
 }
 </script>
 
@@ -264,8 +268,8 @@ function formatMemory(memoryKb?: number | null) {
                           </div>
                           <div class="mt-2 grid gap-1 text-xs text-muted-foreground sm:grid-cols-3">
                             <div>{{ text('제출', 'Submitted') }}: {{ formatDateTime(submission.submittedAt) }}</div>
-                            <div>{{ text('실행 시간', 'Runtime') }}: {{ formatRuntime(submission.runtimeMs) }}</div>
-                            <div>{{ text('메모리', 'Memory') }}: {{ formatMemory(submission.memoryKb) }}</div>
+                            <div>{{ text('실행 시간', 'Runtime') }}: {{ formatRuntime(submission.runtimeMs, submission.verdict) }}</div>
+                            <div>{{ text('메모리', 'Memory') }}: {{ formatMemory(submission.memoryKb, submission.verdict) }}</div>
                           </div>
                         </div>
                       </div>
@@ -291,8 +295,8 @@ function formatMemory(memoryKb?: number | null) {
                           </div>
                           <div class="mt-2 grid gap-1 text-xs text-muted-foreground sm:grid-cols-3">
                             <div>{{ text('제출', 'Submitted') }}: {{ formatDateTime(submission.submittedAt) }}</div>
-                            <div>{{ text('실행 시간', 'Runtime') }}: {{ formatRuntime(submission.runtimeMs) }}</div>
-                            <div>{{ text('메모리', 'Memory') }}: {{ formatMemory(submission.memoryKb) }}</div>
+                            <div>{{ text('실행 시간', 'Runtime') }}: {{ formatRuntime(submission.runtimeMs, submission.verdict) }}</div>
+                            <div>{{ text('메모리', 'Memory') }}: {{ formatMemory(submission.memoryKb, submission.verdict) }}</div>
                           </div>
                         </div>
                       </div>

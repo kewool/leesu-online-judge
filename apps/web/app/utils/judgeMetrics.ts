@@ -1,9 +1,17 @@
-export function formatRuntimeMs(runtimeMs?: number | null) {
+export function shouldHideJudgeMetrics(verdict?: string | null) {
+  return verdict === 'TIME_LIMIT_EXCEEDED'
+}
+
+export function formatRuntimeMs(runtimeMs?: number | null, verdict?: string | null) {
+  if (shouldHideJudgeMetrics(verdict)) {
+    return '-'
+  }
+
   return runtimeMs == null ? '-' : `${runtimeMs}ms`
 }
 
-export function formatMemoryKb(memoryKb?: number | null) {
-  if (memoryKb == null) {
+export function formatMemoryKb(memoryKb?: number | null, verdict?: string | null) {
+  if (memoryKb == null || shouldHideJudgeMetrics(verdict)) {
     return '-'
   }
 

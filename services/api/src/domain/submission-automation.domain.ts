@@ -18,6 +18,10 @@ import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
 import { CurrentUser, Roles, type AuthenticatedUser } from '../common/auth';
 import { MainPrismaService } from '../common/prisma.service';
 import { StorageService } from '../common/storage.service';
+import {
+  serializeSubmissionMemoryKb,
+  serializeSubmissionRuntimeMs,
+} from './submission-metrics';
 
 class UpdateSubmissionAutomationReviewDto {
   @IsEnum(SubmissionAutomationReviewStatus)
@@ -519,8 +523,14 @@ function serializeAutomationReviewDetail(
       status: review.submission.status,
       verdict: review.submission.verdict,
       score: review.submission.score,
-      runtimeMs: review.submission.runtimeMs,
-      memoryKb: review.submission.memoryKb,
+      runtimeMs: serializeSubmissionRuntimeMs(
+        review.submission.runtimeMs,
+        review.submission.verdict,
+      ),
+      memoryKb: serializeSubmissionMemoryKb(
+        review.submission.memoryKb,
+        review.submission.verdict,
+      ),
       compilerOutput: review.submission.compilerOutput,
       stdoutPreview: review.submission.stdoutPreview,
       stderrPreview: review.submission.stderrPreview,

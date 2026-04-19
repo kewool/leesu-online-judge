@@ -351,8 +351,8 @@ async function updateReview(status: 'PENDING' | 'CONFIRMED' | 'DISMISSED') {
                   <span class="ui-badge ui-badge-outline">{{ selectedReview.submission.score }}pt</span>
                 </div>
                 <div class="grid gap-2 sm:grid-cols-2">
-                  <div>{{ text('실행 시간', 'Runtime') }}: {{ formatRuntimeMs(selectedReview.submission.runtimeMs) }}</div>
-                  <div>{{ text('메모리', 'Memory') }}: {{ formatMemoryKb(selectedReview.submission.memoryKb) }}</div>
+                  <div>{{ text('실행 시간', 'Runtime') }}: {{ formatRuntimeMs(selectedReview.submission.runtimeMs, selectedReview.submission.verdict) }}</div>
+                  <div>{{ text('메모리', 'Memory') }}: {{ formatMemoryKb(selectedReview.submission.memoryKb, selectedReview.submission.verdict) }}</div>
                 </div>
                 <NuxtLink :to="`/submissions/${selectedReview.submission.id}`" class="text-primary hover:underline">
                   {{ text('제출 상세 보기', 'View submission') }}
