@@ -77,9 +77,12 @@ Relevant configuration lives in:
 Required FastRunner adapter settings:
 
 - `JUDGE_BACKEND=fast-runner`
-- `FAST_RUNNER_URL`
+- `FAST_RUNNER_URL` for a single runner, or `FAST_RUNNER_URLS` for multiple runner instances
+- `FAST_RUNNER_AUTH_TOKEN` as an orchestrator secret/env value when runner execution endpoints should require `X-Fast-Runner-Token`
 - `FAST_RUNNER_DEFAULT_CHECKER_POLICY`
 - `FAST_RUNNER_REQUEST_TIMEOUT_MS`
+
+When multiple URLs are configured, the orchestrator polls each runner's `/v1/capacity` and submits to the runner with the lowest active plus queued job count. Polling and cancellation stay sticky to the runner that accepted the job.
 
 Problem-specific testcase limits override problem-level defaults when the FastRunner request is built.
 

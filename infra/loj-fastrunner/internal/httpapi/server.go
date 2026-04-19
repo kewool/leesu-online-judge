@@ -65,7 +65,10 @@ func (server *Server) handleReady(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, status, report)
 }
 
-func (server *Server) handleCapacity(w http.ResponseWriter, _ *http.Request) {
+func (server *Server) handleCapacity(w http.ResponseWriter, r *http.Request) {
+	if !server.requireAuthorized(w, r) {
+		return
+	}
 	stats := server.jobs.Stats()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":            server.version,
@@ -80,6 +83,9 @@ func (server *Server) handleCapacity(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (server *Server) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
+	if !server.requireAuthorized(w, r) {
+		return
+	}
 	request, ok := server.decodeAndValidateJob(w, r)
 	if !ok {
 		return
@@ -100,6 +106,9 @@ func (server *Server) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (server *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
+	if !server.requireAuthorized(w, r) {
+		return
+	}
 	jobID := strings.TrimPrefix(r.URL.Path, "/v1/jobs/")
 	if strings.Contains(jobID, ":") {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job_not_found"})
@@ -118,6 +127,9 @@ func (server *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (server *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	if !server.requireAuthorized(w, r) {
+		return
+	}
 	jobID := strings.TrimPrefix(r.URL.Path, "/v1/jobs/")
 	if strings.HasSuffix(jobID, ":cancel") {
 		jobID = strings.TrimSuffix(jobID, ":cancel")
@@ -139,6 +151,9 @@ func (server *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (server *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
+	if !server.requireAuthorized(w, r) {
+		return
+	}
 	request, ok := server.decodeAndValidateJob(w, r)
 	if !ok {
 		return
@@ -201,6 +216,23 @@ func (server *Server) requireReadyForExecution(w http.ResponseWriter) bool {
 		return false
 	}
 
+	return true
+}
+
+func (server *Server) requireAuthorized(w http.ResponseWriter, r *http.Request) bool {
+	if server.cfg.AuthToken == "" {
+		return true
+	}
+	token := r.Header.Get("X-Fast-Runner-Token")
+	if token == "" {
+		token = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	}
+	if token != server.cfg.AuthToken {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{
+			"error": "unauthorized",
+		})
+		return false
+	}
 	return true
 }
 

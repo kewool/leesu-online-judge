@@ -9,6 +9,7 @@ import (
 
 type Config struct {
 	ListenAddr           string `json:"listenAddr"`
+	AuthToken            string `json:"-"`
 	ExecutionEnabled     bool   `json:"executionEnabled"`
 	MaxParallelJobs      int    `json:"maxParallelJobs"`
 	MaxQueueSize         int    `json:"maxQueueSize"`
@@ -32,6 +33,7 @@ type Config struct {
 func Load() (Config, error) {
 	cfg := Config{
 		ListenAddr:           envString("FAST_RUNNER_LISTEN_ADDR", ":4020"),
+		AuthToken:            envString("FAST_RUNNER_AUTH_TOKEN", ""),
 		ExecutionEnabled:     envBool("FAST_RUNNER_EXECUTION_ENABLED", false),
 		MaxParallelJobs:      envInt("FAST_RUNNER_MAX_PARALLEL_JOBS", 1),
 		MaxQueueSize:         envInt("FAST_RUNNER_MAX_QUEUE_SIZE", 64),

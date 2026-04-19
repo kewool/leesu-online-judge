@@ -34,6 +34,7 @@ const ORCHESTRATOR_DOMJUDGE_SECRET_NAMES = [
 const ORCHESTRATOR_FAST_RUNNER_ENV_NAMES = [
   'JUDGE_BACKEND',
   'FAST_RUNNER_URL',
+  'FAST_RUNNER_URLS',
   'FAST_RUNNER_SHADOW_MODE',
   'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
   'FAST_RUNNER_REQUEST_TIMEOUT_MS',
@@ -338,6 +339,13 @@ export function buildOrchestratorJudgeBackendOverrides(region) {
         {
           name: 'FAST_RUNNER_URL',
           value:
+            readArg('--fast-runner-url', process.env.FAST_RUNNER_URL) ??
+            'http://fastrunner:4020',
+        },
+        {
+          name: 'FAST_RUNNER_URLS',
+          value:
+            readArg('--fast-runner-urls', process.env.FAST_RUNNER_URLS) ??
             readArg('--fast-runner-url', process.env.FAST_RUNNER_URL) ??
             'http://fastrunner:4020',
         },

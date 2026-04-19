@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 
 const options = parseArgs(process.argv.slice(2));
 const url = stripTrailingSlash(options.url ?? process.env.FAST_RUNNER_URL ?? 'http://127.0.0.1:4020');
+const authToken = options.authToken ?? process.env.FAST_RUNNER_AUTH_TOKEN;
 const jobs = positiveInt(options.jobs, 24, 'jobs');
 const concurrency = positiveInt(options.concurrency, 8, 'concurrency');
 const casesPerJob = positiveInt(options.cases, 50, 'cases');
@@ -289,7 +290,7 @@ function sourceForLanguage(language) {
 async function postJson(path, body) {
   const response = await fetch(`${url}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: jsonHeaders(),
     body: JSON.stringify(body),
   });
   if (!response.ok) {
@@ -299,7 +300,7 @@ async function postJson(path, body) {
 }
 
 async function getJson(path) {
-  const response = await fetch(`${url}${path}`);
+  const response = await fetch(`${url}${path}`, { headers: jsonHeaders() });
   if (!response.ok) {
     throw new Error(`${path} failed with ${response.status}: ${await response.text()}`);
   }
@@ -360,4 +361,11 @@ function round(value) {
 
 function stripTrailingSlash(value) {
   return value.replace(/\/+$/, '');
+}
+
+function jsonHeaders() {
+  return {
+    'Content-Type': 'application/json',
+    ...(authToken ? { 'X-Fast-Runner-Token': authToken } : {}),
+  };
 }

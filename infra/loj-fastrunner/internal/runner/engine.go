@@ -107,6 +107,7 @@ func (engine *Engine) ExecuteWithEvents(ctx context.Context, request JobRequest,
 		MemoryLimitKb:  profile.CompileMemoryLimitKb,
 		OutputLimitKb:  profile.CompileOutputLimitKb,
 		ProcessLimit:   profile.CompileProcessLimit,
+		SeccompEnabled: false,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -232,6 +233,7 @@ func (engine *Engine) executeCase(ctx context.Context, jobID string, profile Lan
 		MemoryLimitKb:  testcase.MemoryLimitKb,
 		OutputLimitKb:  outputLimitKb,
 		ProcessLimit:   profile.RunProcessLimit,
+		SeccompEnabled: true,
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) {

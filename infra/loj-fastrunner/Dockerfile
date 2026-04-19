@@ -6,7 +6,8 @@ COPY go.mod ./
 COPY cmd ./cmd
 COPY internal ./internal
 
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/loj-fastrunner ./cmd/loj-fastrunner
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/loj-fastrunner ./cmd/loj-fastrunner \
+    && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/loj-secure-exec ./cmd/loj-secure-exec
 
 FROM swift:6.0-jammy
 
@@ -45,6 +46,7 @@ RUN apt-get update \
     && chown -R lojrunner:lojrunner /var/lib/loj /run/loj-fastrunner
 
 COPY --from=build /out/loj-fastrunner /usr/local/bin/loj-fastrunner
+COPY --from=build /out/loj-secure-exec /usr/local/bin/loj-secure-exec
 
 EXPOSE 4020
 

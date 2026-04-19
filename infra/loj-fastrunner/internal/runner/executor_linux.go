@@ -50,6 +50,9 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 		"LC_ALL=C.UTF-8",
 		"ONLINE_JUDGE=1",
 	}
+	if !spec.SeccompEnabled {
+		cmd.Env = append(cmd.Env, "LOJ_SECURE_EXEC_SECCOMP=0")
+	}
 
 	if spec.StdinPath != "" {
 		stdin, err := os.Open(spec.StdinPath)
@@ -79,7 +82,7 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Setpgid:     true,
 		Pdeathsig:   syscall.SIGKILL,
-		Cloneflags:  syscall.CLONE_NEWNET,
+		Cloneflags:  syscall.CLONE_NEWNET | syscall.CLONE_NEWNS | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS,
 		Credential:  &syscall.Credential{Uid: executor.cfg.RunUID, Gid: executor.cfg.RunGID, NoSetGroups: true},
 		UseCgroupFD: true,
 		CgroupFD:    cg.FD(),
@@ -182,6 +185,8 @@ func wrapWithPrlimit(spec ExecSpec) []string {
 	cpuLimitSeconds++
 
 	args := []string{
+		"/usr/local/bin/loj-secure-exec",
+		"--",
 		"prlimit",
 		"--fsize=" + strconv.FormatInt(fileSizeLimitBytes, 10),
 		"--nofile=1024",
@@ -307,6 +312,12 @@ func createLinuxCgroup(cfg config.Config, spec ExecSpec) (*linuxCgroup, error) {
 	}
 
 	cg := &linuxCgroup{path: path}
+	if len(cfg.CPUAffinity) > 0 {
+		if err := cg.writeIfExists("cpuset.cpus", formatCPUSet(cfg.CPUAffinity)); err != nil {
+			cg.Remove()
+			return nil, fmt.Errorf("set cpuset.cpus: %w", err)
+		}
+	}
 	if spec.MemoryLimitKb > 0 {
 		if err := cg.write("memory.max", strconv.Itoa(spec.MemoryLimitKb*1024)); err != nil {
 			cg.Remove()
@@ -410,6 +421,14 @@ func (cg *linuxCgroup) writeIfExists(file string, value string) error {
 		return err
 	}
 	return os.WriteFile(path, []byte(value), 0o644)
+}
+
+func formatCPUSet(cpus []int) string {
+	values := make([]string, 0, len(cpus))
+	for _, cpu := range cpus {
+		values = append(values, strconv.Itoa(cpu))
+	}
+	return strings.Join(values, ",")
 }
 
 func (cg *linuxCgroup) readIntFile(file string) (int64, error) {

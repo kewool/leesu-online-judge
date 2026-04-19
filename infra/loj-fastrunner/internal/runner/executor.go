@@ -17,6 +17,7 @@ type ExecSpec struct {
 	MemoryLimitKb  int
 	OutputLimitKb  int
 	ProcessLimit   int
+	SeccompEnabled bool
 }
 
 type ExecResult struct {

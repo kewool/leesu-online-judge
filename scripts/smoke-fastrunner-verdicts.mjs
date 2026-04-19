@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 
 const url = stripTrailingSlash(process.env.FAST_RUNNER_URL ?? 'http://127.0.0.1:4020');
+const authToken = process.env.FAST_RUNNER_AUTH_TOKEN;
 
 const scenarios = [
   {
@@ -50,6 +51,23 @@ const scenarios = [
       const preview = response.cases?.[0]?.stdoutPreview;
       return preview === '2\n' ? null : `unexpected stdout preview: ${JSON.stringify(preview)}`;
     },
+  },
+  {
+    name: 'no-new-privs-enabled',
+    expectedVerdict: 'ACCEPTED',
+    input: '1\n',
+    output: '1\n',
+    limits: { timeLimitMs: 1000, memoryLimitKb: 262144, outputLimitKb: 1024, wallTimeMultiplier: 2 },
+    source: [
+      '#include <bits/stdc++.h>',
+      '#include <sys/prctl.h>',
+      'using namespace std;',
+      'int main(){',
+      '  cout << (prctl(39, 0, 0, 0, 0) == 1 ? "1\\n" : "0\\n");',
+      '  return 0;',
+      '}',
+      '',
+    ].join('\n'),
   },
   {
     name: 'cpu-time-limit',
@@ -185,7 +203,7 @@ async function pollJob(jobId) {
 async function postJson(path, body) {
   const response = await fetch(`${url}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: jsonHeaders(),
     body: JSON.stringify(body),
   });
   if (!response.ok) {
@@ -195,7 +213,7 @@ async function postJson(path, body) {
 }
 
 async function getJson(path) {
-  const response = await fetch(`${url}${path}`);
+  const response = await fetch(`${url}${path}`, { headers: jsonHeaders() });
   if (!response.ok) {
     throw new Error(`${path} failed with ${response.status}: ${await response.text()}`);
   }
@@ -216,4 +234,11 @@ function stripTrailingSlash(value) {
 
 function round(value) {
   return Math.round(value * 100) / 100;
+}
+
+function jsonHeaders() {
+  return {
+    'Content-Type': 'application/json',
+    ...(authToken ? { 'X-Fast-Runner-Token': authToken } : {}),
+  };
 }

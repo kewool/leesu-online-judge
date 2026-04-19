@@ -26,6 +26,7 @@ const DEFAULT_FASTRUNNER_CPU_AFFINITY = '0,1,2,3'
 const ORCHESTRATOR_FAST_RUNNER_ENV_NAMES = [
   'JUDGE_BACKEND',
   'FAST_RUNNER_URL',
+  'FAST_RUNNER_URLS',
   'FAST_RUNNER_SHADOW_MODE',
   'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
   'FAST_RUNNER_REQUEST_TIMEOUT_MS',
@@ -725,6 +726,13 @@ function applyOrchestratorBackendOverrides(container) {
             'http://fastrunner:4020',
         },
         {
+          name: 'FAST_RUNNER_URLS',
+          value:
+            readArg('--fast-runner-urls', process.env.FAST_RUNNER_URLS) ??
+            readArg('--fast-runner-url', process.env.FAST_RUNNER_URL) ??
+            'http://fastrunner:4020',
+        },
+        {
           name: 'FAST_RUNNER_SHADOW_MODE',
           value:
             readArg('--fast-runner-shadow-mode', process.env.FAST_RUNNER_SHADOW_MODE) ??
@@ -1291,6 +1299,7 @@ Options:
   --domjudge-judgehost-memory Task memory MiB for domjudge-judgehost (default: 7168)
   --judge-backend       Backend injected into orchestrator task env (default: fast-runner)
   --fast-runner-url     FastRunner URL injected when --judge-backend fast-runner (default: http://fastrunner:4020)
+  --fast-runner-urls    Comma-separated FastRunner URLs for orchestrator-side distribution
   --fastrunner-cpu      Task CPU units for fastrunner (default: 4096)
   --fastrunner-memory   Task memory MiB for fastrunner (default: 7168)
   --fastrunner-max-parallel-jobs Max parallel jobs inside one fastrunner task (default: 4)

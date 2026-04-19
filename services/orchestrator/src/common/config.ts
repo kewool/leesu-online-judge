@@ -64,6 +64,8 @@ const envSchema = z
     DOMJUDGE_PROBLEM_ID_TEMPLATE: z.string().min(1).default('p{number}'),
     DOMJUDGE_DATABASE_URL: z.string().min(1).optional(),
     FAST_RUNNER_URL: z.string().url().optional(),
+    FAST_RUNNER_URLS: z.string().min(1).optional(),
+    FAST_RUNNER_AUTH_TOKEN: z.string().min(1).optional(),
     FAST_RUNNER_SHADOW_MODE: booleanFromEnv.default(false),
     FAST_RUNNER_DEFAULT_CHECKER_POLICY: z
       .string()
@@ -117,25 +119,44 @@ const envSchema = z
       }
     }
 
-    if (value.FAST_RUNNER_SHADOW_MODE && !value.FAST_RUNNER_URL) {
+    const fastRunnerUrls = parseFastRunnerUrls(
+      value.FAST_RUNNER_URL,
+      value.FAST_RUNNER_URLS,
+    );
+    for (const fastRunnerUrl of fastRunnerUrls) {
+      if (!URL.canParse(fastRunnerUrl)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Invalid fast runner URL: ${fastRunnerUrl}`,
+          path: ['FAST_RUNNER_URLS'],
+        });
+      }
+    }
+
+    if (value.FAST_RUNNER_SHADOW_MODE && fastRunnerUrls.length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message:
-          'FAST_RUNNER_URL is required when FAST_RUNNER_SHADOW_MODE=true.',
-        path: ['FAST_RUNNER_URL'],
+          'FAST_RUNNER_URL or FAST_RUNNER_URLS is required when FAST_RUNNER_SHADOW_MODE=true.',
+        path: ['FAST_RUNNER_URLS'],
       });
     }
 
-    if (value.JUDGE_BACKEND === 'fast-runner' && !value.FAST_RUNNER_URL) {
+    if (value.JUDGE_BACKEND === 'fast-runner' && fastRunnerUrls.length === 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: 'FAST_RUNNER_URL is required when JUDGE_BACKEND=fast-runner.',
-        path: ['FAST_RUNNER_URL'],
+        message:
+          'FAST_RUNNER_URL or FAST_RUNNER_URLS is required when JUDGE_BACKEND=fast-runner.',
+        path: ['FAST_RUNNER_URLS'],
       });
     }
   });
 
 const parsed = envSchema.parse(process.env);
+const fastRunnerUrls = parseFastRunnerUrls(
+  parsed.FAST_RUNNER_URL,
+  parsed.FAST_RUNNER_URLS,
+);
 
 export const orchestratorConfig = {
   env: parsed.NODE_ENV,
@@ -190,7 +211,9 @@ export const orchestratorConfig = {
     databaseUrl: parsed.DOMJUDGE_DATABASE_URL ?? null,
   },
   fastRunner: {
-    url: parsed.FAST_RUNNER_URL ?? null,
+    url: fastRunnerUrls[0] ?? null,
+    urls: fastRunnerUrls,
+    authToken: parsed.FAST_RUNNER_AUTH_TOKEN ?? null,
     shadowMode: parsed.FAST_RUNNER_SHADOW_MODE,
     defaultCheckerPolicy: parsed.FAST_RUNNER_DEFAULT_CHECKER_POLICY,
     requestTimeoutMs: parsed.FAST_RUNNER_REQUEST_TIMEOUT_MS,
@@ -202,3 +225,10 @@ export const orchestratorConfig = {
     pollTimeoutMs: parsed.SUBMISSION_POLL_TIMEOUT_MS,
   },
 };
+
+function parseFastRunnerUrls(singleUrl?: string, list?: string) {
+  const urls = [...(list?.split(',') ?? []), singleUrl ?? '']
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  return Array.from(new Set(urls));
+}

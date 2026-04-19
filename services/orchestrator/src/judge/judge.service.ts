@@ -1310,8 +1310,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     submission: LoadedSubmission,
     manifest: ProblemManifest,
   ) {
-    if (!orchestratorConfig.fastRunner.url) {
-      return 'FAST_RUNNER_URL is not configured.';
+    if (orchestratorConfig.fastRunner.urls.length === 0) {
+      return 'FAST_RUNNER_URL or FAST_RUNNER_URLS is not configured.';
     }
     if (manifest.strategy !== 'STANDARD') {
       return `Fast runner only supports STANDARD problems. Submission ${submission.id} uses ${manifest.strategy}.`;

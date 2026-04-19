@@ -11,6 +11,7 @@ Current state:
 - default checker implementation
 - production preflight checks for Linux/cgroup v2/tmpfs/cpuset assumptions
 - cgroup-backed execution engine for all currently supported submission languages
+- per-execution `no_new_privs` and runtime seccomp blacklist wrapper for dangerous kernel syscalls
 - fail-closed job endpoint unless `FAST_RUNNER_EXECUTION_ENABLED=true` and preflight passes
 - async job API with in-memory queue and per-case progress snapshots
 - bounded testcase cache with age/LRU cleanup for cached input/output blobs
@@ -33,6 +34,9 @@ The script also accepts positional arguments in the order `jobs concurrency case
 
 Production execution requires a Linux host with delegated cgroup v2.
 Per-run cgroups set `memory.max`, disable cgroup swap through `memory.swap.max=0` when the kernel exposes it, and sample `memory.current` during execution so environments without `memory.peak` still report and enforce memory use.
+When `FAST_RUNNER_CPU_AFFINITY` is set, per-run cgroups also receive `cpuset.cpus` so submissions cannot escape the configured judge CPU set.
+Set `FAST_RUNNER_AUTH_TOKEN` on the runner and orchestrator to require `X-Fast-Runner-Token` for `/v1/*` execution and capacity endpoints. `GET /healthz` and `GET /readyz` remain unauthenticated for load balancer health checks.
+The seccomp wrapper is currently linux/amd64-only and uses a runtime denylist for privileged or namespace-modifying syscalls; compile steps keep `no_new_privs` but do not use the denylist because some compilers require broader runtime support. It is not a full syscall allowlist.
 
 On Docker Desktop with WSL2, `docker info` must report `CgroupVersion=2`.
 The local WSL config used for this is:
@@ -59,6 +63,7 @@ API shape:
 - `POST /v1/jobs:run` runs synchronously for harness/debug use
 
 Production routing is selected by setting `JUDGE_BACKEND=fast-runner` in the orchestrator. Keep `FAST_RUNNER_EXECUTION_ENABLED=false` if the runner should remain fail-closed while the service is deployed for health checks only.
+Multiple judge instances can be configured with comma-separated `FAST_RUNNER_URLS`; `FAST_RUNNER_URL` remains supported for a single runner or backward compatibility.
 
 Cache controls:
 
