@@ -107,6 +107,11 @@ type SubmissionJudgingProgress = {
   estimatedWaitMs: number | null;
 };
 
+type PublicSubmissionJudgingProgress = Omit<
+  SubmissionJudgingProgress,
+  'currentStatusDescription'
+>;
+
 @Injectable()
 export class SubmissionsService {
   private readonly logger = new Logger(SubmissionsService.name);
@@ -539,7 +544,7 @@ export class SubmissionsService {
       submission: judgingProgress
         ? {
             ...serialized,
-            judgingProgress,
+            judgingProgress: toPublicJudgingProgress(judgingProgress),
           }
         : serialized,
     };
@@ -1364,6 +1369,14 @@ function buildQueuedProgress(
     queueDepth: null,
     estimatedWaitMs: null,
   };
+}
+
+function toPublicJudgingProgress(
+  progress: SubmissionJudgingProgress,
+): PublicSubmissionJudgingProgress {
+  const { currentStatusDescription: _currentStatusDescription, ...publicProgress } =
+    progress;
+  return publicProgress;
 }
 
 function attachQueuedProgress<T extends { status: SubmissionStatus }>(
