@@ -705,6 +705,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           execution.state === JudgeExecutionState.PENDING,
       ) ??
       null;
+    const caseDisplayOffset = getCaseDisplayOffset(judgeBatch);
     const visibleProgressCases =
       completedCases +
       (status === SubmissionStatus.RUNNING && currentExecution ? 1 : 0);
@@ -733,7 +734,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         currentExecution?.state === JudgeExecutionState.PROCESSING ? 1 : 0,
       currentCase:
         currentExecution && Number.isInteger(currentExecution.caseIndex)
-          ? currentExecution.caseIndex + 1
+          ? currentExecution.caseIndex + caseDisplayOffset
           : null,
       currentStatusDescription: currentExecution?.statusDescription ?? null,
       pollAttempts: judgeBatch?.pollAttempts ?? 0,
@@ -1187,6 +1188,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       {
         judgeBatchId,
         languageKey: submission.languageKey,
+        manifest,
       },
     );
 
@@ -1307,6 +1309,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     progress?: {
       judgeBatchId: string;
       languageKey: string;
+      manifest: ProblemManifest;
     },
   ): Promise<FastRunnerJobSnapshot> {
     const startedAt = Date.now();
@@ -1317,6 +1320,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         await this.syncFastRunnerProgress(
           progress.judgeBatchId,
           progress.languageKey,
+          progress.manifest,
           snapshot,
         );
       }
@@ -1355,11 +1359,18 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   private async syncFastRunnerProgress(
     judgeBatchId: string,
     languageKey: string,
+    manifest: ProblemManifest,
     snapshot: FastRunnerJobSnapshot,
   ) {
+    const normalizeCaseIndex = this.createFastRunnerCaseIndexNormalizer(
+      manifest,
+      snapshot.cases,
+    );
+
     await Promise.all(
       snapshot.cases.map((caseSnapshot) => {
         const result = caseSnapshot.result;
+        const caseIndex = normalizeCaseIndex(caseSnapshot.caseIndex);
         const state =
           caseSnapshot.status === 'COMPLETED'
             ? JudgeExecutionState.COMPLETED
@@ -1370,7 +1381,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         return this.judgePrisma.judgeExecution.updateMany({
           where: {
             batchId: judgeBatchId,
-            caseIndex: caseSnapshot.caseIndex,
+            caseIndex,
             stage: JudgeExecutionStage.PROGRAM,
           },
           data: {
@@ -1499,13 +1510,19 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       ];
     }
 
+    const normalizeCaseIndex = this.createFastRunnerCaseIndexNormalizer(
+      manifest,
+      responseCases,
+    );
+
     return responseCases.map((caseResult) => {
+      const caseIndex = normalizeCaseIndex(caseResult.caseIndex);
       const testcase = manifest.cases.find(
-        (candidate) => candidate.index === caseResult.caseIndex,
+        (candidate) => candidate.index === caseIndex,
       );
       const verdict = mapFastRunnerVerdict(caseResult.verdict);
       return {
-        caseIndex: caseResult.caseIndex,
+        caseIndex,
         verdict,
         runtimeMs: caseResult.runtimeMs,
         memoryKb: caseResult.memoryKb,
@@ -1516,6 +1533,33 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         stderrPreview: caseResult.stderrPreview,
       };
     });
+  }
+
+  private createFastRunnerCaseIndexNormalizer(
+    manifest: ProblemManifest,
+    reportedCases: Array<{ caseIndex: number }>,
+  ) {
+    const manifestCaseIndexes = new Set(
+      manifest.cases.map((testcase) => testcase.index),
+    );
+    const reportedIndexes = reportedCases
+      .map((item) => item.caseIndex)
+      .filter((caseIndex) => Number.isInteger(caseIndex));
+    const looksOneBasedByPosition =
+      manifest.cases.length > 0 &&
+      manifestCaseIndexes.has(0) &&
+      reportedIndexes.length > 0 &&
+      reportedIndexes.every(
+        (caseIndex) => caseIndex >= 1 && caseIndex <= manifest.cases.length,
+      ) &&
+      !reportedIndexes.includes(0);
+
+    return (reportedCaseIndex: number) => {
+      if (looksOneBasedByPosition) {
+        return manifest.cases[reportedCaseIndex - 1]?.index ?? reportedCaseIndex - 1;
+      }
+      return reportedCaseIndex;
+    };
   }
 
   private async syncFastRunnerFinalExecutions(
@@ -3707,6 +3751,31 @@ function totalManifestScore(manifest: ProblemManifest) {
   return manifest.cases.reduce((total, testcase) => total + testcase.score, 0);
 }
 
+function getCaseDisplayOffset(judgeBatch: JudgeProgressBatch) {
+  const manifestCases = (
+    judgeBatch?.manifestSnapshot as { cases?: Array<{ index?: unknown }> } | null
+  )?.cases;
+  const manifestIndexes = Array.isArray(manifestCases)
+    ? manifestCases
+        .map((testcase) => testcase?.index)
+        .filter((caseIndex): caseIndex is number =>
+          Number.isInteger(caseIndex),
+        )
+    : [];
+
+  if (manifestIndexes.length > 0) {
+    return manifestIndexes.includes(0) ? 1 : 0;
+  }
+
+  const executionIndexes =
+    judgeBatch?.executions
+      .map((execution) => execution.caseIndex)
+      .filter((caseIndex): caseIndex is number =>
+        Number.isInteger(caseIndex),
+      ) ?? [];
+  return executionIndexes.includes(0) ? 1 : 0;
+}
+
 function aggregateVerdict(cases: FinalizedCase[]) {
   const firstNonAccepted = cases.find(
     (item) => item.verdict !== SubmissionVerdict.ACCEPTED,
@@ -3717,8 +3786,6 @@ function aggregateVerdict(cases: FinalizedCase[]) {
   const compilerOutput = cases.find(
     (item) => item.compilerOutput,
   )?.compilerOutput;
-  const stdoutPreview = cases.find((item) => item.stdoutPreview)?.stdoutPreview;
-  const stderrPreview = cases.find((item) => item.stderrPreview)?.stderrPreview;
 
   let verdict: SubmissionVerdict = SubmissionVerdict.ACCEPTED;
   if (firstNonAccepted) {
@@ -3734,8 +3801,8 @@ function aggregateVerdict(cases: FinalizedCase[]) {
     runtimeMs,
     memoryKb,
     compilerOutput,
-    stdoutPreview,
-    stderrPreview,
+    stdoutPreview: undefined,
+    stderrPreview: undefined,
   };
 }
 

@@ -33,6 +33,15 @@ const canViewSource = computed(
   () => typeof submission.value?.sourceCode === "string",
 );
 const testcaseResults = computed(() => submission.value?.testcaseResults ?? []);
+const expandedCaseOutputKeys = ref(new Set<string>());
+const testcaseDisplayOffset = computed(() => {
+  const indexes = testcaseResults.value
+    .map((item: any) => item?.caseIndex)
+    .filter((caseIndex: unknown): caseIndex is number =>
+      Number.isInteger(caseIndex),
+    );
+  return indexes.includes(0) ? 1 : 0;
+});
 const judgingProgress = computed(
   () => submission.value?.judgingProgress ?? null,
 );
@@ -108,6 +117,41 @@ function scheduleRefresh() {
     await refresh();
     scheduleRefresh();
   }, 500);
+}
+
+function caseOutputKey(item: any) {
+  return String(item?.id ?? item?.caseIndex ?? "");
+}
+
+function hasCaseOutput(item: any) {
+  return Boolean(item?.stdoutPreview || item?.stderrPreview);
+}
+
+function isCaseOutputExpanded(item: any) {
+  return expandedCaseOutputKeys.value.has(caseOutputKey(item));
+}
+
+function toggleCaseOutput(item: any) {
+  const key = caseOutputKey(item);
+  if (!key) {
+    return;
+  }
+
+  const next = new Set(expandedCaseOutputKeys.value);
+  if (next.has(key)) {
+    next.delete(key);
+  } else {
+    next.add(key);
+  }
+  expandedCaseOutputKeys.value = next;
+}
+
+function getCaseDisplayNumber(item: any) {
+  const caseIndex = Number(item?.caseIndex);
+  if (!Number.isInteger(caseIndex)) {
+    return "-";
+  }
+  return caseIndex + testcaseDisplayOffset.value;
 }
 
 watch(
@@ -370,14 +414,10 @@ onBeforeUnmount(() => {
       </section>
 
       <section
-        v-if="
-          submission.compilerOutput ||
-          submission.stdoutPreview ||
-          submission.stderrPreview
-        "
-        class="grid gap-4 lg:grid-cols-3"
+        v-if="submission.compilerOutput"
+        class="grid gap-4"
       >
-        <div v-if="submission.compilerOutput" class="ui-card">
+        <div class="ui-card">
           <div class="ui-card-header">
             <div class="ui-card-title">
               {{ text("컴파일 출력", "Compiler output") }}
@@ -391,29 +431,6 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div v-if="submission.stdoutPreview" class="ui-card">
-          <div class="ui-card-header">
-            <div class="ui-card-title">stdout</div>
-          </div>
-          <div class="ui-card-content">
-            <pre
-              class="max-h-[280px] overflow-auto border border-border bg-muted p-4 font-mono text-xs leading-6 whitespace-pre"
-              >{{ submission.stdoutPreview }}</pre
-            >
-          </div>
-        </div>
-
-        <div v-if="submission.stderrPreview" class="ui-card">
-          <div class="ui-card-header">
-            <div class="ui-card-title">stderr</div>
-          </div>
-          <div class="ui-card-content">
-            <pre
-              class="max-h-[280px] overflow-auto border border-border bg-muted p-4 font-mono text-xs leading-6 whitespace-pre"
-              >{{ submission.stderrPreview }}</pre
-            >
-          </div>
-        </div>
       </section>
 
       <section class="ui-card">
@@ -463,43 +480,97 @@ onBeforeUnmount(() => {
                   >
                     {{ text("점수", "Score") }}
                   </th>
+                  <th
+                    class="h-12 w-28 px-4 text-right align-middle font-medium text-muted-foreground"
+                  >
+                    stdout/stderr
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                <tr
+                <template
                   v-for="item in testcaseResults"
                   :key="item.id"
-                  class="border-b transition-colors hover:bg-muted/50"
                 >
-                  <td class="p-4 align-middle font-mono">
-                    {{ item.caseIndex + 1 }}
-                  </td>
-                  <td class="p-4 align-middle">
-                    <span
-                      :class="[
-                        'ui-badge ui-badge-outline',
-                        getVerdictClass(null, item.verdict),
-                      ]"
+                  <tr class="border-b transition-colors hover:bg-muted/50">
+                    <td class="p-4 align-middle font-mono">
+                      {{ getCaseDisplayNumber(item) }}
+                    </td>
+                    <td class="p-4 align-middle">
+                      <span
+                        :class="[
+                          'ui-badge ui-badge-outline',
+                          getVerdictClass(null, item.verdict),
+                        ]"
+                      >
+                        {{ getVerdictLabel(null, item.verdict) }}
+                      </span>
+                    </td>
+                    <td
+                      class="p-4 text-right align-middle font-mono text-muted-foreground"
                     >
-                      {{ getVerdictLabel(null, item.verdict) }}
-                    </span>
-                  </td>
-                  <td
-                    class="p-4 text-right align-middle font-mono text-muted-foreground"
+                      {{ formatRuntimeMs(item.runtimeMs, item.verdict) }}
+                    </td>
+                    <td
+                      class="p-4 text-right align-middle font-mono text-muted-foreground"
+                    >
+                      {{ formatMemoryKb(item.memoryKb, item.verdict) }}
+                    </td>
+                    <td
+                      class="p-4 text-right align-middle font-mono text-muted-foreground"
+                    >
+                      {{ item.score }}
+                    </td>
+                    <td class="p-4 text-right align-middle">
+                      <button
+                        v-if="hasCaseOutput(item)"
+                        type="button"
+                        class="ui-button ui-button-outline ui-button-size-sm"
+                        @click="toggleCaseOutput(item)"
+                      >
+                        {{
+                          isCaseOutputExpanded(item)
+                            ? text("접기", "Hide")
+                            : text("보기", "View")
+                        }}
+                      </button>
+                      <span v-else class="font-mono text-muted-foreground">
+                        -
+                      </span>
+                    </td>
+                  </tr>
+                  <tr
+                    v-if="hasCaseOutput(item) && isCaseOutputExpanded(item)"
+                    class="border-b bg-muted/30"
                   >
-                    {{ formatRuntimeMs(item.runtimeMs, item.verdict) }}
-                  </td>
-                  <td
-                    class="p-4 text-right align-middle font-mono text-muted-foreground"
-                  >
-                    {{ formatMemoryKb(item.memoryKb, item.verdict) }}
-                  </td>
-                  <td
-                    class="p-4 text-right align-middle font-mono text-muted-foreground"
-                  >
-                    {{ item.score }}
-                  </td>
-                </tr>
+                    <td colspan="6" class="p-4">
+                      <div class="grid gap-4 lg:grid-cols-2">
+                        <div v-if="item.stdoutPreview">
+                          <div
+                            class="mb-2 text-xs font-semibold text-muted-foreground"
+                          >
+                            stdout
+                          </div>
+                          <pre
+                            class="max-h-[260px] overflow-auto border border-border bg-background p-4 font-mono text-xs leading-6 whitespace-pre"
+                            >{{ item.stdoutPreview }}</pre
+                          >
+                        </div>
+                        <div v-if="item.stderrPreview">
+                          <div
+                            class="mb-2 text-xs font-semibold text-muted-foreground"
+                          >
+                            stderr
+                          </div>
+                          <pre
+                            class="max-h-[260px] overflow-auto border border-border bg-background p-4 font-mono text-xs leading-6 whitespace-pre"
+                            >{{ item.stderrPreview }}</pre
+                          >
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                </template>
               </tbody>
             </table>
           </div>

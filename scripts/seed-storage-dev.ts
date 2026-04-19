@@ -38,7 +38,7 @@ const problemSeeds: ProblemStorageSeed[] = [
     strategy: 'STANDARD',
     cases: [
       {
-        index: 1,
+        index: 0,
         input: '',
         output: 'Hello, world!\n',
         score: 100,
