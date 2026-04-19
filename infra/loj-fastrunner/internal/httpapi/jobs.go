@@ -18,6 +18,7 @@ const (
 	JobRunning   JobStatus = "RUNNING"
 	JobCompleted JobStatus = "COMPLETED"
 	JobFailed    JobStatus = "FAILED"
+	JobCanceled  JobStatus = "CANCELED"
 )
 
 type CaseStatus string
@@ -47,6 +48,7 @@ type managedJob struct {
 	Response    *runner.JobResponse
 	Error       string
 	Cases       map[int]managedCase
+	cancel      context.CancelFunc
 }
 
 type managedCase struct {
@@ -92,12 +94,14 @@ func (manager *JobManager) Submit(request runner.JobRequest) (JobSnapshot, error
 	}
 
 	jobID := newJobID(request.SubmissionID)
+	ctx, cancel := context.WithCancel(context.Background())
 	job := &managedJob{
 		ID:        jobID,
 		Status:    JobQueued,
 		CreatedAt: time.Now().UTC(),
 		Request:   request,
 		Cases:     make(map[int]managedCase, len(request.Cases)),
+		cancel:    cancel,
 	}
 	for _, c := range request.Cases {
 		job.Cases[c.Index] = managedCase{CaseIndex: c.Index, Status: CasePending}
@@ -106,7 +110,7 @@ func (manager *JobManager) Submit(request runner.JobRequest) (JobSnapshot, error
 	snapshot := job.snapshot()
 	manager.mu.Unlock()
 
-	go manager.run(jobID)
+	go manager.run(ctx, jobID)
 	return snapshot, nil
 }
 
@@ -117,6 +121,28 @@ func (manager *JobManager) Get(jobID string) (JobSnapshot, bool) {
 	job, ok := manager.jobs[jobID]
 	if !ok {
 		return JobSnapshot{}, false
+	}
+	return job.snapshot(), true
+}
+
+func (manager *JobManager) Cancel(jobID string) (JobSnapshot, bool) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+
+	job, ok := manager.jobs[jobID]
+	if !ok {
+		return JobSnapshot{}, false
+	}
+	if job.Status == JobCompleted || job.Status == JobFailed || job.Status == JobCanceled {
+		return job.snapshot(), true
+	}
+
+	now := time.Now().UTC()
+	job.Status = JobCanceled
+	job.CompletedAt = &now
+	job.Error = "Job canceled."
+	if job.cancel != nil {
+		job.cancel()
 	}
 	return job.snapshot(), true
 }
@@ -137,8 +163,12 @@ func (manager *JobManager) Stats() JobStats {
 	return stats
 }
 
-func (manager *JobManager) run(jobID string) {
-	manager.slots <- struct{}{}
+func (manager *JobManager) run(ctx context.Context, jobID string) {
+	select {
+	case manager.slots <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
 	defer func() {
 		<-manager.slots
 	}()
@@ -150,12 +180,16 @@ func (manager *JobManager) run(jobID string) {
 		manager.mu.Unlock()
 		return
 	}
+	if job.Status == JobCanceled {
+		manager.mu.Unlock()
+		return
+	}
 	job.Status = JobRunning
 	job.StartedAt = &now
 	request := job.Request
 	manager.mu.Unlock()
 
-	response, err := manager.engine.ExecuteWithEvents(context.Background(), request, func(event runner.Event) {
+	response, err := manager.engine.ExecuteWithEvents(ctx, request, func(event runner.Event) {
 		manager.recordEvent(jobID, event)
 	})
 
@@ -165,6 +199,9 @@ func (manager *JobManager) run(jobID string) {
 
 	job, ok = manager.jobs[jobID]
 	if !ok {
+		return
+	}
+	if job.Status == JobCanceled {
 		return
 	}
 	job.CompletedAt = &completedAt
@@ -183,6 +220,9 @@ func (manager *JobManager) recordEvent(jobID string, event runner.Event) {
 
 	job, ok := manager.jobs[jobID]
 	if !ok {
+		return
+	}
+	if job.Status == JobCanceled {
 		return
 	}
 

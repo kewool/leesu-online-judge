@@ -90,6 +90,7 @@ services:
 
   domjudge-mariadb:
     image: mariadb:11.4
+    profiles: ["domjudge"]
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: domjudge
@@ -109,6 +110,7 @@ services:
 
   domjudge-domserver:
     image: local/domjudge/domserver:9.0.0-local
+    profiles: ["domjudge"]
     restart: unless-stopped
     hostname: domjudge-domserver
     depends_on:
@@ -131,6 +133,7 @@ services:
 
   domjudge-judgehost-0:
     <<: *domjudge-judgehost-base
+    profiles: ["domjudge"]
     hostname: judgedaemon-0
     environment:
       <<: *domjudge-judgehost-env
@@ -138,6 +141,7 @@ services:
 
   domjudge-judgehost-1:
     <<: *domjudge-judgehost-base
+    profiles: ["domjudge"]
     hostname: judgedaemon-1
     environment:
       <<: *domjudge-judgehost-env
@@ -145,6 +149,7 @@ services:
 
   domjudge-judgehost-2:
     <<: *domjudge-judgehost-base
+    profiles: ["domjudge"]
     hostname: judgedaemon-2
     environment:
       <<: *domjudge-judgehost-env
@@ -152,6 +157,7 @@ services:
 
   domjudge-judgehost-3:
     <<: *domjudge-judgehost-base
+    profiles: ["domjudge"]
     hostname: judgedaemon-3
     environment:
       <<: *domjudge-judgehost-env
@@ -162,15 +168,19 @@ services:
       context: infra/loj-fastrunner
     image: local/loj/fastrunner:dev
     restart: unless-stopped
-    profiles: ["fastrunner"]
     privileged: true
+    cgroup: host
     environment:
       FAST_RUNNER_LISTEN_ADDR: ":4020"
-      FAST_RUNNER_EXECUTION_ENABLED: "false"
+      FAST_RUNNER_EXECUTION_ENABLED: "true"
       FAST_RUNNER_MAX_PARALLEL_JOBS: 4
       FAST_RUNNER_MAX_QUEUE_SIZE: 64
       FAST_RUNNER_JOB_RETENTION_SECONDS: 3600
       FAST_RUNNER_CACHE_DIR: /var/lib/loj/testcase-cache
+      FAST_RUNNER_CACHE_MAX_MB: 8192
+      FAST_RUNNER_CACHE_MAX_AGE_SECONDS: 604800
+      FAST_RUNNER_CACHE_EVICT_MIN_AGE_SECONDS: 3600
+      FAST_RUNNER_CACHE_CLEANUP_INTERVAL_SECONDS: 300
       FAST_RUNNER_WORK_DIR: /run/loj-fastrunner
       FAST_RUNNER_CGROUP_ROOT: /sys/fs/cgroup/loj-fastrunner
       FAST_RUNNER_RUN_UID: 50000
@@ -183,10 +193,21 @@ services:
     ports:
       - "4020:4020"
     tmpfs:
-      - /run/loj-fastrunner:size=512m,rw,nosuid,nodev,uid=50000,gid=50000,mode=700
+      - /run/loj-fastrunner:size=512m,rw,exec,nosuid,nodev,uid=50000,gid=50000,mode=700
     volumes:
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
       - loj-fastrunner-cache:/var/lib/loj/testcase-cache
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4020/healthz', timeout=2).read()",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   api:
     build:
@@ -221,15 +242,7 @@ services:
         condition: service_healthy
       minio:
         condition: service_started
-      domjudge-domserver:
-        condition: service_healthy
-      domjudge-judgehost-0:
-        condition: service_started
-      domjudge-judgehost-1:
-        condition: service_started
-      domjudge-judgehost-2:
-        condition: service_started
-      domjudge-judgehost-3:
+      loj-fastrunner:
         condition: service_started
     env_file:
       - services/orchestrator/.env

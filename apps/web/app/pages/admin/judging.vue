@@ -348,19 +348,23 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
 
-                <div
-                  class="grid gap-2 text-sm text-muted-foreground md:grid-cols-2"
-                >
-                  <div>
+                <div class="space-y-1 text-sm text-muted-foreground">
+                  <div class="whitespace-nowrap">
                     {{ text("종료 시각", "Finished at") }}:
-                    {{
-                      item.finishedAt ? formatDateTime(item.finishedAt) : "-"
-                    }}
+                    {{ item.finishedAt ? formatDateTime(item.finishedAt) : "-" }}
                   </div>
-                  <div>
-                    {{ text("점수", "Score") }}: {{ item.score }} ·
-                    {{ text("실행 시간", "Runtime") }}:
-                    {{ formatRuntimeMs(item.runtimeMs) }}
+                  <div class="flex flex-wrap gap-x-4 gap-y-1">
+                    <span class="whitespace-nowrap">
+                      {{ text("점수", "Score") }}: {{ item.score }}
+                    </span>
+                    <span class="whitespace-nowrap">
+                      {{ text("실행 시간", "Runtime") }}:
+                      {{ formatRuntimeMs(item.runtimeMs) }}
+                    </span>
+                    <span class="whitespace-nowrap">
+                      {{ text("메모리", "Memory") }}:
+                      {{ formatMemoryKb(item.memoryKb) }}
+                    </span>
                   </div>
                 </div>
               </div>

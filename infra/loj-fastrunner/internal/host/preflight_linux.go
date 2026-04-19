@@ -69,13 +69,11 @@ func checkCgroupRoot(report *PreflightReport, cfg config.Config) {
 		return
 	}
 
-	testFile, err := os.CreateTemp(cfg.CgroupRoot, ".write-test-")
+	testPath, err := os.MkdirTemp(cfg.CgroupRoot, ".write-test-")
 	if err != nil {
 		report.add("cgroup_root", CheckFailed, fmt.Sprintf("%s is not writable: %v", cfg.CgroupRoot, err))
 		return
 	}
-	testPath := testFile.Name()
-	_ = testFile.Close()
 	_ = os.Remove(testPath)
 
 	report.add("cgroup_root", CheckOK, cfg.CgroupRoot)

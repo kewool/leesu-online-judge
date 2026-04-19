@@ -25,6 +25,7 @@ import {
   SubmissionAutomationReviewStatus,
   ProblemVisibility,
   Prisma,
+  RejudgeTaskStatus,
   SubmissionAutomationRiskLevel,
   SubmissionStatus,
   SubmissionVerdict,
@@ -713,22 +714,42 @@ export class SubmissionsService {
       },
     });
 
-    const response = await fetch(
-      `${apiConfig.urls.orchestrator}/internal/rejudge/${task.id}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-internal-token': apiConfig.internalServiceToken,
+    let dispatch: unknown = null;
+    try {
+      const response = await fetch(
+        `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/rejudge/${task.id}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-internal-token': apiConfig.internalServiceToken,
+          },
         },
-      },
-    );
+      );
 
-    if (!response.ok) {
+      if (!response.ok) {
+        await this.prisma.rejudgeTask.update({
+          where: { id: task.id },
+          data: { status: RejudgeTaskStatus.FAILED, finishedAt: new Date() },
+        });
+        throw new BadGatewayException('Failed to dispatch rejudge task.');
+      }
+      dispatch = await response.json().catch(() => null);
+    } catch (error) {
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
+      await this.prisma.rejudgeTask.update({
+        where: { id: task.id },
+        data: { status: RejudgeTaskStatus.FAILED, finishedAt: new Date() },
+      });
       throw new BadGatewayException('Failed to dispatch rejudge task.');
     }
 
-    return { task };
+    const updatedTask = await this.prisma.rejudgeTask.findUnique({
+      where: { id: task.id },
+    });
+    return { task: updatedTask ?? task, dispatch };
   }
 
   private async ensureCaptchaIfNeeded(

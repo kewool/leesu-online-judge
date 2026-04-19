@@ -50,6 +50,20 @@ export class StorageService {
     return JSON.parse(await this.getProblemText(key)) as T;
   }
 
+  async getProblemDownloadUrl(
+    key: string,
+    expiresInSeconds = 3600,
+  ): Promise<string> {
+    return getSignedUrl(
+      this.client,
+      new GetObjectCommand({
+        Bucket: orchestratorConfig.s3.problemsBucket,
+        Key: key,
+      }),
+      { expiresIn: expiresInSeconds },
+    );
+  }
+
   async getSubmissionText(key: string): Promise<string> {
     const response = await this.client.send(
       new GetObjectCommand({

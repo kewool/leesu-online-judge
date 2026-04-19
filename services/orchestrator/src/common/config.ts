@@ -1,26 +1,26 @@
 import { z } from 'zod';
 
-const booleanFromEnv = z
-  .union([z.boolean(), z.string()])
-  .transform((value) => {
-    if (typeof value === 'boolean') {
-      return value;
-    }
+const booleanFromEnv = z.union([z.boolean(), z.string()]).transform((value) => {
+  if (typeof value === 'boolean') {
+    return value;
+  }
 
-    const normalized = value.trim().toLowerCase();
-    if (['true', '1', 'yes', 'on'].includes(normalized)) {
-      return true;
-    }
-    if (['false', '0', 'no', 'off'].includes(normalized)) {
-      return false;
-    }
+  const normalized = value.trim().toLowerCase();
+  if (['true', '1', 'yes', 'on'].includes(normalized)) {
+    return true;
+  }
+  if (['false', '0', 'no', 'off'].includes(normalized)) {
+    return false;
+  }
 
-    throw new Error(`Invalid boolean value: ${value}`);
-  });
+  throw new Error(`Invalid boolean value: ${value}`);
+});
 
 const envSchema = z
   .object({
-    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    NODE_ENV: z
+      .enum(['development', 'test', 'production'])
+      .default('development'),
     PORT: z.coerce.number().default(4010),
     INTERNAL_SERVICE_TOKEN: z.string().min(16),
     MAIN_DATABASE_URL: z.string().min(1),
@@ -34,7 +34,9 @@ const envSchema = z
     S3_BUCKET_PROBLEMS: z.string().min(1),
     S3_BUCKET_SUBMISSIONS: z.string().min(1),
     S3_FORCE_PATH_STYLE: booleanFromEnv.default(false),
-    JUDGE_BACKEND: z.enum(['judge0', 'domjudge']).default('judge0'),
+    JUDGE_BACKEND: z
+      .enum(['judge0', 'domjudge', 'fast-runner'])
+      .default('judge0'),
     JUDGE0_BASE_URL: z.string().url().optional(),
     JUDGE0_AUTH_TOKEN: z.string().optional(),
     JUDGE0_ENABLE_BASE64: booleanFromEnv.default(true),
@@ -61,6 +63,13 @@ const envSchema = z
     DOMJUDGE_USER_ID: z.string().min(1).optional(),
     DOMJUDGE_PROBLEM_ID_TEMPLATE: z.string().min(1).default('p{number}'),
     DOMJUDGE_DATABASE_URL: z.string().min(1).optional(),
+    FAST_RUNNER_URL: z.string().url().optional(),
+    FAST_RUNNER_SHADOW_MODE: booleanFromEnv.default(false),
+    FAST_RUNNER_DEFAULT_CHECKER_POLICY: z
+      .string()
+      .min(1)
+      .default('loj-default-v1'),
+    FAST_RUNNER_REQUEST_TIMEOUT_MS: z.coerce.number().default(300000),
     DEFAULT_TIME_LIMIT_MS: z.coerce.number().default(2000),
     DEFAULT_MEMORY_LIMIT_KB: z.coerce.number().default(262144),
     SUBMISSION_POLL_INTERVAL_MS: z.coerce.number().default(500),
@@ -106,6 +115,23 @@ const envSchema = z
           });
         }
       }
+    }
+
+    if (value.FAST_RUNNER_SHADOW_MODE && !value.FAST_RUNNER_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          'FAST_RUNNER_URL is required when FAST_RUNNER_SHADOW_MODE=true.',
+        path: ['FAST_RUNNER_URL'],
+      });
+    }
+
+    if (value.JUDGE_BACKEND === 'fast-runner' && !value.FAST_RUNNER_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'FAST_RUNNER_URL is required when JUDGE_BACKEND=fast-runner.',
+        path: ['FAST_RUNNER_URL'],
+      });
     }
   });
 
@@ -162,6 +188,12 @@ export const orchestratorConfig = {
     userId: parsed.DOMJUDGE_USER_ID ?? null,
     problemIdTemplate: parsed.DOMJUDGE_PROBLEM_ID_TEMPLATE,
     databaseUrl: parsed.DOMJUDGE_DATABASE_URL ?? null,
+  },
+  fastRunner: {
+    url: parsed.FAST_RUNNER_URL ?? null,
+    shadowMode: parsed.FAST_RUNNER_SHADOW_MODE,
+    defaultCheckerPolicy: parsed.FAST_RUNNER_DEFAULT_CHECKER_POLICY,
+    requestTimeoutMs: parsed.FAST_RUNNER_REQUEST_TIMEOUT_MS,
   },
   defaults: {
     timeLimitMs: parsed.DEFAULT_TIME_LIMIT_MS,

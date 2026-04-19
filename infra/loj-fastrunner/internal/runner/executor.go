@@ -31,6 +31,7 @@ type ExecResult struct {
 	WallTimeExceeded bool
 	MemoryExceeded   bool
 	OutputExceeded   bool
+	Canceled         bool
 }
 
 type executor interface {

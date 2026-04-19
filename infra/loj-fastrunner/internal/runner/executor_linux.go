@@ -112,7 +112,7 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	cpuTicker := time.NewTicker(5 * time.Millisecond)
 	defer cpuTicker.Stop()
 
-	waitErr := waitWithLimits(waitDone, wallTimer.C, cpuTicker.C, cg, spec.CPUTimeLimitMs, kill, &result)
+	waitErr := waitWithLimits(ctx, waitDone, wallTimer.C, cpuTicker.C, cg, spec.CPUTimeLimitMs, kill, &result)
 	stdout := <-stdoutDone
 	stderr := <-stderrDone
 	result.Stdout = stdout.Value
@@ -135,6 +135,10 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	}
 	if exceeded, err := cg.MemoryExceeded(); err == nil && exceeded {
 		result.MemoryExceeded = true
+	}
+
+	if result.Canceled {
+		return result, context.Canceled
 	}
 
 	if waitErr != nil {
@@ -162,16 +166,21 @@ func wrapWithPrlimit(spec ExecSpec) []string {
 	args := []string{
 		"prlimit",
 		"--fsize=" + strconv.FormatInt(fileSizeLimitBytes, 10),
-		"--nofile=64",
+		"--nofile=1024",
 		"--cpu=" + strconv.FormatInt(cpuLimitSeconds, 10),
 		"--",
 	}
 	return append(args, spec.Command...)
 }
 
-func waitWithLimits(waitDone <-chan error, wallTimeout <-chan time.Time, cpuTicks <-chan time.Time, cg *linuxCgroup, cpuLimitMs int64, kill func(), result *ExecResult) error {
+func waitWithLimits(ctx context.Context, waitDone <-chan error, wallTimeout <-chan time.Time, cpuTicks <-chan time.Time, cg *linuxCgroup, cpuLimitMs int64, kill func(), result *ExecResult) error {
+	ctxDone := ctx.Done()
 	for {
 		select {
+		case <-ctxDone:
+			result.Canceled = true
+			kill()
+			ctxDone = nil
 		case err := <-waitDone:
 			return err
 		case <-wallTimeout:

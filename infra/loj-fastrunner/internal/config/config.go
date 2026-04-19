@@ -8,39 +8,47 @@ import (
 )
 
 type Config struct {
-	ListenAddr          string `json:"listenAddr"`
-	ExecutionEnabled    bool   `json:"executionEnabled"`
-	MaxParallelJobs     int    `json:"maxParallelJobs"`
-	MaxQueueSize        int    `json:"maxQueueSize"`
-	JobRetentionSeconds int    `json:"jobRetentionSeconds"`
-	CacheDir            string `json:"cacheDir"`
-	WorkDir             string `json:"workDir"`
-	CgroupRoot          string `json:"cgroupRoot"`
-	RunUID              uint32 `json:"runUid"`
-	RunGID              uint32 `json:"runGid"`
-	MinFreeDiskMB       int    `json:"minFreeDiskMb"`
-	NetworkDisabled     bool   `json:"networkDisabled"`
-	RequireCgroupV2     bool   `json:"requireCgroupV2"`
-	RequireTmpfsWorkdir bool   `json:"requireTmpfsWorkdir"`
-	CPUAffinity         []int  `json:"cpuAffinity"`
+	ListenAddr           string `json:"listenAddr"`
+	ExecutionEnabled     bool   `json:"executionEnabled"`
+	MaxParallelJobs      int    `json:"maxParallelJobs"`
+	MaxQueueSize         int    `json:"maxQueueSize"`
+	JobRetentionSeconds  int    `json:"jobRetentionSeconds"`
+	CacheDir             string `json:"cacheDir"`
+	CacheMaxMB           int    `json:"cacheMaxMb"`
+	CacheMaxAgeSeconds   int    `json:"cacheMaxAgeSeconds"`
+	CacheEvictMinAgeSec  int    `json:"cacheEvictMinAgeSeconds"`
+	CacheCleanupEverySec int    `json:"cacheCleanupIntervalSeconds"`
+	WorkDir              string `json:"workDir"`
+	CgroupRoot           string `json:"cgroupRoot"`
+	RunUID               uint32 `json:"runUid"`
+	RunGID               uint32 `json:"runGid"`
+	MinFreeDiskMB        int    `json:"minFreeDiskMb"`
+	NetworkDisabled      bool   `json:"networkDisabled"`
+	RequireCgroupV2      bool   `json:"requireCgroupV2"`
+	RequireTmpfsWorkdir  bool   `json:"requireTmpfsWorkdir"`
+	CPUAffinity          []int  `json:"cpuAffinity"`
 }
 
 func Load() (Config, error) {
 	cfg := Config{
-		ListenAddr:          envString("FAST_RUNNER_LISTEN_ADDR", ":4020"),
-		ExecutionEnabled:    envBool("FAST_RUNNER_EXECUTION_ENABLED", false),
-		MaxParallelJobs:     envInt("FAST_RUNNER_MAX_PARALLEL_JOBS", 1),
-		MaxQueueSize:        envInt("FAST_RUNNER_MAX_QUEUE_SIZE", 64),
-		JobRetentionSeconds: envInt("FAST_RUNNER_JOB_RETENTION_SECONDS", 3600),
-		CacheDir:            envString("FAST_RUNNER_CACHE_DIR", "/var/lib/loj/testcase-cache"),
-		WorkDir:             envString("FAST_RUNNER_WORK_DIR", "/run/loj-fastrunner"),
-		CgroupRoot:          envString("FAST_RUNNER_CGROUP_ROOT", "/sys/fs/cgroup/loj-fastrunner"),
-		RunUID:              uint32(envInt("FAST_RUNNER_RUN_UID", 50000)),
-		RunGID:              uint32(envInt("FAST_RUNNER_RUN_GID", 50000)),
-		MinFreeDiskMB:       envInt("FAST_RUNNER_MIN_FREE_DISK_MB", 4096),
-		NetworkDisabled:     envBool("FAST_RUNNER_NETWORK_DISABLED", true),
-		RequireCgroupV2:     envBool("FAST_RUNNER_REQUIRE_CGROUP_V2", true),
-		RequireTmpfsWorkdir: envBool("FAST_RUNNER_REQUIRE_TMPFS_WORKDIR", true),
+		ListenAddr:           envString("FAST_RUNNER_LISTEN_ADDR", ":4020"),
+		ExecutionEnabled:     envBool("FAST_RUNNER_EXECUTION_ENABLED", false),
+		MaxParallelJobs:      envInt("FAST_RUNNER_MAX_PARALLEL_JOBS", 1),
+		MaxQueueSize:         envInt("FAST_RUNNER_MAX_QUEUE_SIZE", 64),
+		JobRetentionSeconds:  envInt("FAST_RUNNER_JOB_RETENTION_SECONDS", 3600),
+		CacheDir:             envString("FAST_RUNNER_CACHE_DIR", "/var/lib/loj/testcase-cache"),
+		CacheMaxMB:           envInt("FAST_RUNNER_CACHE_MAX_MB", 8192),
+		CacheMaxAgeSeconds:   envInt("FAST_RUNNER_CACHE_MAX_AGE_SECONDS", 7*24*60*60),
+		CacheEvictMinAgeSec:  envInt("FAST_RUNNER_CACHE_EVICT_MIN_AGE_SECONDS", 60*60),
+		CacheCleanupEverySec: envInt("FAST_RUNNER_CACHE_CLEANUP_INTERVAL_SECONDS", 5*60),
+		WorkDir:              envString("FAST_RUNNER_WORK_DIR", "/run/loj-fastrunner"),
+		CgroupRoot:           envString("FAST_RUNNER_CGROUP_ROOT", "/sys/fs/cgroup/loj-fastrunner"),
+		RunUID:               uint32(envInt("FAST_RUNNER_RUN_UID", 50000)),
+		RunGID:               uint32(envInt("FAST_RUNNER_RUN_GID", 50000)),
+		MinFreeDiskMB:        envInt("FAST_RUNNER_MIN_FREE_DISK_MB", 4096),
+		NetworkDisabled:      envBool("FAST_RUNNER_NETWORK_DISABLED", true),
+		RequireCgroupV2:      envBool("FAST_RUNNER_REQUIRE_CGROUP_V2", true),
+		RequireTmpfsWorkdir:  envBool("FAST_RUNNER_REQUIRE_TMPFS_WORKDIR", true),
 	}
 
 	cpuAffinity, err := envCPUList("FAST_RUNNER_CPU_AFFINITY")
@@ -60,6 +68,18 @@ func Load() (Config, error) {
 	}
 	if cfg.MinFreeDiskMB < 0 {
 		return Config{}, fmt.Errorf("FAST_RUNNER_MIN_FREE_DISK_MB must be >= 0")
+	}
+	if cfg.CacheMaxMB < 0 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_CACHE_MAX_MB must be >= 0")
+	}
+	if cfg.CacheMaxAgeSeconds < 0 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_CACHE_MAX_AGE_SECONDS must be >= 0")
+	}
+	if cfg.CacheEvictMinAgeSec < 0 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_CACHE_EVICT_MIN_AGE_SECONDS must be >= 0")
+	}
+	if cfg.CacheCleanupEverySec < 60 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_CACHE_CLEANUP_INTERVAL_SECONDS must be >= 60")
 	}
 	if strings.TrimSpace(cfg.CacheDir) == "" {
 		return Config{}, fmt.Errorf("FAST_RUNNER_CACHE_DIR is required")

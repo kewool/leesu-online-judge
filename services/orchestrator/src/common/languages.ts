@@ -1,0 +1,27 @@
+export const FAST_RUNNER_SUPPORTED_LANGUAGE_KEYS = [
+  'c',
+  'cpp17',
+  'csharp',
+  'go',
+  'java17',
+  'javascript',
+  'kotlin',
+  'php',
+  'pypy3',
+  'python3',
+  'ruby',
+  'rust',
+  'swift',
+  'typescript',
+] as const;
+
+export type FastRunnerSupportedLanguageKey =
+  (typeof FAST_RUNNER_SUPPORTED_LANGUAGE_KEYS)[number];
+
+export function isFastRunnerSupportedLanguageKey(
+  languageKey: string,
+): languageKey is FastRunnerSupportedLanguageKey {
+  return FAST_RUNNER_SUPPORTED_LANGUAGE_KEYS.includes(
+    languageKey as FastRunnerSupportedLanguageKey,
+  );
+}

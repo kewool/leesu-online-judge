@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -32,7 +33,10 @@ func NewServer(cfg config.Config, version string) *Server {
 	server.mux.HandleFunc("GET /v1/capacity", server.handleCapacity)
 	server.mux.HandleFunc("POST /v1/jobs", server.handleSubmitJob)
 	server.mux.HandleFunc("GET /v1/jobs/", server.handleGetJob)
+	server.mux.HandleFunc("DELETE /v1/jobs/", server.handleCancelJob)
+	server.mux.HandleFunc("POST /v1/jobs/", server.handleCancelJob)
 	server.mux.HandleFunc("POST /v1/jobs:run", server.handleRunJob)
+	runner.StartCacheCleanupLoop(context.Background(), cfg)
 
 	return server
 }
@@ -93,11 +97,36 @@ func (server *Server) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
 
 func (server *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 	jobID := strings.TrimPrefix(r.URL.Path, "/v1/jobs/")
+	if strings.Contains(jobID, ":") {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job_not_found"})
+		return
+	}
 	if strings.TrimSpace(jobID) == "" {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job_not_found"})
 		return
 	}
 	snapshot, ok := server.jobs.Get(jobID)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job_not_found"})
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (server *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	jobID := strings.TrimPrefix(r.URL.Path, "/v1/jobs/")
+	if strings.HasSuffix(jobID, ":cancel") {
+		jobID = strings.TrimSuffix(jobID, ":cancel")
+	} else if r.Method != http.MethodDelete {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job_not_found"})
+		return
+	}
+	if strings.TrimSpace(jobID) == "" {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job_not_found"})
+		return
+	}
+
+	snapshot, ok := server.jobs.Cancel(jobID)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "job_not_found"})
 		return

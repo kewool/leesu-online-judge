@@ -30,6 +30,7 @@ import {
   ProblemVerificationStatus,
   ProblemVisibility,
   Prisma,
+  RejudgeTaskStatus,
   SubmissionKind,
   SubmissionVerdict,
   UserRole,
@@ -2487,6 +2488,65 @@ export class ProblemsService {
     }
   }
 
+  async rejudge(number: number, user: AuthenticatedUser | undefined) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+    if (user.role !== UserRole.ADMIN && user.role !== UserRole.MODERATOR) {
+      throw new ForbiddenException('Admin or moderator permission is required.');
+    }
+
+    const problem = await this.prisma.problem.findFirst({
+      where: { number, deletedAt: null },
+      select: { id: true, number: true },
+    });
+    if (!problem) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    const task = await this.prisma.rejudgeTask.create({
+      data: {
+        createdById: user.sub,
+        problemId: problem.id,
+        reason: `Manual problem rejudge requested for problem ${problem.number}.`,
+      },
+    });
+
+    try {
+      const response = await fetch(
+        `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/rejudge/${task.id}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-internal-token': apiConfig.internalServiceToken,
+          },
+        },
+      );
+      if (!response.ok) {
+        await this.prisma.rejudgeTask.update({
+          where: { id: task.id },
+          data: { status: RejudgeTaskStatus.FAILED, finishedAt: new Date() },
+        });
+        throw new BadGatewayException('Failed to dispatch rejudge task.');
+      }
+      const dispatch = (await response.json().catch(() => null)) as unknown;
+      const updatedTask = await this.prisma.rejudgeTask.findUnique({
+        where: { id: task.id },
+      });
+      return { task: updatedTask ?? task, dispatch };
+    } catch (error) {
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
+      await this.prisma.rejudgeTask.update({
+        where: { id: task.id },
+        data: { status: RejudgeTaskStatus.FAILED, finishedAt: new Date() },
+      });
+      throw new BadGatewayException('Failed to dispatch rejudge task.');
+    }
+  }
+
   private async getAccessibleProblem(
     problemNumber: number,
     user?: AuthenticatedUser,
@@ -2754,6 +2814,15 @@ export class ProblemsController {
       user,
       dto,
     );
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
+  @Post('admin/problems/:number/rejudge')
+  async rejudge(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.rejudge(parseProblemNumber(numberParam), user);
   }
 
   @Get('problems/:number/note')

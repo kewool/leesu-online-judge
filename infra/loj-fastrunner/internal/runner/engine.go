@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,7 +56,11 @@ func (engine *Engine) ExecuteWithEvents(ctx context.Context, request JobRequest,
 		jobID = fmt.Sprintf("job-%d", time.Now().UnixNano())
 	}
 
-	buildDir := filepath.Join(engine.cfg.WorkDir, "build", jobID)
+	buildRoot := filepath.Join(engine.cfg.WorkDir, "build")
+	if err := ensureOwnedDir(buildRoot, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
+		return systemError(engine.version, err), nil
+	}
+	buildDir := filepath.Join(buildRoot, jobID)
 	if err := recreateDir(buildDir, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
 		return systemError(engine.version, err), nil
 	}
@@ -85,6 +90,9 @@ func (engine *Engine) ExecuteWithEvents(ctx context.Context, request JobRequest,
 		ProcessLimit:   profile.CompileProcessLimit,
 	})
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return systemError(engine.version, err), err
+		}
 		return systemError(engine.version, fmt.Errorf("compile execution: %w", err)), nil
 	}
 	if compileResult.CPUTimeExceeded || compileResult.WallTimeExceeded {
@@ -100,8 +108,8 @@ func (engine *Engine) ExecuteWithEvents(ctx context.Context, request JobRequest,
 		return compilationError(engine.version, "Compilation failed.", compileResult.Stderr), nil
 	}
 
-	executablePath := filepath.Join(buildDir, profile.ExecutableFilename)
-	if _, err := os.Stat(executablePath); err != nil {
+	requiredArtifactPath := filepath.Join(buildDir, profile.ExecutableFilename)
+	if _, err := os.Stat(requiredArtifactPath); err != nil {
 		return systemError(engine.version, fmt.Errorf("compiled executable missing: %w", err)), nil
 	}
 
@@ -118,7 +126,7 @@ func (engine *Engine) ExecuteWithEvents(ctx context.Context, request JobRequest,
 
 	for _, testcase := range cases {
 		emit(onEvent, Event{Type: EventCaseStarted, CaseIndex: testcase.Index})
-		caseResult := engine.executeCase(ctx, jobID, profile, executablePath, testcase, request.Limits)
+		caseResult := engine.executeCase(ctx, jobID, profile, buildDir, testcase, request.Limits)
 		emit(onEvent, Event{Type: EventCaseFinished, CaseIndex: testcase.Index, Result: &caseResult})
 		response.Cases = append(response.Cases, caseResult)
 		if caseResult.RuntimeMs > response.RuntimeMs {
@@ -142,7 +150,7 @@ func emit(handler EventHandler, event Event) {
 	}
 }
 
-func (engine *Engine) executeCase(ctx context.Context, jobID string, profile LanguageProfile, executablePath string, testcase CaseSpec, limits Limits) CaseResult {
+func (engine *Engine) executeCase(ctx context.Context, jobID string, profile LanguageProfile, buildDir string, testcase CaseSpec, limits Limits) CaseResult {
 	inputPath, err := engine.assets.ensureCached(ctx, assetRef{
 		Key:           testcase.InputKey,
 		DownloadURL:   testcase.InputDownloadURL,
@@ -168,14 +176,21 @@ func (engine *Engine) executeCase(ctx context.Context, jobID string, profile Lan
 		return infrastructureCaseResult(testcase.Index, fmt.Errorf("read expected output: %w", err))
 	}
 
-	runDir := filepath.Join(engine.cfg.WorkDir, "run", jobID, fmt.Sprintf("%06d", testcase.Index))
+	runRoot := filepath.Join(engine.cfg.WorkDir, "run")
+	if err := ensureOwnedDir(runRoot, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
+		return infrastructureCaseResult(testcase.Index, err)
+	}
+	jobRunRoot := filepath.Join(runRoot, jobID)
+	if err := ensureOwnedDir(jobRunRoot, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
+		return infrastructureCaseResult(testcase.Index, err)
+	}
+	runDir := filepath.Join(jobRunRoot, fmt.Sprintf("%06d", testcase.Index))
 	if err := recreateDir(runDir, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
 		return infrastructureCaseResult(testcase.Index, err)
 	}
 	defer os.RemoveAll(runDir)
 
-	runExecutablePath := filepath.Join(runDir, profile.ExecutableFilename)
-	if err := copyExecutable(executablePath, runExecutablePath, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
+	if err := copyRunArtifacts(buildDir, runDir, profile.ArtifactGlobs(), engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
 		return infrastructureCaseResult(testcase.Index, err)
 	}
 
@@ -200,6 +215,9 @@ func (engine *Engine) executeCase(ctx context.Context, jobID string, profile Lan
 		ProcessLimit:   profile.RunProcessLimit,
 	})
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return infrastructureCaseResult(testcase.Index, err)
+		}
 		return infrastructureCaseResult(testcase.Index, err)
 	}
 
@@ -236,6 +254,16 @@ func (engine *Engine) executeCase(ctx context.Context, jobID string, profile Lan
 	return caseResult
 }
 
+func ensureOwnedDir(path string, uid uint32, gid uint32) error {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chown(path, int(uid), int(gid)); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o700)
+}
+
 func recreateDir(path string, uid uint32, gid uint32) error {
 	if err := os.RemoveAll(path); err != nil {
 		return err
@@ -244,6 +272,42 @@ func recreateDir(path string, uid uint32, gid uint32) error {
 		return err
 	}
 	return os.Chown(path, int(uid), int(gid))
+}
+
+func copyRunArtifacts(buildDir string, runDir string, patterns []string, uid uint32, gid uint32) error {
+	copied := make(map[string]struct{})
+
+	for _, pattern := range patterns {
+		matches, err := filepath.Glob(filepath.Join(buildDir, pattern))
+		if err != nil {
+			return fmt.Errorf("invalid artifact pattern %q: %w", pattern, err)
+		}
+
+		for _, sourcePath := range matches {
+			info, err := os.Stat(sourcePath)
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+
+			destPath := filepath.Join(runDir, filepath.Base(sourcePath))
+			if _, ok := copied[destPath]; ok {
+				continue
+			}
+			if err := copyExecutable(sourcePath, destPath, uid, gid); err != nil {
+				return err
+			}
+			copied[destPath] = struct{}{}
+		}
+	}
+
+	if len(copied) == 0 {
+		return fmt.Errorf("no runnable artifacts matched %s", strings.Join(patterns, ", "))
+	}
+
+	return nil
 }
 
 func copyExecutable(sourcePath string, destPath string, uid uint32, gid uint32) error {
@@ -275,6 +339,7 @@ func systemError(version string, err error) JobResponse {
 		RunnerVersion: version,
 		Verdict:       "SYSTEM_ERROR",
 		Message:       err.Error(),
+		Cases:         []CaseResult{},
 	}
 }
 
@@ -284,6 +349,7 @@ func compilationError(version string, message string, compileOutput string) JobR
 		Verdict:       "COMPILATION_ERROR",
 		Message:       message,
 		CompileOutput: truncateString(compileOutput, 65536),
+		Cases:         []CaseResult{},
 	}
 }
 

@@ -12,6 +12,7 @@ import {
   Prisma,
   ProblemJudgeDataStatus,
   ProblemVerificationStatus,
+  RejudgeTaskStatus,
   SubmissionStatus,
   SubmissionKind,
   SubmissionVerdict,
@@ -42,8 +43,16 @@ import {
   DomjudgeMetadataClient,
   type DomjudgeRunResourceUsage,
 } from '../common/domjudge-metadata.client';
+import {
+  FastRunnerClient,
+  FastRunnerHttpError,
+  type FastRunnerJobRequest,
+  type FastRunnerJobResponse,
+  type FastRunnerJobSnapshot,
+} from '../common/fast-runner.client';
 import { Judge0Client, Judge0HttpError } from '../common/judge0.client';
 import { JudgePrismaService } from '../common/judge-prisma.service';
+import { isFastRunnerSupportedLanguageKey } from '../common/languages';
 import { MainPrismaService } from '../common/main-prisma.service';
 import { OrchestratorRedisService } from '../common/redis.service';
 import { StorageService } from '../common/storage.service';
@@ -69,6 +78,11 @@ const PROGRAM_COMPILE_ARTIFACT_PREFIX = 'judge-artifacts';
 const PROGRAM_COMPILE_ARTIFACT_URL_TTL_SECONDS = 3600;
 const PROGRAM_RUN_MANY_RESULTS_VERSION = 'run-many-v1';
 const SUBMISSION_PROCESSING_LOCK_TTL_MS = 6 * 60 * 60 * 1000;
+const FAST_RUNNER_SHADOW_CASE_FETCH_CHUNK_SIZE = 16;
+const FAST_RUNNER_SHADOW_POLL_INTERVAL_MS = 250;
+const FAST_RUNNER_ASSET_URL_TTL_SECONDS = 3600;
+const SUBMISSION_JOB_ATTEMPTS = 3;
+const SUBMISSION_JOB_BACKOFF_MS = 2000;
 const RUN_ONLY_SOURCE_PLACEHOLDER = '// compile artifact reuse';
 const COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS = new Set([
   'c',
@@ -192,6 +206,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     private readonly storage: StorageService,
     private readonly domjudge: DomjudgeClient,
     private readonly domjudgeMetadata: DomjudgeMetadataClient,
+    private readonly fastRunner: FastRunnerClient,
     private readonly judge0: Judge0Client,
   ) {}
 
@@ -242,7 +257,12 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         rejudgeTaskId,
       },
       {
-        jobId: buildSubmissionQueueJobId(submissionId),
+        jobId: buildSubmissionQueueJobId(submissionId, rejudgeTaskId),
+        attempts: SUBMISSION_JOB_ATTEMPTS,
+        backoff: {
+          type: 'exponential',
+          delay: SUBMISSION_JOB_BACKOFF_MS,
+        },
         removeOnComplete: true,
         removeOnFail: true,
       },
@@ -260,35 +280,73 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException('Rejudge task does not exist.');
     }
 
-    const submissions = task.submissionId
-      ? await this.mainPrisma.submission.findMany({
-          where: { id: task.submissionId },
-          select: { id: true },
-        })
-      : await this.mainPrisma.submission.findMany({
-          where: task.problemId ? { problemId: task.problemId } : undefined,
-          select: { id: true },
-        });
-
-    await this.mainPrisma.rejudgeTask.update({
-      where: { id: task.id },
-      data: {
-        status: 'RUNNING',
-        startedAt: new Date(),
-      },
+    const submissionWhere = buildRejudgeSubmissionWhere(task);
+    const submissions = await this.mainPrisma.submission.findMany({
+      where: submissionWhere,
+      select: { id: true },
     });
 
-    for (const submission of submissions) {
-      await this.enqueueSubmission(submission.id, task.id);
+    if (submissions.length === 0) {
+      await this.mainPrisma.rejudgeTask.update({
+        where: { id: task.id },
+        data: {
+          status: RejudgeTaskStatus.COMPLETED,
+          startedAt: new Date(),
+          finishedAt: new Date(),
+        },
+      });
+
+      return {
+        queued: 0,
+        taskId,
+      };
     }
 
-    await this.mainPrisma.rejudgeTask.update({
-      where: { id: task.id },
-      data: {
-        status: 'COMPLETED',
-        finishedAt: new Date(),
-      },
+    await this.mainPrisma.$transaction(async (tx) => {
+      await tx.rejudgeTask.update({
+        where: { id: task.id },
+        data: {
+          status: RejudgeTaskStatus.RUNNING,
+          startedAt: new Date(),
+          finishedAt: null,
+        },
+      });
+      await tx.submission.updateMany({
+        where: {
+          id: {
+            in: submissions.map((submission) => submission.id),
+          },
+        },
+        data: {
+          status: SubmissionStatus.QUEUED,
+          verdict: SubmissionVerdict.PENDING,
+          cacheHit: false,
+          score: 0,
+          runtimeMs: null,
+          memoryKb: null,
+          compilerOutput: null,
+          stdoutPreview: null,
+          stderrPreview: null,
+          startedAt: null,
+          finishedAt: null,
+        },
+      });
     });
+
+    try {
+      for (const submission of submissions) {
+        await this.enqueueSubmission(submission.id, task.id);
+      }
+    } catch (error) {
+      await this.mainPrisma.rejudgeTask.update({
+        where: { id: task.id },
+        data: {
+          status: RejudgeTaskStatus.FAILED,
+          finishedAt: new Date(),
+        },
+      });
+      throw error;
+    }
 
     return {
       queued: submissions.length,
@@ -622,6 +680,16 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         `Skipping duplicate submission judge job for ${job.data.submissionId}.`,
       );
       await this.updateQueueMetrics();
+      if (job.data.rejudgeTaskId) {
+        const error = new Error(
+          `Submission ${job.data.submissionId} is already being judged.`,
+        );
+        if (!hasRemainingAttempts(job)) {
+          await this.markSubmissionAsSystemError(job.data.submissionId, error);
+          await this.syncRejudgeTaskStatus(job.data.rejudgeTaskId);
+        }
+        throw error;
+      }
       return;
     }
 
@@ -711,14 +779,21 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       });
 
       try {
+        const activeBackend = orchestratorConfig.judgeBackend;
         const finalizedCases =
-          orchestratorConfig.judgeBackend === 'domjudge'
-            ? await this.runDomjudgeSubmission(
+          activeBackend === 'fast-runner'
+            ? await this.runFastRunnerSubmission(
                 submission,
                 manifest,
                 judgeBatch.id,
               )
-            : await this.runCases(submission, manifest, judgeBatch.id);
+            : activeBackend === 'domjudge'
+              ? await this.runDomjudgeSubmission(
+                  submission,
+                  manifest,
+                  judgeBatch.id,
+                )
+              : await this.runCases(submission, manifest, judgeBatch.id);
         await this.finalizeSubmission(
           submission,
           judgeBatch.id,
@@ -730,7 +805,11 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             state: JudgeBatchState.COMPLETED,
           },
         });
+        if (activeBackend !== 'fast-runner') {
+          this.launchFastRunnerShadow(submission, manifest, finalizedCases);
+        }
       } catch (error) {
+        const willRetry = hasRemainingAttempts(job);
         await this.judgePrisma.judgeBatch.update({
           where: { id: judgeBatch.id },
           data: {
@@ -739,26 +818,47 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
               error instanceof Error ? error.message : 'Unknown judge failure',
           },
         });
-        await this.mainPrisma.submission.update({
-          where: { id: submission.id },
-          data: {
-            status: SubmissionStatus.FAILED,
-            verdict: SubmissionVerdict.SYSTEM_ERROR,
-            compilerOutput:
-              error instanceof Error ? error.message : 'Unknown judge failure',
-            finishedAt: new Date(),
-          },
-        });
+        if (willRetry) {
+          await this.markSubmissionForJudgeRetry(submission.id, error);
+        } else {
+          await this.mainPrisma.submission.update({
+            where: { id: submission.id },
+            data: {
+              status: SubmissionStatus.FAILED,
+              verdict: SubmissionVerdict.SYSTEM_ERROR,
+              compilerOutput:
+                error instanceof Error
+                  ? error.message
+                  : 'Unknown judge failure',
+              finishedAt: new Date(),
+            },
+          });
+        }
         throw error;
       }
     } catch (error) {
-      await this.markSubmissionAsSystemError(job.data.submissionId, error);
+      if (hasRemainingAttempts(job)) {
+        await this.markSubmissionForJudgeRetry(job.data.submissionId, error);
+      } else {
+        await this.markSubmissionAsSystemError(job.data.submissionId, error);
+      }
       throw error;
     } finally {
       await Promise.all([
         this.releaseSubmissionProcessingLock(lockKey, lockToken),
         this.updateQueueMetrics(),
       ]);
+      if (job.data.rejudgeTaskId) {
+        await this.syncRejudgeTaskStatus(job.data.rejudgeTaskId).catch(
+          (error) => {
+            this.logger.warn(
+              `Failed to sync rejudge task ${job.data.rejudgeTaskId}: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          },
+        );
+      }
     }
   }
 
@@ -780,6 +880,72 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         status: SubmissionStatus.FAILED,
         verdict: SubmissionVerdict.SYSTEM_ERROR,
         compilerOutput: message,
+        finishedAt: new Date(),
+      },
+    });
+  }
+
+  private async markSubmissionForJudgeRetry(
+    submissionId: string,
+    error: unknown,
+  ) {
+    const message =
+      error instanceof Error ? error.message : 'Unknown judge failure';
+
+    await this.mainPrisma.submission.updateMany({
+      where: {
+        id: submissionId,
+        status: {
+          in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
+        },
+      },
+      data: {
+        status: SubmissionStatus.QUEUED,
+        verdict: SubmissionVerdict.PENDING,
+        compilerOutput: `Judge retry scheduled after transient failure: ${message}`,
+        startedAt: null,
+        finishedAt: null,
+      },
+    });
+  }
+
+  private async syncRejudgeTaskStatus(taskId: string) {
+    const task = await this.mainPrisma.rejudgeTask.findUnique({
+      where: { id: taskId },
+    });
+    if (!task || task.status !== RejudgeTaskStatus.RUNNING) {
+      return;
+    }
+
+    const where = buildRejudgeSubmissionWhere(task);
+    const [inFlight, systemErrors] = await Promise.all([
+      this.mainPrisma.submission.count({
+        where: {
+          ...where,
+          status: {
+            in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
+          },
+        },
+      }),
+      this.mainPrisma.submission.count({
+        where: {
+          ...where,
+          verdict: SubmissionVerdict.SYSTEM_ERROR,
+        },
+      }),
+    ]);
+
+    if (inFlight > 0) {
+      return;
+    }
+
+    await this.mainPrisma.rejudgeTask.update({
+      where: { id: task.id },
+      data: {
+        status:
+          systemErrors > 0
+            ? RejudgeTaskStatus.FAILED
+            : RejudgeTaskStatus.COMPLETED,
         finishedAt: new Date(),
       },
     });
@@ -950,6 +1116,463 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     );
 
     return finalizedCases;
+  }
+
+  private async runFastRunnerSubmission(
+    submission: LoadedSubmission,
+    manifest: ProblemManifest,
+    judgeBatchId: string,
+  ): Promise<FinalizedCase[]> {
+    const eligibilityError = this.getFastRunnerEligibilityError(
+      submission,
+      manifest,
+    );
+    if (eligibilityError) {
+      throw new InternalServerErrorException(eligibilityError);
+    }
+
+    await this.judgePrisma.judgeExecution.createMany({
+      data: manifest.cases.map((testcase) => ({
+        batchId: judgeBatchId,
+        caseIndex: testcase.index,
+        stage: JudgeExecutionStage.PROGRAM,
+        state: JudgeExecutionState.SENT,
+        languageKey: submission.languageKey,
+        token: null,
+        stdinKey: testcase.inputKey,
+        expectedKey: testcase.outputKey,
+        sourceHash: hashSource(submission.sourceCode),
+      })),
+    });
+
+    const request = await this.buildFastRunnerRequest(submission, manifest);
+    const submitted = await this.fastRunner.submitJob(request);
+
+    await this.judgePrisma.judgeBatch.update({
+      where: { id: judgeBatchId },
+      data: {
+        state: JudgeBatchState.RUNNING,
+      },
+    });
+
+    const completed = await this.pollFastRunnerJob(
+      submission.id,
+      submitted.jobId,
+      {
+        judgeBatchId,
+        languageKey: submission.languageKey,
+      },
+    );
+
+    if (!completed.response) {
+      throw new InternalServerErrorException(
+        `Fast runner job ${submitted.jobId} completed without response.`,
+      );
+    }
+
+    const finalizedCases = this.toFastRunnerFinalizedCases(
+      manifest,
+      completed.response,
+    );
+    await this.syncFastRunnerFinalExecutions(
+      judgeBatchId,
+      submission.languageKey,
+      manifest,
+      finalizedCases,
+      completed.response,
+    );
+
+    return finalizedCases;
+  }
+
+  private launchFastRunnerShadow(
+    submission: LoadedSubmission,
+    manifest: ProblemManifest,
+    officialCases: FinalizedCase[],
+  ): void {
+    if (!this.shouldRunFastRunnerShadow(submission, manifest)) {
+      return;
+    }
+
+    void this.runFastRunnerShadow(submission, manifest, officialCases).catch(
+      (error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (error instanceof FastRunnerHttpError && error.status === 503) {
+          this.logger.warn(
+            `Fast runner shadow skipped for submission ${submission.id}: ${message}`,
+          );
+          return;
+        }
+        this.logger.warn(
+          `Fast runner shadow failed for submission ${submission.id}: ${message}`,
+        );
+      },
+    );
+  }
+
+  private shouldRunFastRunnerShadow(
+    submission: LoadedSubmission,
+    manifest: ProblemManifest,
+  ) {
+    return (
+      orchestratorConfig.fastRunner.shadowMode &&
+      !this.getFastRunnerEligibilityError(submission, manifest)
+    );
+  }
+
+  private getFastRunnerEligibilityError(
+    submission: LoadedSubmission,
+    manifest: ProblemManifest,
+  ) {
+    if (!orchestratorConfig.fastRunner.url) {
+      return 'FAST_RUNNER_URL is not configured.';
+    }
+    if (manifest.strategy !== 'STANDARD') {
+      return `Fast runner only supports STANDARD problems. Submission ${submission.id} uses ${manifest.strategy}.`;
+    }
+    if (manifest.checker) {
+      return 'Fast runner does not support custom checkers yet.';
+    }
+    if (!isFastRunnerSupportedLanguageKey(submission.languageKey)) {
+      return `Fast runner does not support language ${submission.languageKey}.`;
+    }
+    if (manifest.cases.length === 0) {
+      return 'Fast runner requires at least one testcase.';
+    }
+    if (!manifest.cases.every((testcase) => !!testcase.outputKey)) {
+      return 'Fast runner requires outputKey for every STANDARD testcase.';
+    }
+    return null;
+  }
+
+  private async runFastRunnerShadow(
+    submission: LoadedSubmission,
+    manifest: ProblemManifest,
+    officialCases: FinalizedCase[],
+  ) {
+    const request = await this.buildFastRunnerRequest(submission, manifest);
+    const submitted = await this.fastRunner.submitJob(request);
+    const completed = await this.pollFastRunnerJob(
+      submission.id,
+      submitted.jobId,
+    );
+
+    if (!completed.response) {
+      throw new Error(
+        `Fast runner shadow job ${submitted.jobId} completed without response.`,
+      );
+    }
+
+    const shadowCases = this.toFastRunnerFinalizedCases(
+      manifest,
+      completed.response,
+    );
+    this.logFastRunnerShadowComparison(
+      submission.id,
+      officialCases,
+      shadowCases,
+      completed.response.runnerVersion,
+    );
+  }
+
+  private async pollFastRunnerJob(
+    submissionId: string,
+    jobId: string,
+    progress?: {
+      judgeBatchId: string;
+      languageKey: string;
+    },
+  ): Promise<FastRunnerJobSnapshot> {
+    const startedAt = Date.now();
+
+    while (true) {
+      const snapshot = await this.fastRunner.getJob(jobId);
+      if (progress) {
+        await this.syncFastRunnerProgress(
+          progress.judgeBatchId,
+          progress.languageKey,
+          snapshot,
+        );
+      }
+      if (snapshot.status === 'COMPLETED') {
+        return snapshot;
+      }
+      if (snapshot.status === 'FAILED' || snapshot.status === 'CANCELED') {
+        throw new Error(
+          `Fast runner job ${jobId} ended with ${snapshot.status}: ${
+            snapshot.error ?? 'no error message'
+          }`,
+        );
+      }
+      if (Date.now() - startedAt > orchestratorConfig.defaults.pollTimeoutMs) {
+        await this.fastRunner.cancelJob(jobId).catch(() => undefined);
+        throw new Error(
+          `Fast runner polling timed out for submission ${submissionId}.`,
+        );
+      }
+
+      await wait(FAST_RUNNER_SHADOW_POLL_INTERVAL_MS);
+      if (progress) {
+        await this.judgePrisma.judgeBatch.update({
+          where: { id: progress.judgeBatchId },
+          data: {
+            state: JudgeBatchState.RUNNING,
+            pollAttempts: {
+              increment: 1,
+            },
+          },
+        });
+      }
+    }
+  }
+
+  private async syncFastRunnerProgress(
+    judgeBatchId: string,
+    languageKey: string,
+    snapshot: FastRunnerJobSnapshot,
+  ) {
+    await Promise.all(
+      snapshot.cases.map((caseSnapshot) => {
+        const result = caseSnapshot.result;
+        const state =
+          caseSnapshot.status === 'COMPLETED'
+            ? JudgeExecutionState.COMPLETED
+            : caseSnapshot.status === 'RUNNING'
+              ? JudgeExecutionState.PROCESSING
+              : JudgeExecutionState.SENT;
+
+        return this.judgePrisma.judgeExecution.updateMany({
+          where: {
+            batchId: judgeBatchId,
+            caseIndex: caseSnapshot.caseIndex,
+            stage: JudgeExecutionStage.PROGRAM,
+          },
+          data: {
+            languageKey,
+            state,
+            statusId: result ? mapFastRunnerStatusId(result.verdict) : null,
+            statusDescription: result
+              ? `Fast runner ${result.verdict}`
+              : `Fast runner job ${snapshot.jobId}`,
+            checkerMessage: result?.checkerMessage,
+            timeSeconds:
+              result?.runtimeMs === undefined ? null : result.runtimeMs / 1000,
+            memoryKb:
+              result?.memoryKb === undefined ? null : result.memoryKb,
+            exitCode: result?.exitCode,
+            exitSignal: result?.signal,
+          },
+        });
+      }),
+    );
+  }
+
+  private async buildFastRunnerRequest(
+    submission: LoadedSubmission,
+    manifest: ProblemManifest,
+  ): Promise<FastRunnerJobRequest> {
+    const cases: FastRunnerJobRequest['cases'] = [];
+
+    for (const testcaseChunk of chunkArray(
+      manifest.cases,
+      FAST_RUNNER_SHADOW_CASE_FETCH_CHUNK_SIZE,
+    )) {
+      const loadedCases = await Promise.all(
+        testcaseChunk.map(async (testcase) => {
+          if (!testcase.outputKey) {
+            throw new Error(
+              `Fast runner requires outputKey for STANDARD case ${testcase.index}.`,
+            );
+          }
+
+          const [stdin, expectedOutput, inputDownloadUrl, outputDownloadUrl] =
+            await Promise.all([
+              this.storage.getProblemText(testcase.inputKey),
+              this.storage.getProblemText(testcase.outputKey),
+              this.storage.getProblemDownloadUrl(
+                testcase.inputKey,
+                FAST_RUNNER_ASSET_URL_TTL_SECONDS,
+              ),
+              this.storage.getProblemDownloadUrl(
+                testcase.outputKey,
+                FAST_RUNNER_ASSET_URL_TTL_SECONDS,
+              ),
+            ]);
+
+          return {
+            index: testcase.index,
+            score: testcase.score,
+            inputKey: testcase.inputKey,
+            inputDownloadUrl,
+            inputSha256: sha256Hex(stdin),
+            outputKey: testcase.outputKey,
+            outputDownloadUrl,
+            outputSha256: sha256Hex(expectedOutput),
+            timeLimitMs: testcase.timeLimitMs ?? submission.problem.timeLimitMs,
+            memoryLimitKb:
+              testcase.memoryLimitKb ?? submission.problem.memoryLimitKb,
+          };
+        }),
+      );
+      cases.push(...loadedCases);
+    }
+
+    return {
+      submissionId: submission.id,
+      languageKey: submission.languageKey,
+      source: {
+        storageKey: submission.sourceStorageKey,
+        downloadUrl: await this.storage.getSubmissionArtifactDownloadUrl(
+          submission.sourceStorageKey,
+          FAST_RUNNER_ASSET_URL_TTL_SECONDS,
+        ),
+        sha256: sha256Hex(submission.sourceCode),
+      },
+      limits: {
+        timeLimitMs: submission.problem.timeLimitMs,
+        memoryLimitKb: submission.problem.memoryLimitKb,
+        outputLimitKb: 65536,
+        wallTimeMultiplier: 2,
+      },
+      checker: {
+        type: 'default',
+        policy: orchestratorConfig.fastRunner.defaultCheckerPolicy,
+      },
+      cases,
+    };
+  }
+
+  private toFastRunnerFinalizedCases(
+    manifest: ProblemManifest,
+    response: FastRunnerJobResponse,
+  ): FinalizedCase[] {
+    if (response.verdict === 'COMPILATION_ERROR') {
+      return [
+        {
+          caseIndex: manifest.cases[0]?.index ?? 0,
+          verdict: SubmissionVerdict.COMPILATION_ERROR,
+          runtimeMs: null,
+          memoryKb: null,
+          score: 0,
+          compilerOutput: response.compileOutput ?? response.message,
+        },
+      ];
+    }
+
+    const responseCases = Array.isArray(response.cases) ? response.cases : [];
+    if (responseCases.length === 0 && response.verdict !== 'ACCEPTED') {
+      return [
+        {
+          caseIndex: manifest.cases[0]?.index ?? 0,
+          verdict: mapFastRunnerVerdict(response.verdict),
+          runtimeMs: response.runtimeMs ?? null,
+          memoryKb: response.memoryKb ?? null,
+          score: 0,
+          checkerMessage: response.message,
+        },
+      ];
+    }
+
+    return responseCases.map((caseResult) => {
+      const testcase = manifest.cases.find(
+        (candidate) => candidate.index === caseResult.caseIndex,
+      );
+      const verdict = mapFastRunnerVerdict(caseResult.verdict);
+      return {
+        caseIndex: caseResult.caseIndex,
+        verdict,
+        runtimeMs: caseResult.runtimeMs,
+        memoryKb: caseResult.memoryKb,
+        score:
+          verdict === SubmissionVerdict.ACCEPTED ? (testcase?.score ?? 0) : 0,
+        checkerMessage: caseResult.checkerMessage,
+      };
+    });
+  }
+
+  private async syncFastRunnerFinalExecutions(
+    judgeBatchId: string,
+    languageKey: string,
+    manifest: ProblemManifest,
+    finalizedCases: FinalizedCase[],
+    response: FastRunnerJobResponse,
+  ) {
+    await Promise.all(
+      finalizedCases.map((item) =>
+        this.judgePrisma.judgeExecution.updateMany({
+          where: {
+            batchId: judgeBatchId,
+            caseIndex: item.caseIndex,
+            stage: JudgeExecutionStage.PROGRAM,
+          },
+          data: {
+            languageKey,
+            state: JudgeExecutionState.COMPLETED,
+            statusId: mapFastRunnerStatusId(
+              item.verdict === SubmissionVerdict.PARTIAL
+                ? response.verdict
+                : item.verdict,
+            ),
+            statusDescription: `Fast runner ${item.verdict}`,
+            timeSeconds:
+              item.runtimeMs === null || item.runtimeMs === undefined
+                ? null
+                : item.runtimeMs / 1000,
+            memoryKb: item.memoryKb,
+            checkerMessage: item.checkerMessage,
+            compileOutput: item.compilerOutput,
+          },
+        }),
+      ),
+    );
+
+    const finalizedCaseIndexes = new Set(
+      finalizedCases.map((item) => item.caseIndex),
+    );
+    const skippedCaseIndexes = manifest.cases
+      .map((testcase) => testcase.index)
+      .filter((caseIndex) => !finalizedCaseIndexes.has(caseIndex));
+
+    if (skippedCaseIndexes.length > 0) {
+      await this.judgePrisma.judgeExecution.updateMany({
+        where: {
+          batchId: judgeBatchId,
+          caseIndex: {
+            in: skippedCaseIndexes,
+          },
+          stage: JudgeExecutionStage.PROGRAM,
+        },
+        data: {
+          state: JudgeExecutionState.COMPLETED,
+          statusDescription: 'Skipped by fast runner after final verdict',
+        },
+      });
+    }
+  }
+
+  private logFastRunnerShadowComparison(
+    submissionId: string,
+    officialCases: FinalizedCase[],
+    shadowCases: FinalizedCase[],
+    runnerVersion: string,
+  ) {
+    const officialAggregate = aggregateVerdict(officialCases);
+    const shadowAggregate = aggregateVerdict(shadowCases);
+    const caseVerdictsMatch = haveSameCaseVerdicts(officialCases, shadowCases);
+    const aggregateMatches =
+      officialAggregate.verdict === shadowAggregate.verdict &&
+      caseVerdictsMatch;
+
+    if (!aggregateMatches) {
+      this.logger.warn(
+        `Fast runner shadow mismatch for submission ${submissionId}: official=${officialAggregate.verdict}/${officialCases.length}cases shadow=${shadowAggregate.verdict}/${shadowCases.length}cases runner=${runnerVersion}`,
+      );
+      return;
+    }
+
+    this.logger.debug(
+      `Fast runner shadow matched submission ${submissionId}: verdict=${shadowAggregate.verdict} runtimeMs=${shadowAggregate.runtimeMs ?? '-'} memoryKb=${shadowAggregate.memoryKb ?? '-'} runner=${runnerVersion}`,
+    );
   }
 
   private async pollDomjudgeResult(
@@ -2253,7 +2876,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       }
     });
 
-    await this.refreshSubmissionSimilarity(submission.id);
+    await this.refreshSubmissionSimilarityBestEffort(submission.id);
   }
 
   private async applyCachedResult(
@@ -2413,7 +3036,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       }
     });
 
-    await this.refreshSubmissionSimilarity(submission.id);
+    await this.refreshSubmissionSimilarityBestEffort(submission.id);
   }
 
   private async resolveDomjudgeProblemId(problemNumber: number) {
@@ -2892,6 +3515,18 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     return profile;
   }
 
+  private async refreshSubmissionSimilarityBestEffort(submissionId: string) {
+    try {
+      await this.refreshSubmissionSimilarity(submissionId);
+    } catch (error) {
+      this.logger.warn(
+        `Submission similarity refresh failed for ${submissionId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
   private async clearSubmissionSimilarity(submissionId: string) {
     await this.mainPrisma.$transaction([
       this.mainPrisma.submissionSimilarityReview.deleteMany({
@@ -2986,6 +3621,47 @@ function mapDomjudgeStatusId(judgementType: string | null | undefined) {
       return 11;
     default:
       return null;
+  }
+}
+
+function mapFastRunnerVerdict(verdict: string): SubmissionVerdict {
+  switch (verdict) {
+    case 'ACCEPTED':
+      return SubmissionVerdict.ACCEPTED;
+    case 'WRONG_ANSWER':
+      return SubmissionVerdict.WRONG_ANSWER;
+    case 'TIME_LIMIT_EXCEEDED':
+      return SubmissionVerdict.TIME_LIMIT_EXCEEDED;
+    case 'MEMORY_LIMIT_EXCEEDED':
+      return SubmissionVerdict.MEMORY_LIMIT_EXCEEDED;
+    case 'OUTPUT_LIMIT_EXCEEDED':
+      return SubmissionVerdict.OUTPUT_LIMIT_EXCEEDED;
+    case 'RUNTIME_ERROR':
+      return SubmissionVerdict.RUNTIME_ERROR;
+    case 'COMPILATION_ERROR':
+      return SubmissionVerdict.COMPILATION_ERROR;
+    default:
+      return SubmissionVerdict.SYSTEM_ERROR;
+  }
+}
+
+function mapFastRunnerStatusId(verdict: string): number {
+  switch (verdict) {
+    case 'ACCEPTED':
+      return 3;
+    case 'WRONG_ANSWER':
+      return 4;
+    case 'TIME_LIMIT_EXCEEDED':
+      return 5;
+    case 'COMPILATION_ERROR':
+      return 6;
+    case 'MEMORY_LIMIT_EXCEEDED':
+      return 12;
+    case 'RUNTIME_ERROR':
+    case 'OUTPUT_LIMIT_EXCEEDED':
+      return 11;
+    default:
+      return 13;
   }
 }
 
@@ -3193,6 +3869,22 @@ function aggregateVerdict(cases: FinalizedCase[]) {
     stdoutPreview,
     stderrPreview,
   };
+}
+
+function haveSameCaseVerdicts(
+  officialCases: FinalizedCase[],
+  shadowCases: FinalizedCase[],
+) {
+  if (officialCases.length !== shadowCases.length) {
+    return false;
+  }
+
+  const shadowVerdictByCaseIndex = new Map(
+    shadowCases.map((item) => [item.caseIndex, item.verdict]),
+  );
+  return officialCases.every(
+    (item) => shadowVerdictByCaseIndex.get(item.caseIndex) === item.verdict,
+  );
 }
 
 function maxNullable(values: Array<number | null | undefined>) {
@@ -3508,6 +4200,10 @@ function hashSource(sourceCode: string) {
   return Buffer.from(sourceCode).toString('base64').slice(0, 64);
 }
 
+function sha256Hex(value: string) {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
 function isPendingStatus(
   statusId: number | undefined,
   nestedStatusId: number | undefined,
@@ -3556,10 +4252,41 @@ function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function buildSubmissionQueueJobId(submissionId: string) {
+function buildSubmissionQueueJobId(
+  submissionId: string,
+  rejudgeTaskId?: string,
+) {
+  if (rejudgeTaskId) {
+    return `rejudge-${rejudgeTaskId}-${submissionId}`;
+  }
   return `submission-${submissionId}`;
 }
 
 function buildSubmissionProcessingLockKey(submissionId: string) {
   return `oj:judge:submission-lock:${submissionId}`;
+}
+
+function hasRemainingAttempts(job: Job<SubmissionJobData>) {
+  const attempts =
+    typeof job.opts.attempts === 'number' && job.opts.attempts > 0
+      ? job.opts.attempts
+      : 1;
+  return job.attemptsMade + 1 < attempts;
+}
+
+function buildRejudgeSubmissionWhere(task: {
+  submissionId: string | null;
+  problemId: string | null;
+  createdAt: Date;
+}): Prisma.SubmissionWhereInput {
+  if (task.submissionId) {
+    return { id: task.submissionId };
+  }
+
+  return {
+    ...(task.problemId ? { problemId: task.problemId } : {}),
+    submittedAt: {
+      lte: task.createdAt,
+    },
+  };
 }

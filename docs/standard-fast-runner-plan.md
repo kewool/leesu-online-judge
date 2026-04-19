@@ -197,6 +197,7 @@ Repository implementation starts with:
 
 - `POST /v1/jobs` to create an asynchronous runner job
 - `GET /v1/jobs/{jobId}` to poll job and per-case progress
+- `POST /v1/jobs/{jobId}:cancel` or `DELETE /v1/jobs/{jobId}` to cancel queued/running work
 - `POST /v1/jobs:run` for synchronous harness/debug execution
 
 The asynchronous API is the production integration target. The synchronous endpoint is not the orchestrator hot path.
@@ -206,22 +207,28 @@ The asynchronous API is the production integration target. The synchronous endpo
 Routing must be explicit and reversible:
 
 ```text
-FAST_RUNNER_ENABLED=true
+JUDGE_BACKEND=fast-runner
+FAST_RUNNER_SHADOW_MODE=true
 FAST_RUNNER_URL=http://standard-fast-runner:4020
-FAST_RUNNER_LANGUAGES=cpp17,python3
 FAST_RUNNER_DEFAULT_CHECKER_POLICY=loj-default-v1
 ```
 
-Decision:
+Current integration decision:
 
 ```text
-if FAST_RUNNER_ENABLED
+if JUDGE_BACKEND == fast-runner
   and manifest.strategy == STANDARD
-  and languageKey in FAST_RUNNER_LANGUAGES
+  and languageKey in FAST_RUNNER_SUPPORTED_LANGUAGE_KEYS
   and manifest checker == default
-then use fast runner
-else use DOMjudge
+then run fast runner as official backend
+else reject the submission route explicitly
+
+if FAST_RUNNER_SHADOW_MODE and JUDGE_BACKEND != fast-runner
+  and the same eligibility checks pass
+then run the configured official backend and run fast runner as shadow comparison
 ```
+
+The language allowlist is a code constant in the orchestrator, not an environment variable. Adding a language must update the API-visible language catalog, the orchestrator fast-runner language constant, and the fast-runner language profile together.
 
 The chosen backend should be recorded on the submission or judge batch metadata so admin debugging can distinguish DOMjudge and fast-runner results.
 
@@ -624,10 +631,9 @@ Stage 5: Default production route
 Proposed environment:
 
 ```text
-FAST_RUNNER_ENABLED=false
+JUDGE_BACKEND=fast-runner
 FAST_RUNNER_SHADOW_MODE=false
 FAST_RUNNER_URL=http://standard-fast-runner:4020
-FAST_RUNNER_LANGUAGES=cpp17
 FAST_RUNNER_DEFAULT_CHECKER_POLICY=loj-default-v1
 FAST_RUNNER_EXECUTION_ENABLED=false
 FAST_RUNNER_MAX_PARALLEL_JOBS=4
@@ -635,6 +641,10 @@ FAST_RUNNER_MAX_QUEUE_SIZE=64
 FAST_RUNNER_JOB_RETENTION_SECONDS=3600
 FAST_RUNNER_PROGRESS_FLUSH_MS=150
 FAST_RUNNER_CACHE_DIR=/var/lib/loj/testcase-cache
+FAST_RUNNER_CACHE_MAX_MB=8192
+FAST_RUNNER_CACHE_MAX_AGE_SECONDS=604800
+FAST_RUNNER_CACHE_EVICT_MIN_AGE_SECONDS=3600
+FAST_RUNNER_CACHE_CLEANUP_INTERVAL_SECONDS=300
 FAST_RUNNER_WORK_DIR=/var/lib/loj/runner-work
 FAST_RUNNER_CGROUP_ROOT=/sys/fs/cgroup/loj-fastrunner
 FAST_RUNNER_RUN_UID=50000
@@ -646,10 +656,19 @@ FAST_RUNNER_REQUIRE_TMPFS_WORKDIR=true
 FAST_RUNNER_CPU_AFFINITY=0,1,2,3
 ```
 
+Local Docker Desktop requirements:
+
+- `docker info` must show `CgroupVersion=2`
+- WSL2 may require `kernelCommandLine=cgroup_no_v1=all systemd.unified_cgroup_hierarchy=1` in `%USERPROFILE%\.wslconfig`
+- the runner service must use host cgroup namespace
+- `/run/loj-fastrunner` must be tmpfs with `exec,nosuid,nodev`; `noexec` prevents compiled C/C++ binaries from running
+- WSL kernel 5.15 can run `loj-fastrunner`, but DOMjudge judgehost may fail because DOMjudge requires cgroup v2 `memory.peak`
+
 Emergency rollback:
 
 ```text
-FAST_RUNNER_ENABLED=false
+JUDGE_BACKEND=domjudge
+FAST_RUNNER_SHADOW_MODE=false
 ```
 
 ## Acceptance Criteria
@@ -671,6 +690,7 @@ A fast-runner route is production-ready only when all of these are true:
 - stale child processes do not survive a timeout
 - runner restart does not leave active submissions permanently stuck
 - testcase cache validates hashes and recovers from corruption
+- testcase cache has bounded retention by size/age and leaves recent in-use blobs alone
 - fallback to DOMjudge works by configuration
 - internal runner failure never becomes Accepted
 

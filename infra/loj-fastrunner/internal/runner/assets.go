@@ -51,6 +51,8 @@ func (store assetStore) ensureCached(ctx context.Context, ref assetRef) (string,
 
 	cachePath := filepath.Join(store.cacheDir, "sha256", hash[:2], hash+".blob")
 	if err := verifyFileSha256(cachePath, hash); err == nil {
+		now := time.Now()
+		_ = os.Chtimes(cachePath, now, now)
 		return cachePath, nil
 	}
 
