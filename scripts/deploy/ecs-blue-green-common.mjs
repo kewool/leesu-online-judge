@@ -31,6 +31,13 @@ const ORCHESTRATOR_DOMJUDGE_SECRET_NAMES = [
   'DOMJUDGE_PROBLEM_ID_TEMPLATE',
   'DOMJUDGE_DATABASE_URL',
 ]
+const ORCHESTRATOR_FAST_RUNNER_ENV_NAMES = [
+  'JUDGE_BACKEND',
+  'FAST_RUNNER_URL',
+  'FAST_RUNNER_SHADOW_MODE',
+  'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
+  'FAST_RUNNER_REQUEST_TIMEOUT_MS',
+]
 
 export const SERVICE_CONFIG = {
   orchestrator: {
@@ -315,11 +322,66 @@ function resolveSecretArn(region, secretName) {
   ])
 }
 
-export function buildOrchestratorDomjudgeSecretOverrides(region) {
+export function buildOrchestratorJudgeBackendOverrides(region) {
   const secretArn = resolveSecretArn(region, DEFAULT_ORCHESTRATOR_SECRET_NAME)
-  return {
-    addSecrets: secretEntries(secretArn, ORCHESTRATOR_DOMJUDGE_SECRET_NAMES),
+
+  const backend = readArg(
+    '--judge-backend',
+    process.env.ECS_JUDGE_BACKEND ?? process.env.JUDGE_BACKEND ?? 'fast-runner',
+  )
+
+  if (backend === 'fast-runner') {
+    return {
+      removeSecrets: ORCHESTRATOR_FAST_RUNNER_ENV_NAMES,
+      environment: [
+        { name: 'JUDGE_BACKEND', value: 'fast-runner' },
+        {
+          name: 'FAST_RUNNER_URL',
+          value:
+            readArg('--fast-runner-url', process.env.FAST_RUNNER_URL) ??
+            'http://fastrunner:4020',
+        },
+        {
+          name: 'FAST_RUNNER_SHADOW_MODE',
+          value:
+            readArg('--fast-runner-shadow-mode', process.env.FAST_RUNNER_SHADOW_MODE) ??
+            'false',
+        },
+        {
+          name: 'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
+          value:
+            readArg(
+              '--fast-runner-default-checker-policy',
+              process.env.FAST_RUNNER_DEFAULT_CHECKER_POLICY,
+            ) ?? 'loj-default-v1',
+        },
+        {
+          name: 'FAST_RUNNER_REQUEST_TIMEOUT_MS',
+          value:
+            readArg(
+              '--fast-runner-request-timeout-ms',
+              process.env.FAST_RUNNER_REQUEST_TIMEOUT_MS,
+            ) ?? '300000',
+        },
+      ],
+    }
   }
+
+  if (backend === 'domjudge') {
+    return {
+      removeSecrets: ORCHESTRATOR_FAST_RUNNER_ENV_NAMES,
+      addSecrets: secretEntries(secretArn, ORCHESTRATOR_DOMJUDGE_SECRET_NAMES),
+    }
+  }
+
+  if (backend === 'judge0') {
+    return {
+      removeSecrets: ORCHESTRATOR_FAST_RUNNER_ENV_NAMES,
+      environment: [{ name: 'JUDGE_BACKEND', value: 'judge0' }],
+    }
+  }
+
+  throw new Error(`Unsupported judge backend: ${backend}`)
 }
 
 function applyContainerOverrides(container, overrides = {}) {

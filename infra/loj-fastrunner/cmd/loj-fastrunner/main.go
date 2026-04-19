@@ -39,6 +39,10 @@ func main() {
 
 func serve(cfg config.Config) {
 	server := httpapi.NewServer(cfg, version)
+	report := host.RunPreflight(cfg)
+	if encoded, err := json.Marshal(report); err == nil {
+		log.Printf("loj-fastrunner preflight ready=%t report=%s", report.Ready, encoded)
+	}
 	log.Printf("loj-fastrunner listening on %s", cfg.ListenAddr)
 	if err := http.ListenAndServe(cfg.ListenAddr, server); err != nil {
 		log.Fatalf("http server stopped: %v", err)

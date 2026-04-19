@@ -6,7 +6,7 @@ This project now supports blue/green deploys for these ECS services:
 - `api`
 - `web`
 
-`judge0-server` and `judge0-worker` still use the rolling ECS deploy script.
+`fastrunner` and legacy judge services still use the rolling ECS deploy script.
 
 `npm run deploy:ecs` now routes `orchestrator/api/web` here by default. Use this command when you want to invoke the blue/green path directly.
 
@@ -120,8 +120,8 @@ npm run deploy:ecs:cleanup -- -- --services orchestrator
 - Blue/green is driven by ALB target group switching, not CodeDeploy.
 - `api` or `orchestrator` deploys still run the migrate task before traffic switches unless `--skip-migrate` is set.
 - Orchestrator cutover is paired with the `api` slot. If you request `orchestrator` only, the script still refreshes the inactive `api` slot before switching traffic.
-- Judge services still use:
+- FastRunner uses the rolling path:
 
 ```bash
-npm run deploy:ecs -- -- --services judge0-server,judge0-worker --tag <image-tag>
+npm run deploy:ecs -- -- --services fastrunner --tag <image-tag>
 ```

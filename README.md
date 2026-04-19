@@ -1,12 +1,12 @@
 # Online Judge Platform
 
-Nuxt 3, NestJS, PostgreSQL, Redis, MinIO, and Judge0 CE based online judge platform.
+Nuxt 3, NestJS, PostgreSQL, Redis, MinIO, and FastRunner based online judge platform.
 
 ## Services
 
 - `apps/web`: Nuxt 3 frontend for the online judge service.
 - `services/api`: public application API for auth, users, problems, submissions, boards, workbooks, and rankings.
-- `services/orchestrator`: internal judging orchestrator that translates submissions into Judge0 execution batches and computes final verdicts.
+- `services/orchestrator`: internal judging orchestrator that dispatches submissions to FastRunner and computes final verdicts.
 - `prisma/main`: main service database schema.
 - `prisma/judge`: judge metadata database schema.
 
@@ -19,12 +19,12 @@ Nuxt 3, NestJS, PostgreSQL, Redis, MinIO, and Judge0 CE based online judge platf
 - `apps/web/.env`
 - `infra/bootstrap/.env`
 - `infra/platform/*.env`
-- `infra/judge0/.env`
+- `infra/loj-fastrunner`
 
 2. Start infrastructure:
 
 ```bash
-docker compose up -d main-db judge-meta-db app-redis judge-redis minio judge0-db judge0-redis judge0-server judge0-worker
+docker compose up -d main-db judge-meta-db app-redis judge-redis minio loj-fastrunner
 ```
 
 3. Apply schemas and local development seed data:
@@ -61,8 +61,8 @@ docker compose up --build -d api orchestrator web
 
 - Browser traffic goes only to the Nuxt app and public API.
 - The API stores service metadata in the main PostgreSQL database and dispatches submissions to the orchestrator.
-- The orchestrator reads problem bundles from S3-compatible storage, submits executions to Judge0, polls results, applies scoring rules, and writes final verdicts back to the main database.
-- Judge0 remains internal-only and is isolated from the public surface.
+- The orchestrator reads problem bundles from S3-compatible storage, submits standard jobs to FastRunner, polls results, applies scoring rules, and writes final verdicts back to the main database.
+- FastRunner remains internal-only and is isolated from the public surface.
 
 ## Build and verification
 

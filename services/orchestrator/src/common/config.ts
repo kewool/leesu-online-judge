@@ -36,7 +36,7 @@ const envSchema = z
     S3_FORCE_PATH_STYLE: booleanFromEnv.default(false),
     JUDGE_BACKEND: z
       .enum(['judge0', 'domjudge', 'fast-runner'])
-      .default('judge0'),
+      .default('fast-runner'),
     JUDGE0_BASE_URL: z.string().url().optional(),
     JUDGE0_AUTH_TOKEN: z.string().optional(),
     JUDGE0_ENABLE_BASE64: booleanFromEnv.default(true),

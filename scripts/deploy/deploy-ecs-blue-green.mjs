@@ -2,7 +2,7 @@ import {
   awsText,
   buildAndPushImage,
   buildApiClientServiceConnectConfiguration,
-  buildOrchestratorDomjudgeSecretOverrides,
+  buildOrchestratorJudgeBackendOverrides,
   buildOrchestratorGreenServiceConnectConfiguration,
   describeService,
   discoverSecurityGroups,
@@ -64,6 +64,8 @@ Options:
   --api-host            API host rule to switch (default: api.loj.kr)
   --service-connect-namespace Service Connect namespace for orchestrator green slot (default: loj-internal)
   --migrate-task-definition Task definition used for the one-off migrate task (default: loj-prod-orchestrator-task)
+  --judge-backend       Backend injected into orchestrator task env (default: fast-runner)
+  --fast-runner-url     FastRunner URL injected when --judge-backend fast-runner (default: http://fastrunner:4020)
   --subnets             Optional comma-separated migrate subnet ids
   --security-groups     Optional comma-separated migrate security group ids
   --orchestrator-service Override the blue orchestrator service name
@@ -171,7 +173,7 @@ if (services.includes('orchestrator')) {
         region,
         'orchestrator',
         orchestratorImage,
-        buildOrchestratorDomjudgeSecretOverrides(region),
+        buildOrchestratorJudgeBackendOverrides(region),
       )
     : getActiveTaskDefinition(
         region,

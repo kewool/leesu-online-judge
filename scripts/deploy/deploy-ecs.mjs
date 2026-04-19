@@ -8,6 +8,8 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 const DEFAULT_REGION = process.env.AWS_REGION ?? 'ap-northeast-2'
 const DEFAULT_APP_CLUSTER = process.env.ECS_CLUSTER ?? process.env.ECS_APP_CLUSTER ?? 'loj-prod-app-cluster'
 const DEFAULT_JUDGE_CLUSTER = process.env.ECS_JUDGE_CLUSTER ?? 'loj-prod-judge-cluster'
+const DEFAULT_SERVICE_CONNECT_NAMESPACE =
+  process.env.ECS_SERVICE_CONNECT_NAMESPACE ?? 'loj-internal'
 const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
 const DOMJUDGE_SECRET_NAME = process.env.DOMJUDGE_SECRET_NAME ?? 'loj-prod-domjudge-env'
@@ -15,6 +17,19 @@ const DOMJUDGE_SERVER_BASE_URL =
   process.env.DOMJUDGE_SERVER_BASE_URL ?? 'http://domjudge-server/'
 const DEFAULT_DOMJUDGE_JUDGEHOST_DAEMON_COUNT = 4
 const DEFAULT_DOMJUDGE_JUDGEHOST_MEMORY = '7168'
+const DEFAULT_FASTRUNNER_CPU = '4096'
+const DEFAULT_FASTRUNNER_MEMORY = '7168'
+const DEFAULT_FASTRUNNER_MAX_PARALLEL_JOBS = '4'
+const DEFAULT_FASTRUNNER_MAX_QUEUE_SIZE = '64'
+const DEFAULT_FASTRUNNER_CACHE_MAX_MB = '8192'
+const DEFAULT_FASTRUNNER_CPU_AFFINITY = '0,1,2,3'
+const ORCHESTRATOR_FAST_RUNNER_ENV_NAMES = [
+  'JUDGE_BACKEND',
+  'FAST_RUNNER_URL',
+  'FAST_RUNNER_SHADOW_MODE',
+  'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
+  'FAST_RUNNER_REQUEST_TIMEOUT_MS',
+]
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
 const DEPLOY_ORDER = [
   'orchestrator',
@@ -24,6 +39,7 @@ const DEPLOY_ORDER = [
   'judge0-worker',
   'domjudge-server',
   'domjudge-judgehost',
+  'fastrunner',
 ]
 
 const SERVICE_CONFIG = {
@@ -85,6 +101,23 @@ const SERVICE_CONFIG = {
     domjudgeImage: 'judgehost',
     logGroup: '/ecs/loj-prod-domjudge-judgehost',
   },
+  fastrunner: {
+    dockerfile: 'infra/loj-fastrunner/Dockerfile',
+    context: 'infra/loj-fastrunner',
+    repository: 'loj/fastrunner',
+    taskDefinition: 'loj-prod-fastrunner-task',
+    container: 'fastrunner',
+    service: 'fastrunner',
+    clusterKey: 'judge',
+    logGroup: '/ecs/loj-prod-fastrunner',
+    serviceConnect: {
+      namespace: DEFAULT_SERVICE_CONNECT_NAMESPACE,
+      portName: 'fastrunner',
+      discoveryName: 'fastrunner',
+      dnsName: 'fastrunner',
+      port: 4020,
+    },
+  },
 }
 
 function normalizeEnvKey(value) {
@@ -139,7 +172,7 @@ function parseServices(value) {
   const normalized = (value ?? '').trim()
   if (!normalized) {
     throw new Error(
-      'Missing --services. Pass a comma-separated list like --services orchestrator,api or --services domjudge-server,domjudge-judgehost.',
+      'Missing --services. Pass a comma-separated list like --services orchestrator,api or --services fastrunner.',
     )
   }
 
@@ -226,6 +259,21 @@ function awsText(region, args) {
   }).trim()
 }
 
+function awsIgnoreFailure(region, args) {
+  try {
+    execFileSync(resolveAwsCli(), ['--region', region, ...args], {
+      stdio: ['ignore', 'ignore', 'ignore'],
+      env: {
+        ...process.env,
+        AWS_PAGER: '',
+      },
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
 function ensureDockerLogin(region, accountId) {
   const registry = `${accountId}.dkr.ecr.${region}.amazonaws.com`
   const password = awsText(region, ['ecr', 'get-login-password'])
@@ -274,7 +322,7 @@ function buildAndPushImage(region, accountId, service, tag) {
   }
 
   console.log(`Building ${service} -> ${image}`)
-  run('docker', ['build', '-f', config.dockerfile, '-t', image, '.'])
+  run('docker', ['build', '-f', config.dockerfile, '-t', image, config.context ?? '.'])
   console.log(`Pushing ${service} -> ${image}`)
   run('docker', ['push', image])
 
@@ -335,6 +383,18 @@ function domjudgeLogConfiguration(region, logGroup) {
     },
     secretOptions: [],
   }
+}
+
+function ensureCloudWatchLogGroup(region, logGroup) {
+  awsIgnoreFailure(region, ['logs', 'create-log-group', '--log-group-name', logGroup])
+  awsIgnoreFailure(region, [
+    'logs',
+    'put-retention-policy',
+    '--log-group-name',
+    logGroup,
+    '--retention-in-days',
+    '14',
+  ])
 }
 
 function domjudgeServerDefinition(region, container, image) {
@@ -458,7 +518,276 @@ function domjudgeJudgehostDefinitions(region, container, image, daemonCount) {
   )
 }
 
+function readConfigValue(flag, envName, fallback) {
+  return readArg(flag, process.env[envName] ?? fallback)
+}
+
+function fastrunnerTaskCpu() {
+  return String(
+    parsePositiveInteger(
+      readConfigValue('--fastrunner-cpu', 'FASTRUNNER_TASK_CPU', DEFAULT_FASTRUNNER_CPU),
+      '--fastrunner-cpu',
+    ),
+  )
+}
+
+function fastrunnerTaskMemory() {
+  return String(
+    parsePositiveInteger(
+      readConfigValue('--fastrunner-memory', 'FASTRUNNER_TASK_MEMORY', DEFAULT_FASTRUNNER_MEMORY),
+      '--fastrunner-memory',
+    ),
+  )
+}
+
+function fastrunnerEnvValue(flag, envName, fallback) {
+  const value = readConfigValue(flag, envName, fallback)
+  return String(value)
+}
+
+function fastrunnerLogConfiguration(region) {
+  return domjudgeLogConfiguration(region, SERVICE_CONFIG.fastrunner.logGroup)
+}
+
+function fastrunnerDefinition(region, image) {
+  return {
+    name: SERVICE_CONFIG.fastrunner.container,
+    image,
+    cpu: 0,
+    portMappings: [
+      {
+        containerPort: 4020,
+        hostPort: 4020,
+        protocol: 'tcp',
+        name: SERVICE_CONFIG.fastrunner.serviceConnect.portName,
+        appProtocol: 'http',
+      },
+    ],
+    essential: true,
+    environment: [
+      { name: 'FAST_RUNNER_LISTEN_ADDR', value: ':4020' },
+      { name: 'FAST_RUNNER_EXECUTION_ENABLED', value: 'true' },
+      {
+        name: 'FAST_RUNNER_MAX_PARALLEL_JOBS',
+        value: fastrunnerEnvValue(
+          '--fastrunner-max-parallel-jobs',
+          'FAST_RUNNER_MAX_PARALLEL_JOBS',
+          DEFAULT_FASTRUNNER_MAX_PARALLEL_JOBS,
+        ),
+      },
+      {
+        name: 'FAST_RUNNER_MAX_QUEUE_SIZE',
+        value: fastrunnerEnvValue(
+          '--fastrunner-max-queue-size',
+          'FAST_RUNNER_MAX_QUEUE_SIZE',
+          DEFAULT_FASTRUNNER_MAX_QUEUE_SIZE,
+        ),
+      },
+      { name: 'FAST_RUNNER_JOB_RETENTION_SECONDS', value: '3600' },
+      { name: 'FAST_RUNNER_CACHE_DIR', value: '/var/lib/loj/testcase-cache' },
+      {
+        name: 'FAST_RUNNER_CACHE_MAX_MB',
+        value: fastrunnerEnvValue(
+          '--fastrunner-cache-max-mb',
+          'FAST_RUNNER_CACHE_MAX_MB',
+          DEFAULT_FASTRUNNER_CACHE_MAX_MB,
+        ),
+      },
+      { name: 'FAST_RUNNER_CACHE_MAX_AGE_SECONDS', value: '604800' },
+      { name: 'FAST_RUNNER_CACHE_EVICT_MIN_AGE_SECONDS', value: '3600' },
+      { name: 'FAST_RUNNER_CACHE_CLEANUP_INTERVAL_SECONDS', value: '300' },
+      { name: 'FAST_RUNNER_WORK_DIR', value: '/run/loj-fastrunner' },
+      { name: 'FAST_RUNNER_CGROUP_ROOT', value: '/sys/fs/cgroup/loj-fastrunner' },
+      { name: 'FAST_RUNNER_RUN_UID', value: '50000' },
+      { name: 'FAST_RUNNER_RUN_GID', value: '50000' },
+      { name: 'FAST_RUNNER_MIN_FREE_DISK_MB', value: '4096' },
+      { name: 'FAST_RUNNER_NETWORK_DISABLED', value: 'true' },
+      { name: 'FAST_RUNNER_REQUIRE_CGROUP_V2', value: 'true' },
+      { name: 'FAST_RUNNER_REQUIRE_TMPFS_WORKDIR', value: 'true' },
+      {
+        name: 'FAST_RUNNER_CPU_AFFINITY',
+        value: fastrunnerEnvValue(
+          '--fastrunner-cpu-affinity',
+          'FAST_RUNNER_CPU_AFFINITY',
+          DEFAULT_FASTRUNNER_CPU_AFFINITY,
+        ),
+      },
+    ],
+    mountPoints: [
+      {
+        sourceVolume: 'fastrunner-cgroup',
+        containerPath: '/sys/fs/cgroup',
+        readOnly: false,
+      },
+      {
+        sourceVolume: 'fastrunner-cache',
+        containerPath: '/var/lib/loj/testcase-cache',
+        readOnly: false,
+      },
+    ],
+    volumesFrom: [],
+    privileged: true,
+    linuxParameters: {
+      tmpfs: [
+        {
+          containerPath: '/run/loj-fastrunner',
+          size: 512,
+          mountOptions: ['rw', 'exec', 'nosuid', 'nodev', 'uid=50000', 'gid=50000', 'mode=700'],
+        },
+      ],
+    },
+    healthCheck: {
+      command: ['CMD-SHELL', 'curl -fsS http://localhost:4020/readyz >/dev/null || exit 1'],
+      interval: 15,
+      timeout: 5,
+      retries: 10,
+      startPeriod: 120,
+    },
+    logConfiguration: fastrunnerLogConfiguration(region),
+    systemControls: [],
+  }
+}
+
+function accountIdFromImage(image) {
+  const match = /^(\d+)\.dkr\.ecr\./.exec(image)
+  if (!match) {
+    throw new Error(`Unable to resolve AWS account id from image: ${image}`)
+  }
+  return match[1]
+}
+
+function fastrunnerTaskDefinitionInput(region, image) {
+  const accountId = accountIdFromImage(image)
+  return {
+    family: SERVICE_CONFIG.fastrunner.taskDefinition,
+    executionRoleArn: `arn:aws:iam::${accountId}:role/loj-prod-ecs-task-execution-role`,
+    networkMode: 'awsvpc',
+    containerDefinitions: [fastrunnerDefinition(region, image)],
+    volumes: [
+      {
+        name: 'fastrunner-cgroup',
+        host: {
+          sourcePath: '/sys/fs/cgroup',
+        },
+      },
+      {
+        name: 'fastrunner-cache',
+        host: {
+          sourcePath: '/var/lib/loj/fastrunner/testcase-cache',
+        },
+      },
+    ],
+    placementConstraints: [],
+    requiresCompatibilities: ['EC2'],
+    cpu: fastrunnerTaskCpu(),
+    memory: fastrunnerTaskMemory(),
+    runtimePlatform: {
+      cpuArchitecture: 'X86_64',
+      operatingSystemFamily: 'LINUX',
+    },
+    enableFaultInjection: false,
+  }
+}
+
+function applyEnvironmentOverrides(container, environment, removeSecrets = []) {
+  const blockedSecrets = new Set(removeSecrets)
+  const mergedEnv = new Map((container.environment ?? []).map((item) => [item.name, item.value]))
+
+  for (const item of environment) {
+    mergedEnv.set(item.name, item.value)
+  }
+
+  return {
+    ...container,
+    environment: Array.from(mergedEnv.entries()).map(([name, value]) => ({
+      name,
+      value,
+    })),
+    secrets: (container.secrets ?? []).filter((secret) => !blockedSecrets.has(secret.name)),
+  }
+}
+
+function applyOrchestratorBackendOverrides(container) {
+  const backend = readArg(
+    '--judge-backend',
+    process.env.ECS_JUDGE_BACKEND ?? process.env.JUDGE_BACKEND ?? 'fast-runner',
+  )
+
+  if (backend === 'fast-runner') {
+    return applyEnvironmentOverrides(
+      container,
+      [
+        { name: 'JUDGE_BACKEND', value: 'fast-runner' },
+        {
+          name: 'FAST_RUNNER_URL',
+          value:
+            readArg('--fast-runner-url', process.env.FAST_RUNNER_URL) ??
+            'http://fastrunner:4020',
+        },
+        {
+          name: 'FAST_RUNNER_SHADOW_MODE',
+          value:
+            readArg('--fast-runner-shadow-mode', process.env.FAST_RUNNER_SHADOW_MODE) ??
+            'false',
+        },
+        {
+          name: 'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
+          value:
+            readArg(
+              '--fast-runner-default-checker-policy',
+              process.env.FAST_RUNNER_DEFAULT_CHECKER_POLICY,
+            ) ?? 'loj-default-v1',
+        },
+        {
+          name: 'FAST_RUNNER_REQUEST_TIMEOUT_MS',
+          value:
+            readArg(
+              '--fast-runner-request-timeout-ms',
+              process.env.FAST_RUNNER_REQUEST_TIMEOUT_MS,
+            ) ?? '300000',
+        },
+      ],
+      ORCHESTRATOR_FAST_RUNNER_ENV_NAMES,
+    )
+  }
+
+  if (backend === 'judge0' || backend === 'domjudge') {
+    return applyEnvironmentOverrides(
+      container,
+      [{ name: 'JUDGE_BACKEND', value: backend }],
+      ORCHESTRATOR_FAST_RUNNER_ENV_NAMES,
+    )
+  }
+
+  throw new Error(`Unsupported judge backend: ${backend}`)
+}
+
 function applyServiceTaskOverrides(region, service, input, image) {
+  if (service === 'orchestrator') {
+    input.containerDefinitions = input.containerDefinitions.map((container) =>
+      container.name === SERVICE_CONFIG[service].container
+        ? applyOrchestratorBackendOverrides({
+            ...container,
+            image,
+          })
+        : container,
+    )
+    return input
+  }
+
+  if (service === 'fastrunner') {
+    input.containerDefinitions = [fastrunnerDefinition(region, image)]
+    input.volumes = fastrunnerTaskDefinitionInput(region, image).volumes
+    input.requiresCompatibilities = ['EC2']
+    input.cpu = fastrunnerTaskCpu()
+    input.memory = fastrunnerTaskMemory()
+    input.runtimePlatform = {
+      cpuArchitecture: 'X86_64',
+      operatingSystemFamily: 'LINUX',
+    }
+    return input
+  }
+
   if (service === 'domjudge-server') {
     input.containerDefinitions = input.containerDefinitions.map((container) =>
       container.name === SERVICE_CONFIG[service].container
@@ -513,8 +842,23 @@ function applyServiceTaskOverrides(region, service, input, image) {
 
 function registerTaskDefinitionRevision(region, service, image) {
   const config = SERVICE_CONFIG[service]
-  const described = awsJson(region, ['ecs', 'describe-task-definition', '--task-definition', config.taskDefinition])
-  const input = sanitizeTaskDefinition(described.taskDefinition)
+  if (service === 'fastrunner') {
+    ensureCloudWatchLogGroup(region, config.logGroup)
+  }
+  const described = tryAwsJson(region, [
+    'ecs',
+    'describe-task-definition',
+    '--task-definition',
+    config.taskDefinition,
+  ])
+
+  if (!described?.taskDefinition && service !== 'fastrunner') {
+    throw new Error(`Task definition ${config.taskDefinition} does not exist.`)
+  }
+
+  const input = described?.taskDefinition
+    ? sanitizeTaskDefinition(described.taskDefinition)
+    : fastrunnerTaskDefinitionInput(region, image)
 
   applyServiceTaskOverrides(region, service, input, image)
 
@@ -672,6 +1016,131 @@ function updateService(region, cluster, serviceName, taskDefinitionArn) {
   ])
 }
 
+function describeService(region, cluster, serviceName) {
+  const described = tryAwsJson(region, [
+    'ecs',
+    'describe-services',
+    '--cluster',
+    cluster,
+    '--services',
+    serviceName,
+  ])
+  const service = described?.services?.[0]
+  if (!service || service.status === 'INACTIVE') {
+    return null
+  }
+  return service
+}
+
+function fastrunnerServiceConnectConfiguration() {
+  const config = SERVICE_CONFIG.fastrunner.serviceConnect
+  return {
+    enabled: true,
+    namespace: readArg('--service-connect-namespace', config.namespace),
+    services: [
+      {
+        portName: config.portName,
+        discoveryName: config.discoveryName,
+        clientAliases: [
+          {
+            port: config.port,
+            dnsName: config.dnsName,
+          },
+        ],
+      },
+    ],
+  }
+}
+
+function createFastrunnerService(region, cluster, serviceName, taskDefinitionArn) {
+  const template =
+    describeService(region, cluster, 'domjudge-judgehost') ??
+    describeService(region, cluster, 'domjudge-server')
+
+  if (!template) {
+    throw new Error(
+      'Unable to create fastrunner service because no DOMjudge template service exists in the judge cluster.',
+    )
+  }
+
+  const input = {
+    cluster,
+    serviceName,
+    taskDefinition: taskDefinitionArn,
+    desiredCount: 1,
+    deploymentConfiguration: template.deploymentConfiguration ?? {
+      deploymentCircuitBreaker: {
+        enable: true,
+        rollback: true,
+      },
+      maximumPercent: 200,
+      minimumHealthyPercent: 100,
+    },
+    networkConfiguration: template.networkConfiguration,
+    healthCheckGracePeriodSeconds: 0,
+    schedulingStrategy: 'REPLICA',
+    placementConstraints: template.placementConstraints ?? [],
+    placementStrategy: template.placementStrategy ?? [],
+    propagateTags: template.propagateTags ?? 'NONE',
+    enableECSManagedTags: template.enableECSManagedTags ?? true,
+    enableExecuteCommand: false,
+    serviceConnectConfiguration: fastrunnerServiceConnectConfiguration(),
+  }
+
+  if (template.capacityProviderStrategy?.length) {
+    input.capacityProviderStrategy = template.capacityProviderStrategy
+  } else if (template.launchType) {
+    input.launchType = template.launchType
+  }
+
+  console.log(`Creating service ${serviceName} -> ${taskDefinitionArn}`)
+  awsJson(region, ['ecs', 'create-service', '--cli-input-json', JSON.stringify(input)])
+}
+
+function deployService(region, cluster, service, serviceName, taskDefinitionArn) {
+  if (describeService(region, cluster, serviceName)) {
+    updateService(region, cluster, serviceName, taskDefinitionArn)
+    return
+  }
+
+  if (service === 'fastrunner') {
+    createFastrunnerService(region, cluster, serviceName, taskDefinitionArn)
+    return
+  }
+
+  updateService(region, cluster, serviceName, taskDefinitionArn)
+}
+
+function scaleServiceDesired(region, cluster, serviceName, desiredCount) {
+  if (!describeService(region, cluster, serviceName)) {
+    return
+  }
+
+  console.log(`Scaling service ${serviceName} -> desiredCount ${desiredCount}`)
+  run(resolveAwsCli(), [
+    '--region',
+    region,
+    'ecs',
+    'update-service',
+    '--cluster',
+    cluster,
+    '--service',
+    serviceName,
+    '--desired-count',
+    String(desiredCount),
+    '--query',
+    'service.serviceName',
+    '--output',
+    'text',
+  ])
+}
+
+function retireDomjudgeServices(region, cluster) {
+  for (const serviceName of ['domjudge-judgehost', 'domjudge-server']) {
+    scaleServiceDesired(region, cluster, serviceName, 0)
+  }
+}
+
 function sleep(milliseconds) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 }
@@ -797,14 +1266,17 @@ if (hasFlag('--help')) {
 Usage:
   npm run deploy:ecs -- -- --services orchestrator,api --tag 20260417-2
   npm run deploy:ecs -- -- --services judge0-server,judge0-worker --tag 20260417-2
+  npm run deploy:ecs -- -- --services fastrunner --tag 20260417-2
 
 Options:
   --tag                 Docker/ECR image tag (default: UTC timestamp)
   --region              AWS region (default: ap-northeast-2)
   --cluster             App ECS cluster name (default: loj-prod-app-cluster)
   --judge-cluster       Judge ECS cluster name (default: loj-prod-judge-cluster)
+  --service-connect-namespace Service Connect namespace for fastrunner (default: loj-internal)
   --services            Required comma-separated subset: orchestrator,api,web,judge0-server,judge0-worker
-                        DOMjudge cutover services: domjudge-server,domjudge-judgehost
+                        DOMjudge services: domjudge-server,domjudge-judgehost
+                        FastRunner service: fastrunner
   --subnets             Optional comma-separated migrate subnet ids
   --security-groups     Optional comma-separated migrate security group ids
   --orchestrator-service Override ECS service name for orchestrator
@@ -817,6 +1289,14 @@ Options:
   --domjudge-judgehost-daemons Number of judgedaemons in one judgehost task (default: 4)
   --domjudge-judgehost-cpu Task CPU units for domjudge-judgehost (default: daemons * 1024)
   --domjudge-judgehost-memory Task memory MiB for domjudge-judgehost (default: 7168)
+  --judge-backend       Backend injected into orchestrator task env (default: fast-runner)
+  --fast-runner-url     FastRunner URL injected when --judge-backend fast-runner (default: http://fastrunner:4020)
+  --fastrunner-cpu      Task CPU units for fastrunner (default: 4096)
+  --fastrunner-memory   Task memory MiB for fastrunner (default: 7168)
+  --fastrunner-max-parallel-jobs Max parallel jobs inside one fastrunner task (default: 4)
+  --fastrunner-max-queue-size Max queued jobs inside one fastrunner task (default: 64)
+  --fastrunner-cpu-affinity CPU affinity list passed to fastrunner (default: 0,1,2,3)
+  --retire-domjudge     Scale domjudge-server and domjudge-judgehost to 0 before fastrunner rollout
   --skip-build          Skip docker build/push
   --skip-migrate        Skip ECS migration task
   --allow-contract      Allow unapplied contract migrations after safety check
@@ -881,13 +1361,21 @@ if (shouldMigrate && (services.includes('orchestrator') || services.includes('ap
 }
 
 for (const service of services) {
-  updateService(region, clusterNames[service], serviceNames[service], taskDefinitions[service])
+  deployService(region, clusterNames[service], service, serviceNames[service], taskDefinitions[service])
 }
 
 if (shouldWait) {
   const groupedServices = groupServicesByCluster(services, clusterNames, serviceNames)
   for (const [clusterName, names] of groupedServices.entries()) {
     waitForServices(region, clusterName, names)
+  }
+}
+
+if (services.includes('fastrunner') && hasFlag('--retire-domjudge')) {
+  if (shouldWait) {
+    retireDomjudgeServices(region, judgeCluster)
+  } else {
+    console.warn('--retire-domjudge was skipped because --no-wait was set.')
   }
 }
 
