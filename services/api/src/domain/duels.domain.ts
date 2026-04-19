@@ -977,6 +977,7 @@ async function computeUserStandardScore(
       userId,
       verdict: SubmissionVerdict.ACCEPTED,
       problem: {
+        deletedAt: null,
         visibility: ProblemVisibility.PUBLIC,
       },
     },
@@ -1021,6 +1022,7 @@ async function pickProblemForMatch(
   const problems = await tx.problem.findMany({
     where: {
       visibility: ProblemVisibility.PUBLIC,
+      deletedAt: null,
       judgeDataStatus: ProblemJudgeDataStatus.READY,
       verificationStatus: ProblemVerificationStatus.VERIFIED,
       duelEligible: true,

@@ -93,7 +93,7 @@ async function handleAvatarChange(event: Event) {
     }
 
     avatarPreviewUrl.value = null
-    await fetchMe()
+    await fetchMe({ force: true })
   } catch (caught: any) {
     if (previewUrl.startsWith('blob:')) {
       URL.revokeObjectURL(previewUrl)
@@ -136,7 +136,7 @@ async function handleAvatarDelete() {
     }
 
     avatarPreviewUrl.value = null
-    await fetchMe()
+    await fetchMe({ force: true })
   } catch (caught: any) {
     avatarError.value =
       caught?.data?.message ??
@@ -172,7 +172,7 @@ async function handleSubmit() {
       },
     }
 
-    await fetchMe()
+    await fetchMe({ force: true })
     saved.value = true
   } catch (caught: any) {
     error.value =

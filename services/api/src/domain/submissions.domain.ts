@@ -128,8 +128,8 @@ export class SubmissionsService {
       throw new BadRequestException('Unsupported language.');
     }
 
-    const problem = await this.prisma.problem.findUnique({
-      where: { number: dto.problemNumber },
+    const problem = await this.prisma.problem.findFirst({
+      where: { number: dto.problemNumber, deletedAt: null },
       select: {
         id: true,
         number: true,
@@ -298,6 +298,8 @@ export class SubmissionsService {
               id: submissionId,
               userId: user.sub,
               problemId: problem.id,
+              problemNumberSnapshot: problem.number,
+              problemTitleSnapshot: problem.title,
               contestId: contest?.id,
               sourceStorageKey,
               sourceHash,
@@ -431,7 +433,9 @@ export class SubmissionsService {
       kind: SubmissionKind.NORMAL,
       languageKey: query.languageKey,
       verdict: query.verdict as SubmissionVerdict | undefined,
-      problem: problemNumber ? { number: problemNumber } : undefined,
+      problem: problemNumber
+        ? { number: problemNumber, deletedAt: null }
+        : { deletedAt: null },
       user: query.handle ? { handle: query.handle } : undefined,
       userId: onlyMine ? currentUser?.sub : undefined,
       AND: andFilters.length ? andFilters : undefined,
@@ -481,6 +485,7 @@ export class SubmissionsService {
             title: true,
             visibility: true,
             createdById: true,
+            deletedAt: true,
           },
         },
         user: {
@@ -1153,6 +1158,8 @@ function serializeSubmission(
     submittedAt: Date;
     startedAt: Date | null;
     finishedAt: Date | null;
+    problemNumberSnapshot?: number | null;
+    problemTitleSnapshot?: string | null;
     problem: { number: number; title: string };
     user: { handle: string; displayName: string };
     testcaseResults?: Array<{
@@ -1187,7 +1194,10 @@ function serializeSubmission(
     submittedAt: submission.submittedAt,
     startedAt: submission.startedAt,
     finishedAt: submission.finishedAt,
-    problem: submission.problem,
+    problem: {
+      number: submission.problemNumberSnapshot ?? submission.problem.number,
+      title: submission.problemTitleSnapshot ?? submission.problem.title,
+    },
     user: submission.user,
     testcaseResults: submission.testcaseResults,
   };
@@ -1206,6 +1216,8 @@ function serializeAdminJudgingSubmission(
     submittedAt: Date;
     startedAt: Date | null;
     finishedAt: Date | null;
+    problemNumberSnapshot?: number | null;
+    problemTitleSnapshot?: string | null;
     problem: { number: number; title: string };
     user: {
       handle: string;
@@ -1226,7 +1238,10 @@ function serializeAdminJudgingSubmission(
     submittedAt: submission.submittedAt,
     startedAt: submission.startedAt,
     finishedAt: submission.finishedAt,
-    problem: submission.problem,
+    problem: {
+      number: submission.problemNumberSnapshot ?? submission.problem.number,
+      title: submission.problemTitleSnapshot ?? submission.problem.title,
+    },
     user: submission.user,
   };
 }
@@ -1268,6 +1283,7 @@ function buildSubmissionVisibilityWhere(
   const orFilters: Prisma.SubmissionWhereInput[] = [
     {
       problem: {
+        deletedAt: null,
         visibility: ProblemVisibility.PUBLIC,
       },
     },
@@ -1280,6 +1296,7 @@ function buildSubmissionVisibilityWhere(
       },
       {
         problem: {
+          deletedAt: null,
           createdById: currentUser.sub,
         },
       },
@@ -1295,13 +1312,17 @@ function canViewSubmission(
   submission: {
     userId: string;
     problem: {
+      deletedAt?: Date | null;
       visibility: ProblemVisibility;
       createdById: string;
     };
   },
   currentUser?: AuthenticatedUser,
 ) {
-  if (submission.problem.visibility === ProblemVisibility.PUBLIC) {
+  if (
+    submission.problem.deletedAt === null &&
+    submission.problem.visibility === ProblemVisibility.PUBLIC
+  ) {
     return true;
   }
 
@@ -1314,6 +1335,10 @@ function canViewSubmission(
     currentUser.role === UserRole.MODERATOR
   ) {
     return true;
+  }
+
+  if (submission.problem.deletedAt !== null) {
+    return false;
   }
 
   return (

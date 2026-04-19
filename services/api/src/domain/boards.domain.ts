@@ -1560,8 +1560,8 @@ export class BoardsService {
       return null;
     }
 
-    const problem = await this.prisma.problem.findUnique({
-      where: { number: problemNumber },
+    const problem = await this.prisma.problem.findFirst({
+      where: { number: problemNumber, deletedAt: null },
       select: {
         id: true,
         visibility: true,

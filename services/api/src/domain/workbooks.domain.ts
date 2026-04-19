@@ -94,6 +94,7 @@ export class WorkbooksService {
 
     const filters: Prisma.WorkbookWhereInput[] = [];
     const readWhere = buildWorkbookReadWhere(user);
+    const visibleProblemWhere = buildWorkbookProblemReadWhere(user);
     if (readWhere) {
       filters.push(readWhere);
     }
@@ -169,7 +170,11 @@ export class WorkbooksService {
           },
           _count: {
             select: {
-              problems: true,
+              problems: {
+                where: {
+                  problem: visibleProblemWhere,
+                },
+              },
             },
           },
           likes: user
@@ -629,6 +634,7 @@ export class WorkbooksService {
 
     const problems = await this.prisma.problem.findMany({
       where: {
+        deletedAt: null,
         number: {
           in: uniqueProblemNumbers,
         },
@@ -943,16 +949,20 @@ function buildWorkbookProblemReadWhere(
   user?: AuthenticatedUser,
 ): Prisma.ProblemWhereInput {
   if (user && (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)) {
-    return {};
+    return {
+      deletedAt: null,
+    };
   }
 
   if (!user) {
     return {
+      deletedAt: null,
       visibility: ProblemVisibility.PUBLIC,
     };
   }
 
   return {
+    deletedAt: null,
     OR: [
       { visibility: ProblemVisibility.PUBLIC },
       { createdById: user.sub },

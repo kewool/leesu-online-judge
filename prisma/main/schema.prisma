@@ -243,6 +243,7 @@ model Problem {
   title                  String                       @unique
   difficulty             Int?
   visibility             ProblemVisibility            @default(DRAFT)
+  firstPublishedAt       DateTime?
   judgeDataStatus        ProblemJudgeDataStatus       @default(EMPTY)
   verificationStatus     ProblemVerificationStatus    @default(PENDING)
   verificationRequiredAt DateTime                     @default(now())
@@ -275,6 +276,7 @@ model Problem {
   createdById            String
   createdAt              DateTime                     @default(now())
   updatedAt              DateTime                     @updatedAt
+  deletedAt              DateTime?
   createdBy              User                         @relation(fields: [createdById], references: [id])
   tags                   ProblemTagOnProblem[]
   difficultyVotes        ProblemDifficultyVote[]
@@ -287,6 +289,8 @@ model Problem {
   duelMatches            DuelMatch[]
   similarityReviews      SubmissionSimilarityReview[]
   automationReviews      SubmissionAutomationReview[]
+
+  @@index([deletedAt])
 }
 
 model DuelQueueEntry {
@@ -598,6 +602,8 @@ model Submission {
   stdoutPreview                String?                      @db.Text
   stderrPreview                String?                      @db.Text
   judgeBatchId                 String?
+  problemNumberSnapshot        Int?
+  problemTitleSnapshot         String?
   submittedAt                  DateTime                     @default(now())
   startedAt                    DateTime?
   finishedAt                   DateTime?

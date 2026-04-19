@@ -434,6 +434,7 @@ export class UsersService {
     includePrivate: boolean,
   ) {
     const submissionProblemWhere: Prisma.ProblemWhereInput = {
+      deletedAt: null,
       createdById: {
         not: userId,
       },
@@ -462,6 +463,7 @@ export class UsersService {
       kind: SubmissionKind.NORMAL,
       verdict: SubmissionVerdict.ACCEPTED,
       problem: {
+        deletedAt: null,
         createdById: {
           not: userId,
         },
@@ -470,6 +472,7 @@ export class UsersService {
     const publicSolvedWhere: Prisma.SubmissionWhereInput = {
       ...totalSolvedWhere,
       problem: {
+        deletedAt: null,
         visibility: ProblemVisibility.PUBLIC,
         createdById: {
           not: userId,
@@ -803,6 +806,9 @@ export class UsersService {
         submissionAlertsEnabled: true,
         updatedAt: true,
         authoredProblems: {
+          where: {
+            deletedAt: null,
+          },
           orderBy: [{ updatedAt: 'desc' }],
           take: 10,
           select: {
@@ -1356,7 +1362,11 @@ const adminUserListSelect = {
   submissionBlockedReason: true,
   _count: {
     select: {
-      authoredProblems: true,
+      authoredProblems: {
+        where: {
+          deletedAt: null,
+        },
+      },
       posts: true,
       comments: true,
       workbooks: true,

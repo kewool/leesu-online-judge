@@ -420,6 +420,7 @@ export class ProblemsService {
     }
 
     const where: Prisma.ProblemWhereInput = {
+      deletedAt: null,
       createdById: onlyMine ? user?.sub : undefined,
       visibility: onlyMine
         ? undefined
@@ -613,7 +614,14 @@ export class ProblemsService {
         include: {
           _count: {
             select: {
-              problems: true,
+              problems: {
+                where: {
+                  problem: {
+                    visibility: ProblemVisibility.PUBLIC,
+                    deletedAt: null,
+                  },
+                },
+              },
             },
           },
         },
@@ -628,10 +636,13 @@ export class ProblemsService {
     ]);
 
     return {
-      items: tags.map((tag) => ({
-        ...tag,
-        problemCount: tag._count.problems,
-      })),
+      items: tags.map((tag) => {
+        const { _count, ...tagData } = tag;
+        return {
+          ...tagData,
+          problemCount: _count.problems,
+        };
+      }),
       pagination: {
         page,
         pageSize,
@@ -733,17 +744,27 @@ export class ProblemsService {
       include: {
         _count: {
           select: {
-            problems: true,
+            problems: {
+              where: {
+                problem: {
+                  visibility: ProblemVisibility.PUBLIC,
+                  deletedAt: null,
+                },
+              },
+            },
           },
         },
       },
     });
 
     return {
-      tag: {
-        ...tag,
-        problemCount: tag._count.problems,
-      },
+      tag: (() => {
+        const { _count, ...tagData } = tag;
+        return {
+          ...tagData,
+          problemCount: _count.problems,
+        };
+      })(),
     };
   }
 
@@ -894,14 +915,15 @@ export class ProblemsService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    const existing = await this.prisma.problem.findUnique({
-      where: { number: problemNumber },
+    const existing = await this.prisma.problem.findFirst({
+      where: { number: problemNumber, deletedAt: null },
       select: {
         id: true,
         number: true,
         title: true,
         createdById: true,
         visibility: true,
+        firstPublishedAt: true,
         judgeDataStatus: true,
         verificationStatus: true,
         judgeStrategy: true,
@@ -1004,6 +1026,8 @@ export class ProblemsService {
       invalidatesVerification && existing.visibility === ProblemVisibility.PUBLIC
         ? ProblemVisibility.DRAFT
         : dto.visibility;
+    const shouldMarkFirstPublished =
+      nextVisibility === ProblemVisibility.PUBLIC && existing.firstPublishedAt === null;
 
     const tagsUpdate =
       dto.tags === undefined
@@ -1027,6 +1051,7 @@ export class ProblemsService {
           number: dto.number,
           title: dto.title,
           visibility: nextVisibility,
+          firstPublishedAt: shouldMarkFirstPublished ? new Date() : undefined,
           verificationStatus: invalidatesVerification
             ? ProblemVerificationStatus.PENDING
             : undefined,
@@ -1087,24 +1112,21 @@ export class ProblemsService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    if (actor.role !== UserRole.ADMIN) {
-      throw new ForbiddenException(
-        'Only administrators can delete problems.',
-      );
-    }
-
-    const problem = await this.prisma.problem.findUnique({
-      where: { number: problemNumber },
+    const problem = await this.prisma.problem.findFirst({
+      where: { number: problemNumber, deletedAt: null },
       select: {
         id: true,
         number: true,
         title: true,
+        createdById: true,
+        firstPublishedAt: true,
         bundleManifestKey: true,
         testcaseBundleKey: true,
         assetPrefix: true,
         _count: {
           select: {
             duelMatches: true,
+            submissions: true,
           },
         },
       },
@@ -1114,6 +1136,18 @@ export class ProblemsService {
       throw new NotFoundException('Problem does not exist.');
     }
 
+    if (actor.role !== UserRole.ADMIN && actor.sub !== problem.createdById) {
+      throw new ForbiddenException(
+        'Only administrators or the author can delete this problem.',
+      );
+    }
+
+    if (actor.role !== UserRole.ADMIN && problem.firstPublishedAt !== null) {
+      throw new ForbiddenException(
+        'Published problems cannot be deleted by their authors.',
+      );
+    }
+
     if (problem._count.duelMatches > 0) {
       throw new ConflictException(
         'Problems used in duel history cannot be deleted.',
@@ -1121,21 +1155,75 @@ export class ProblemsService {
     }
 
     try {
-      await this.prisma.$transaction([
-        this.prisma.post.updateMany({
+      await this.prisma.$transaction(async (tx) => {
+        const deletedNumberState = await tx.problem.aggregate({
+          where: {
+            number: {
+              lt: 0,
+            },
+          },
+          _min: {
+            number: true,
+          },
+        });
+        const deletedNumber = Math.min(
+          -1,
+          (deletedNumberState._min.number ?? 0) - 1,
+        );
+
+        await tx.submission.updateMany({
+          where: {
+            problemId: problem.id,
+            OR: [
+              { problemNumberSnapshot: null },
+              { problemTitleSnapshot: null },
+            ],
+          },
+          data: {
+            problemNumberSnapshot: problem.number,
+            problemTitleSnapshot: problem.title,
+          },
+        });
+
+        await tx.post.updateMany({
           where: {
             problemId: problem.id,
           },
           data: {
             problemId: null,
           },
-        }),
-        this.prisma.problem.delete({
+        });
+        await tx.problemTagOnProblem.deleteMany({
+          where: { problemId: problem.id },
+        });
+        await tx.problemBookmark.deleteMany({
+          where: { problemId: problem.id },
+        });
+        await tx.problemDifficultyVote.deleteMany({
+          where: { problemId: problem.id },
+        });
+        await tx.problemNote.deleteMany({
+          where: { problemId: problem.id },
+        });
+        await tx.contestProblem.deleteMany({
+          where: { problemId: problem.id },
+        });
+        await tx.workbookProblem.deleteMany({
+          where: { problemId: problem.id },
+        });
+        await tx.problem.update({
           where: {
             id: problem.id,
           },
-        }),
-      ]);
+          data: {
+            number: deletedNumber,
+            title: `__deleted_problem_${problem.number}_${problem.id}`,
+            visibility: ProblemVisibility.DRAFT,
+            duelEligible: false,
+            deletedAt: new Date(),
+          },
+        });
+      });
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -1148,18 +1236,20 @@ export class ProblemsService {
       throw error;
     }
 
-    const storage = resolveProblemAssetStorage(problem);
-    await Promise.all([
-      this.storage
-        .deleteProblemObject(problem.bundleManifestKey)
-        .catch(() => undefined),
-      this.storage
-        .deleteProblemObject(problem.testcaseBundleKey)
-        .catch(() => undefined),
-      this.storage
-        .deleteProblemObjectsByPrefix(`${storage.assetPrefix}/`)
-        .catch(() => undefined),
-    ]);
+    if (problem._count.submissions === 0) {
+      const storage = resolveProblemAssetStorage(problem);
+      await Promise.all([
+        this.storage
+          .deleteProblemObject(problem.bundleManifestKey)
+          .catch(() => undefined),
+        this.storage
+          .deleteProblemObject(problem.testcaseBundleKey)
+          .catch(() => undefined),
+        this.storage
+          .deleteProblemObjectsByPrefix(`${storage.assetPrefix}/`)
+          .catch(() => undefined),
+      ]);
+    }
 
     return {
       deleted: true,
@@ -1471,8 +1561,8 @@ export class ProblemsService {
       );
     }
 
-    const problem = await this.prisma.problem.findUnique({
-      where: { number: problemNumber },
+    const problem = await this.prisma.problem.findFirst({
+      where: { number: problemNumber, deletedAt: null },
       include: {
         createdBy: {
           select: {
@@ -2216,8 +2306,8 @@ export class ProblemsService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    const problem = await this.prisma.problem.findUnique({
-      where: { number: problemNumber },
+    const problem = await this.prisma.problem.findFirst({
+      where: { number: problemNumber, deletedAt: null },
       select: {
         id: true,
         number: true,
@@ -2330,8 +2420,8 @@ export class ProblemsService {
     problemNumber: number,
     user?: AuthenticatedUser,
   ) {
-    const problem = await this.prisma.problem.findUnique({
-      where: { number: problemNumber },
+    const problem = await this.prisma.problem.findFirst({
+      where: { number: problemNumber, deletedAt: null },
       select: {
         id: true,
         number: true,
@@ -2401,8 +2491,8 @@ export class ProblemsService {
     problemNumber: number,
     user?: AuthenticatedUser,
   ) {
-    const problem = await this.prisma.problem.findUnique({
-      where: { number: problemNumber },
+    const problem = await this.prisma.problem.findFirst({
+      where: { number: problemNumber, deletedAt: null },
       include: {
         createdBy: {
           select: {
