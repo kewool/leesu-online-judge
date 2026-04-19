@@ -449,6 +449,7 @@ function handleSubmit() {
                 v-model="form.tagSearch"
                 class="ui-input"
                 :placeholder="text('카테고리 이름을 검색하세요.', 'Search category names.')"
+                @keydown.enter.prevent.stop
               />
               <p class="text-xs text-muted-foreground">
                 {{

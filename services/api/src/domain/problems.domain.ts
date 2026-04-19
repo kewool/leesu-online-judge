@@ -605,35 +605,27 @@ export class ProblemsService {
         : {}),
     };
 
-    const [tags, total] = await this.prisma.$transaction([
-      this.prisma.problemTag.findMany({
-        where,
-        include: {
-          _count: {
-            select: {
-              problems: {
-                where: {
-                  problem: {
-                    visibility: ProblemVisibility.PUBLIC,
-                    deletedAt: null,
-                  },
+    const allTags = await this.prisma.problemTag.findMany({
+      where,
+      include: {
+        _count: {
+          select: {
+            problems: {
+              where: {
+                problem: {
+                  visibility: ProblemVisibility.PUBLIC,
+                  deletedAt: null,
                 },
               },
             },
           },
         },
-        orderBy:
-          sort === 'popular'
-            ? [
-                { problems: { _count: 'desc' as const } },
-                { name: 'asc' as const },
-              ]
-            : [{ name: 'asc' as const }],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-      this.prisma.problemTag.count({ where }),
-    ]);
+      },
+    });
+    const total = allTags.length;
+    const tags = allTags
+      .sort((left, right) => compareProblemTags(left, right, sort))
+      .slice((page - 1) * pageSize, page * pageSize);
 
     return {
       items: tags.map((tag) => {
@@ -3216,6 +3208,27 @@ function normalizeProblemTagInput(value: string | number) {
 
 function normalizeProblemTagNameLookup(value: string) {
   return value.trim().toLowerCase();
+}
+
+const problemTagNameCollator = new Intl.Collator('ko-KR', {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+function compareProblemTags(
+  left: { id: number; name: string; _count: { problems: number } },
+  right: { id: number; name: string; _count: { problems: number } },
+  sort: string | undefined,
+) {
+  if (sort === 'popular') {
+    const countDiff = right._count.problems - left._count.problems;
+    if (countDiff !== 0) {
+      return countDiff;
+    }
+  }
+
+  const nameDiff = problemTagNameCollator.compare(left.name, right.name);
+  return nameDiff || left.id - right.id;
 }
 
 function parseProblemLanguageKey(value: string | undefined) {
