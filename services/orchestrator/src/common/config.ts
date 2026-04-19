@@ -63,7 +63,7 @@ const envSchema = z
     DOMJUDGE_DATABASE_URL: z.string().min(1).optional(),
     DEFAULT_TIME_LIMIT_MS: z.coerce.number().default(2000),
     DEFAULT_MEMORY_LIMIT_KB: z.coerce.number().default(262144),
-    SUBMISSION_POLL_INTERVAL_MS: z.coerce.number().default(1500),
+    SUBMISSION_POLL_INTERVAL_MS: z.coerce.number().default(500),
     SUBMISSION_POLL_TIMEOUT_MS: z.coerce.number().default(180000),
   })
   .superRefine((value, ctx) => {

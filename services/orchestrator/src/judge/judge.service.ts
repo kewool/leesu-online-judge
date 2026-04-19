@@ -158,6 +158,13 @@ type DomjudgeCompletedResult = {
   runUsageById: Map<string, DomjudgeRunResourceUsage>;
 };
 
+type DomjudgeProgressSnapshot = {
+  state: JudgeExecutionState;
+  statusId: number | null;
+  statusDescription: string;
+  timeSeconds: number | null;
+};
+
 @Injectable()
 export class JudgeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(JudgeService.name);
@@ -830,16 +837,14 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     languageKey: string,
   ): Promise<DomjudgeCompletedResult> {
     const startedAt = Date.now();
+    const progressSnapshots = new Map<number, string>();
 
     while (true) {
-      const [judgements, runs] = await Promise.all([
-        this.domjudge.listJudgements(),
-        this.domjudge.listRuns(),
-      ]);
+      const judgements = await this.domjudge.listJudgements({ submissionId });
       const judgement = this.findDomjudgeJudgement(judgements, submissionId);
       const judgementRuns = judgement
         ? sortDomjudgeRuns(
-            runs.filter((run) => run.judgement_id === judgement.id),
+            await this.domjudge.listRuns({ judgementId: judgement.id }),
           )
         : [];
 
@@ -848,6 +853,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         languageKey,
         judgement,
         judgementRuns,
+        progressSnapshots,
       );
 
       if (judgement?.judgement_type_id) {
@@ -901,15 +907,31 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     languageKey: string,
     judgement: DomjudgeJudgement | null,
     runs: DomjudgeRun[],
+    progressSnapshots: Map<number, string>,
   ) {
     if (!judgement) {
       return;
     }
 
-    await Promise.all(
-      runs.map((run, index) => {
+    const updates = runs.flatMap((run, index) => {
         const caseIndex = domjudgeRunCaseIndex(run, index + 1);
         const judgementType = run.judgement_type_id ?? judgement.judgement_type_id;
+        const snapshot: DomjudgeProgressSnapshot = {
+          state: judgementType
+            ? JudgeExecutionState.COMPLETED
+            : JudgeExecutionState.PROCESSING,
+          statusId: mapDomjudgeStatusId(judgementType),
+          statusDescription: judgementType
+            ? `DOMjudge ${judgementType}`
+            : `DOMjudge judgement ${judgement.id}`,
+          timeSeconds: domjudgeRunTimeSeconds(run),
+        };
+        const snapshotKey = JSON.stringify(snapshot);
+        if (progressSnapshots.get(caseIndex) === snapshotKey) {
+          return [];
+        }
+        progressSnapshots.set(caseIndex, snapshotKey);
+
         return this.judgePrisma.judgeExecution.updateMany({
           where: {
             batchId: judgeBatchId,
@@ -918,18 +940,12 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           },
           data: {
             languageKey,
-            state: judgementType
-              ? JudgeExecutionState.COMPLETED
-              : JudgeExecutionState.PROCESSING,
-            statusId: mapDomjudgeStatusId(judgementType),
-            statusDescription: judgementType
-              ? `DOMjudge ${judgementType}`
-              : `DOMjudge judgement ${judgement.id}`,
-            timeSeconds: domjudgeRunTimeSeconds(run),
+            ...snapshot,
           },
         });
-      }),
-    );
+      });
+
+    await Promise.all(updates);
   }
 
   private toDomjudgeFinalizedCases(

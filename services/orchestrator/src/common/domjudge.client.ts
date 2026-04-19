@@ -66,6 +66,20 @@ export type DomjudgeImportProblemResult = {
   messages?: Record<string, string[]>;
 };
 
+export type DomjudgeListJudgementsInput = {
+  contestId?: string;
+  submissionId?: string;
+  result?: string;
+};
+
+export type DomjudgeListRunsInput = {
+  contestId?: string;
+  judgementId?: string;
+  firstId?: string;
+  lastId?: string;
+  limit?: number;
+};
+
 export class DomjudgeHttpError extends Error {
   constructor(
     message: string,
@@ -143,15 +157,44 @@ export class DomjudgeClient {
     );
   }
 
-  async listJudgements(contestId = requireDomjudgeConfig().contestId) {
+  async listJudgements(input: DomjudgeListJudgementsInput = {}) {
+    const config = requireDomjudgeConfig();
+    const contestId = input.contestId ?? config.contestId;
+    const params = new URLSearchParams();
+    if (input.submissionId) {
+      params.set('submission_id', input.submissionId);
+    }
+    if (input.result) {
+      params.set('result', input.result);
+    }
+
     return this.request<DomjudgeJudgement[]>(
-      `/contests/${encodeURIComponent(contestId)}/judgements`,
+      withQuery(
+        `/contests/${encodeURIComponent(contestId)}/judgements`,
+        params,
+      ),
     );
   }
 
-  async listRuns(contestId = requireDomjudgeConfig().contestId) {
+  async listRuns(input: DomjudgeListRunsInput = {}) {
+    const config = requireDomjudgeConfig();
+    const contestId = input.contestId ?? config.contestId;
+    const params = new URLSearchParams();
+    if (input.judgementId) {
+      params.set('judging_id', input.judgementId);
+    }
+    if (input.firstId) {
+      params.set('first_id', input.firstId);
+    }
+    if (input.lastId) {
+      params.set('last_id', input.lastId);
+    }
+    if (input.limit !== undefined) {
+      params.set('limit', String(input.limit));
+    }
+
     return this.request<DomjudgeRun[]>(
-      `/contests/${encodeURIComponent(contestId)}/runs`,
+      withQuery(`/contests/${encodeURIComponent(contestId)}/runs`, params),
     );
   }
 
@@ -208,6 +251,11 @@ function buildBasicAuthHeader(username: string, password: string) {
 
 function normalizePath(path: string) {
   return path.startsWith('/') ? path : `/${path}`;
+}
+
+function withQuery(path: string, params: URLSearchParams) {
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
 }
 
 function stripTrailingSlash(value: string) {

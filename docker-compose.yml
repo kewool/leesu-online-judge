@@ -1,3 +1,22 @@
+x-domjudge-judgehost-env: &domjudge-judgehost-env
+  CONTAINER_TIMEZONE: Asia/Seoul
+  DOMSERVER_BASEURL: http://domjudge-domserver/
+  JUDGEDAEMON_USERNAME: judgehost
+  JUDGEDAEMON_PASSWORD: domjudge-judgehost
+  DOMJUDGE_CREATE_WRITABLE_TEMP_DIR: 1
+
+x-domjudge-judgehost-base: &domjudge-judgehost-base
+  image: local/domjudge/judgehost:9.0.0-local
+  restart: unless-stopped
+  privileged: true
+  depends_on:
+    domjudge-domserver:
+      condition: service_healthy
+  environment:
+    <<: *domjudge-judgehost-env
+  volumes:
+    - /sys/fs/cgroup:/sys/fs/cgroup:rw
+
 services:
   main-db:
     image: postgres:16
@@ -110,23 +129,33 @@ services:
     ports:
       - "12345:80"
 
-  domjudge-judgehost:
-    image: local/domjudge/judgehost:9.0.0-local
-    restart: unless-stopped
+  domjudge-judgehost-0:
+    <<: *domjudge-judgehost-base
     hostname: judgedaemon-0
-    privileged: true
-    depends_on:
-      domjudge-domserver:
-        condition: service_healthy
     environment:
-      CONTAINER_TIMEZONE: Asia/Seoul
-      DOMSERVER_BASEURL: http://domjudge-domserver/
-      JUDGEDAEMON_USERNAME: judgehost
-      JUDGEDAEMON_PASSWORD: domjudge-judgehost
+      <<: *domjudge-judgehost-env
       DAEMON_ID: 0
-      DOMJUDGE_CREATE_WRITABLE_TEMP_DIR: 1
-    volumes:
-      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+
+  domjudge-judgehost-1:
+    <<: *domjudge-judgehost-base
+    hostname: judgedaemon-1
+    environment:
+      <<: *domjudge-judgehost-env
+      DAEMON_ID: 1
+
+  domjudge-judgehost-2:
+    <<: *domjudge-judgehost-base
+    hostname: judgedaemon-2
+    environment:
+      <<: *domjudge-judgehost-env
+      DAEMON_ID: 2
+
+  domjudge-judgehost-3:
+    <<: *domjudge-judgehost-base
+    hostname: judgedaemon-3
+    environment:
+      <<: *domjudge-judgehost-env
+      DAEMON_ID: 3
 
   api:
     build:
@@ -163,7 +192,13 @@ services:
         condition: service_started
       domjudge-domserver:
         condition: service_healthy
-      domjudge-judgehost:
+      domjudge-judgehost-0:
+        condition: service_started
+      domjudge-judgehost-1:
+        condition: service_started
+      domjudge-judgehost-2:
+        condition: service_started
+      domjudge-judgehost-3:
         condition: service_started
     env_file:
       - services/orchestrator/.env

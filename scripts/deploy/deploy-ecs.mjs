@@ -13,6 +13,8 @@ const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
 const DOMJUDGE_SECRET_NAME = process.env.DOMJUDGE_SECRET_NAME ?? 'loj-prod-domjudge-env'
 const DOMJUDGE_SERVER_BASE_URL =
   process.env.DOMJUDGE_SERVER_BASE_URL ?? 'http://domjudge-server/'
+const DEFAULT_DOMJUDGE_JUDGEHOST_DAEMON_COUNT = 4
+const DEFAULT_DOMJUDGE_JUDGEHOST_MEMORY = '7168'
 const DEPLOY_ORDER = [
   'orchestrator',
   'api',
@@ -122,6 +124,14 @@ function parseList(value) {
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean)
+}
+
+function parsePositiveInteger(value, label) {
+  const parsed = Number.parseInt(String(value), 10)
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`${label} must be a positive integer.`)
+  }
+  return parsed
 }
 
 function parseServices(value) {
@@ -372,18 +382,58 @@ function domjudgeServerDefinition(region, container, image) {
   }
 }
 
-function domjudgeJudgehostDefinition(region, container, image) {
+function domjudgeJudgehostDaemonCount() {
+  return parsePositiveInteger(
+    readArg(
+      '--domjudge-judgehost-daemons',
+      process.env.DOMJUDGE_JUDGEHOST_DAEMONS ?? String(DEFAULT_DOMJUDGE_JUDGEHOST_DAEMON_COUNT),
+    ),
+    '--domjudge-judgehost-daemons',
+  )
+}
+
+function domjudgeJudgehostTaskCpu(daemonCount) {
+  return String(
+    parsePositiveInteger(
+      readArg(
+        '--domjudge-judgehost-cpu',
+        process.env.DOMJUDGE_JUDGEHOST_TASK_CPU ?? String(daemonCount * 1024),
+      ),
+      '--domjudge-judgehost-cpu',
+    ),
+  )
+}
+
+function domjudgeJudgehostTaskMemory() {
+  return String(
+    parsePositiveInteger(
+      readArg(
+        '--domjudge-judgehost-memory',
+        process.env.DOMJUDGE_JUDGEHOST_TASK_MEMORY ?? DEFAULT_DOMJUDGE_JUDGEHOST_MEMORY,
+      ),
+      '--domjudge-judgehost-memory',
+    ),
+  )
+}
+
+function domjudgeJudgehostDefinition(region, container, image, daemonId) {
   const secretArn = resolveSecretArn(region, DOMJUDGE_SECRET_NAME)
+
   return {
     ...container,
+    name: `domjudge-judgehost-${daemonId}`,
     image,
-    command: undefined,
+    command: [
+      '/bin/bash',
+      '-lc',
+      `hostname judgedaemon-${daemonId} && exec /scripts/start.sh`,
+    ],
     entryPoint: undefined,
     portMappings: [],
     environment: [
       { name: 'CONTAINER_TIMEZONE', value: 'Asia/Seoul' },
       { name: 'DOMSERVER_BASEURL', value: DOMJUDGE_SERVER_BASE_URL },
-      { name: 'DAEMON_ID', value: '0' },
+      { name: 'DAEMON_ID', value: String(daemonId) },
       { name: 'DOMJUDGE_CREATE_WRITABLE_TEMP_DIR', value: '1' },
     ],
     secrets: secretEntries(secretArn, ['JUDGEDAEMON_USERNAME', 'JUDGEDAEMON_PASSWORD']),
@@ -401,6 +451,12 @@ function domjudgeJudgehostDefinition(region, container, image) {
   }
 }
 
+function domjudgeJudgehostDefinitions(region, container, image, daemonCount) {
+  return Array.from({ length: daemonCount }, (_, daemonId) =>
+    domjudgeJudgehostDefinition(region, container, image, daemonId),
+  )
+}
+
 function applyServiceTaskOverrides(region, service, input, image) {
   if (service === 'domjudge-server') {
     input.containerDefinitions = input.containerDefinitions.map((container) =>
@@ -413,10 +469,24 @@ function applyServiceTaskOverrides(region, service, input, image) {
   }
 
   if (service === 'domjudge-judgehost') {
-    input.containerDefinitions = input.containerDefinitions.map((container) =>
-      container.name === SERVICE_CONFIG[service].container
-        ? domjudgeJudgehostDefinition(region, container, image)
-        : container,
+    const templateContainer =
+      input.containerDefinitions.find((container) => container.name === SERVICE_CONFIG[service].container) ??
+      input.containerDefinitions.find((container) =>
+        container.name.startsWith(`${SERVICE_CONFIG[service].container}-`),
+      )
+
+    if (!templateContainer) {
+      throw new Error(`Unable to find a template container for ${service}.`)
+    }
+
+    const daemonCount = domjudgeJudgehostDaemonCount()
+    input.cpu = domjudgeJudgehostTaskCpu(daemonCount)
+    input.memory = domjudgeJudgehostTaskMemory()
+    input.containerDefinitions = domjudgeJudgehostDefinitions(
+      region,
+      templateContainer,
+      image,
+      daemonCount,
     )
     input.volumes = [
       {
@@ -736,6 +806,9 @@ Options:
   --judge0-worker-service Override ECS service name for judge0-worker
   --domjudge-server-service Override ECS service name for domjudge-server
   --domjudge-judgehost-service Override ECS service name for domjudge-judgehost
+  --domjudge-judgehost-daemons Number of judgedaemons in one judgehost task (default: 4)
+  --domjudge-judgehost-cpu Task CPU units for domjudge-judgehost (default: daemons * 1024)
+  --domjudge-judgehost-memory Task memory MiB for domjudge-judgehost (default: 7168)
   --skip-build          Skip docker build/push
   --skip-migrate        Skip ECS migration task
   --allow-contract      Allow unapplied contract migrations after safety check
