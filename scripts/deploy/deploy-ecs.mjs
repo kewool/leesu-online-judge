@@ -15,6 +15,7 @@ const DOMJUDGE_SERVER_BASE_URL =
   process.env.DOMJUDGE_SERVER_BASE_URL ?? 'http://domjudge-server/'
 const DEFAULT_DOMJUDGE_JUDGEHOST_DAEMON_COUNT = 4
 const DEFAULT_DOMJUDGE_JUDGEHOST_MEMORY = '7168'
+const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
 const DEPLOY_ORDER = [
   'orchestrator',
   'api',
@@ -426,7 +427,7 @@ function domjudgeJudgehostDefinition(region, container, image, daemonId) {
     command: [
       '/bin/bash',
       '-lc',
-      `hostname judgedaemon-${daemonId} && exec /scripts/start.sh`,
+      `hostname judgedaemon-${daemonId} && echo "127.0.1.1 judgedaemon-${daemonId}" >> /etc/hosts && exec /scripts/start.sh`,
     ],
     entryPoint: undefined,
     portMappings: [],
@@ -675,10 +676,17 @@ function sleep(milliseconds) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 }
 
+function deployWaitTimeoutMs() {
+  return parsePositiveInteger(
+    readArg('--wait-timeout-ms', process.env.ECS_DEPLOY_WAIT_TIMEOUT_MS ?? String(DEFAULT_WAIT_TIMEOUT_MS)),
+    '--wait-timeout-ms',
+  )
+}
+
 function waitForServices(region, cluster, serviceNames) {
   console.log(`Waiting for primary deployments to become ready...`)
   const startedAt = Date.now()
-  const timeoutMs = 15 * 60 * 1000
+  const timeoutMs = deployWaitTimeoutMs()
   const pending = new Set(serviceNames)
   const printedReady = new Set()
 
@@ -813,6 +821,7 @@ Options:
   --skip-migrate        Skip ECS migration task
   --allow-contract      Allow unapplied contract migrations after safety check
   --no-wait             Do not wait for services to become stable
+  --wait-timeout-ms     ECS service wait timeout in milliseconds (default: 1800000)
 `)
   process.exit(0)
 }

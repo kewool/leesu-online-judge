@@ -165,6 +165,19 @@ type DomjudgeProgressSnapshot = {
   timeSeconds: number | null;
 };
 
+type JudgeProgressExecution = {
+  caseIndex: number;
+  state: JudgeExecutionState;
+  statusDescription: string | null;
+};
+
+type JudgeProgressBatch = {
+  state: JudgeBatchState;
+  pollAttempts: number;
+  manifestSnapshot: unknown;
+  executions: JudgeProgressExecution[];
+} | null;
+
 @Injectable()
 export class JudgeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(JudgeService.name);
@@ -338,7 +351,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       const manifest = await this.storage.getProblemJson<ProblemManifest>(
         problem.bundleManifestKey,
       );
-      const syncPackage = await this.buildDomjudgeProblemPackage(problem, manifest);
+      const syncPackage = await this.buildDomjudgeProblemPackage(
+        problem,
+        manifest,
+      );
       const domjudgeProblems = await this.domjudge.listProblems();
       const existingProblem = domjudgeProblems.find(
         (item) => item.id === syncPackage.problemId,
@@ -427,20 +443,114 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
+    const queueMetrics = await this.readQueueMetrics();
+
+    return {
+      progress: this.buildSubmissionProgress(
+        submission.status,
+        judgeBatch,
+        queueMetrics,
+      ),
+    };
+  }
+
+  async getSubmissionsProgress(submissionIds: unknown[]) {
+    const uniqueSubmissionIds = [
+      ...new Set(
+        submissionIds
+          .filter(
+            (submissionId): submissionId is string =>
+              typeof submissionId === 'string',
+          )
+          .map((submissionId) => submissionId.trim())
+          .filter(Boolean),
+      ),
+    ].slice(0, 100);
+
+    if (uniqueSubmissionIds.length === 0) {
+      return { progressBySubmissionId: {} };
+    }
+
+    const [submissions, judgeBatches, queueMetrics] = await Promise.all([
+      this.mainPrisma.submission.findMany({
+        where: {
+          id: {
+            in: uniqueSubmissionIds,
+          },
+        },
+        select: {
+          id: true,
+          status: true,
+        },
+      }),
+      this.judgePrisma.judgeBatch.findMany({
+        where: {
+          submissionId: {
+            in: uniqueSubmissionIds,
+          },
+        },
+        include: {
+          executions: {
+            where: {
+              stage: JudgeExecutionStage.PROGRAM,
+            },
+            select: {
+              caseIndex: true,
+              state: true,
+              statusDescription: true,
+            },
+            orderBy: {
+              caseIndex: 'asc',
+            },
+          },
+        },
+      }),
+      this.readQueueMetrics(),
+    ]);
+
+    const judgeBatchBySubmissionId = new Map(
+      judgeBatches.map((judgeBatch) => [judgeBatch.submissionId, judgeBatch]),
+    );
+    const progressBySubmissionId: Record<string, unknown> = {};
+
+    for (const submission of submissions) {
+      progressBySubmissionId[submission.id] = this.buildSubmissionProgress(
+        submission.status,
+        judgeBatchBySubmissionId.get(submission.id) ?? null,
+        queueMetrics,
+      );
+    }
+
+    return { progressBySubmissionId };
+  }
+
+  private async readQueueMetrics() {
     const [queueDepthRaw, avgWaitMsRaw] = await Promise.all([
       this.redis.appPublisher.get('oj:judge:queueDepth'),
       this.redis.appPublisher.get('oj:judge:avgWaitMs'),
     ]);
+    return { queueDepthRaw, avgWaitMsRaw };
+  }
 
+  private buildSubmissionProgress(
+    status: SubmissionStatus,
+    judgeBatch: JudgeProgressBatch,
+    queueMetrics: { queueDepthRaw: string | null; avgWaitMsRaw: string | null },
+  ) {
     const totalCases = Array.isArray(judgeBatch?.manifestSnapshot)
       ? 0
-      : Array.isArray((judgeBatch?.manifestSnapshot as { cases?: unknown[] } | null)?.cases)
-        ? ((judgeBatch?.manifestSnapshot as { cases: unknown[] }).cases.length ?? 0)
-        : judgeBatch?.executions.length ?? 0;
+      : Array.isArray(
+            (judgeBatch?.manifestSnapshot as { cases?: unknown[] } | null)
+              ?.cases,
+          )
+        ? ((judgeBatch?.manifestSnapshot as { cases: unknown[] }).cases
+            .length ?? 0)
+        : (judgeBatch?.executions.length ?? 0);
 
     const completedCases =
-      judgeBatch?.executions.filter((execution) => isExecutionTerminal(execution.state))
-        .length ?? 0;
+      judgeBatch?.executions.filter((execution) =>
+        isExecutionTerminal(execution.state),
+      ).length ?? 0;
 
     const currentExecution =
       judgeBatch?.executions.find(
@@ -454,45 +564,48 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       null;
     const visibleProgressCases =
       completedCases +
-      (submission.status === SubmissionStatus.RUNNING && currentExecution ? 1 : 0);
+      (status === SubmissionStatus.RUNNING && currentExecution ? 1 : 0);
 
     const percent =
-      submission.status === SubmissionStatus.COMPLETED ||
-      submission.status === SubmissionStatus.FAILED
+      status === SubmissionStatus.COMPLETED ||
+      status === SubmissionStatus.FAILED
         ? 100
         : totalCases > 0
           ? Math.max(
               visibleProgressCases > 0 ? 1 : 0,
-              Math.min(99, Math.floor((visibleProgressCases / totalCases) * 100)),
+              Math.min(
+                99,
+                Math.floor((visibleProgressCases / totalCases) * 100),
+              ),
             )
           : 0;
 
     return {
-      progress: {
-        state: submission.status,
-        batchState: judgeBatch?.state ?? null,
-        percent,
-        totalCases,
-        completedCases,
-        processingCases:
-          currentExecution?.state === JudgeExecutionState.PROCESSING ? 1 : 0,
-        currentCase:
-          currentExecution && Number.isInteger(currentExecution.caseIndex)
-            ? currentExecution.caseIndex + 1
-            : null,
-        currentStatusDescription: currentExecution?.statusDescription ?? null,
-        pollAttempts: judgeBatch?.pollAttempts ?? 0,
-        queueDepth:
-          submission.status !== SubmissionStatus.QUEUED ||
-          queueDepthRaw === null || Number.isNaN(Number(queueDepthRaw))
-            ? null
-            : Number(queueDepthRaw),
-        estimatedWaitMs:
-          submission.status !== SubmissionStatus.QUEUED ||
-          avgWaitMsRaw === null || Number.isNaN(Number(avgWaitMsRaw))
-            ? null
-            : Number(avgWaitMsRaw),
-      },
+      state: status,
+      batchState: judgeBatch?.state ?? null,
+      percent,
+      totalCases,
+      completedCases,
+      processingCases:
+        currentExecution?.state === JudgeExecutionState.PROCESSING ? 1 : 0,
+      currentCase:
+        currentExecution && Number.isInteger(currentExecution.caseIndex)
+          ? currentExecution.caseIndex + 1
+          : null,
+      currentStatusDescription: currentExecution?.statusDescription ?? null,
+      pollAttempts: judgeBatch?.pollAttempts ?? 0,
+      queueDepth:
+        status !== SubmissionStatus.QUEUED ||
+        queueMetrics.queueDepthRaw === null ||
+        Number.isNaN(Number(queueMetrics.queueDepthRaw))
+          ? null
+          : Number(queueMetrics.queueDepthRaw),
+      estimatedWaitMs:
+        status !== SubmissionStatus.QUEUED ||
+        queueMetrics.avgWaitMsRaw === null ||
+        Number.isNaN(Number(queueMetrics.avgWaitMsRaw))
+          ? null
+          : Number(queueMetrics.avgWaitMsRaw),
     };
   }
 
@@ -600,9 +713,17 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       try {
         const finalizedCases =
           orchestratorConfig.judgeBackend === 'domjudge'
-            ? await this.runDomjudgeSubmission(submission, manifest, judgeBatch.id)
+            ? await this.runDomjudgeSubmission(
+                submission,
+                manifest,
+                judgeBatch.id,
+              )
             : await this.runCases(submission, manifest, judgeBatch.id);
-        await this.finalizeSubmission(submission, judgeBatch.id, finalizedCases);
+        await this.finalizeSubmission(
+          submission,
+          judgeBatch.id,
+          finalizedCases,
+        );
         await this.judgePrisma.judgeBatch.update({
           where: { id: judgeBatch.id },
           data: {
@@ -914,36 +1035,37 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     }
 
     const updates = runs.flatMap((run, index) => {
-        const caseIndex = domjudgeRunCaseIndex(run, index + 1);
-        const judgementType = run.judgement_type_id ?? judgement.judgement_type_id;
-        const snapshot: DomjudgeProgressSnapshot = {
-          state: judgementType
-            ? JudgeExecutionState.COMPLETED
-            : JudgeExecutionState.PROCESSING,
-          statusId: mapDomjudgeStatusId(judgementType),
-          statusDescription: judgementType
-            ? `DOMjudge ${judgementType}`
-            : `DOMjudge judgement ${judgement.id}`,
-          timeSeconds: domjudgeRunTimeSeconds(run),
-        };
-        const snapshotKey = JSON.stringify(snapshot);
-        if (progressSnapshots.get(caseIndex) === snapshotKey) {
-          return [];
-        }
-        progressSnapshots.set(caseIndex, snapshotKey);
+      const caseIndex = domjudgeRunCaseIndex(run, index + 1);
+      const judgementType =
+        run.judgement_type_id ?? judgement.judgement_type_id;
+      const snapshot: DomjudgeProgressSnapshot = {
+        state: judgementType
+          ? JudgeExecutionState.COMPLETED
+          : JudgeExecutionState.PROCESSING,
+        statusId: mapDomjudgeStatusId(judgementType),
+        statusDescription: judgementType
+          ? `DOMjudge ${judgementType}`
+          : `DOMjudge judgement ${judgement.id}`,
+        timeSeconds: domjudgeRunTimeSeconds(run),
+      };
+      const snapshotKey = JSON.stringify(snapshot);
+      if (progressSnapshots.get(caseIndex) === snapshotKey) {
+        return [];
+      }
+      progressSnapshots.set(caseIndex, snapshotKey);
 
-        return this.judgePrisma.judgeExecution.updateMany({
-          where: {
-            batchId: judgeBatchId,
-            caseIndex,
-            stage: JudgeExecutionStage.PROGRAM,
-          },
-          data: {
-            languageKey,
-            ...snapshot,
-          },
-        });
+      return this.judgePrisma.judgeExecution.updateMany({
+        where: {
+          batchId: judgeBatchId,
+          caseIndex,
+          stage: JudgeExecutionStage.PROGRAM,
+        },
+        data: {
+          languageKey,
+          ...snapshot,
+        },
       });
+    });
 
     await Promise.all(updates);
   }
@@ -954,7 +1076,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   ): FinalizedCase[] {
     const verdict = mapDomjudgeVerdict(result.judgement.judgement_type_id);
     const scoreByCaseIndex = new Map(
-      manifest.cases.map((testcase) => [testcase.index, testcase.score] as const),
+      manifest.cases.map(
+        (testcase) => [testcase.index, testcase.score] as const,
+      ),
     );
 
     if (result.runs.length === 0) {
@@ -964,7 +1088,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           verdict,
           runtimeMs: domjudgeJudgementRuntimeMs(result.judgement),
           memoryKb: maxDomjudgeMemoryKb(result.runUsageById),
-          score: verdict === SubmissionVerdict.ACCEPTED ? totalManifestScore(manifest) : 0,
+          score:
+            verdict === SubmissionVerdict.ACCEPTED
+              ? totalManifestScore(manifest)
+              : 0,
           compilerOutput:
             verdict === SubmissionVerdict.COMPILATION_ERROR
               ? 'DOMjudge reported compiler error.'
@@ -1011,7 +1138,11 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           });
         }
       }
-    } else if (finalizedCases.every((item) => item.verdict === SubmissionVerdict.ACCEPTED)) {
+    } else if (
+      finalizedCases.every(
+        (item) => item.verdict === SubmissionVerdict.ACCEPTED,
+      )
+    ) {
       const firstMissingCase = manifest.cases.find(
         (testcase) => !finalizedCaseIndexes.has(testcase.index),
       );
@@ -1025,7 +1156,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
-    return finalizedCases.sort((left, right) => left.caseIndex - right.caseIndex);
+    return finalizedCases.sort(
+      (left, right) => left.caseIndex - right.caseIndex,
+    );
   }
 
   private async syncDomjudgeFinalExecutions(
@@ -1104,7 +1237,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
 
     const artifactKey = this.buildCompileArtifactKey(submission);
     try {
-      const compileResult = await this.compileProgramArtifact(submission, artifactKey);
+      const compileResult = await this.compileProgramArtifact(
+        submission,
+        artifactKey,
+      );
 
       if (
         mapJudgeVerdict(
@@ -1180,14 +1316,19 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           cpu_time_limit:
             (testcase.timeLimitMs ?? submission.problem.timeLimitMs) / 1000,
           wall_time_limit:
-            ((testcase.timeLimitMs ?? submission.problem.timeLimitMs) * 2) / 1000,
-          memory_limit: testcase.memoryLimitKb ?? submission.problem.memoryLimitKb,
+            ((testcase.timeLimitMs ?? submission.problem.timeLimitMs) * 2) /
+            1000,
+          memory_limit:
+            testcase.memoryLimitKb ?? submission.problem.memoryLimitKb,
           redirect_stderr_to_stdout: false,
           enable_network: false,
         })),
       );
 
-      if (tokens.length !== loadedBatch.length || tokens.some((token) => !token?.token)) {
+      if (
+        tokens.length !== loadedBatch.length ||
+        tokens.some((token) => !token?.token)
+      ) {
         throw new InternalServerErrorException(
           `Judge0 did not return tokens for all cases in batch starting at case ${loadedBatch[0]?.testcase.index + 1}.`,
         );
@@ -1250,7 +1391,11 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
                 testcase.score,
                 programResult,
               )
-            : this.toFinalizedCase(testcase.index, testcase.score, programResult);
+            : this.toFinalizedCase(
+                testcase.index,
+                testcase.score,
+                programResult,
+              );
 
         finalizedCases.push(finalizedCase);
 
@@ -1290,7 +1435,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     });
 
     const loadedCaseByIndex = new Map(
-      loadedCases.map((loadedCase) => [loadedCase.testcase.index, loadedCase] as const),
+      loadedCases.map(
+        (loadedCase) => [loadedCase.testcase.index, loadedCase] as const,
+      ),
     );
     const finalizedCases: FinalizedCase[] = [];
 
@@ -1361,10 +1508,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       );
 
       const tokenByCaseIndex = new Map(
-        chunkGroup.map((chunk, index) => [
-          chunk[0]!.testcase.index,
-          tokens[index]!.token,
-        ] as const),
+        chunkGroup.map(
+          (chunk, index) =>
+            [chunk[0]!.testcase.index, tokens[index]!.token] as const,
+        ),
       );
       const caseResults = programResults
         .flatMap((programResult) => {
@@ -1378,7 +1525,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             token: programResult.token,
           }));
         })
-        .sort((left, right) => left.caseResult.case_index - right.caseResult.case_index);
+        .sort(
+          (left, right) =>
+            left.caseResult.case_index - right.caseResult.case_index,
+        );
 
       for (const { caseResult, token } of caseResults) {
         const loadedCase = loadedCaseByIndex.get(caseResult.case_index);
@@ -1547,7 +1697,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
 
   private buildCompileArtifactKey(submission: LoadedSubmission) {
     return createHash('sha256')
-      .update(`${PROGRAM_COMPILE_ARTIFACT_VERSION}:${submission.id}:${randomUUID()}`)
+      .update(
+        `${PROGRAM_COMPILE_ARTIFACT_VERSION}:${submission.id}:${randomUUID()}`,
+      )
       .digest('hex');
   }
 
@@ -1559,9 +1711,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     return COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS.has(languageKey);
   }
 
-  private async cleanupProgramArtifact(
-    artifactKey: string,
-  ) {
+  private async cleanupProgramArtifact(artifactKey: string) {
     await this.storage.deleteSubmissionArtifact(
       this.buildCompileArtifactObjectKey(artifactKey),
     );
@@ -1624,7 +1774,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       },
     });
 
-    const checkerResult = (await this.pollForResults([checkerTokens[0]!.token]))[0]!;
+    const checkerResult = (
+      await this.pollForResults([checkerTokens[0]!.token])
+    )[0]!;
     await this.updateExecutionRecord(
       judgeBatchId,
       caseIndex,
@@ -1633,12 +1785,15 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       checkerResult,
     );
 
-    const checkerVerdict = this.toFinalizedCase(caseIndex, score, checkerResult);
+    const checkerVerdict = this.toFinalizedCase(
+      caseIndex,
+      score,
+      checkerResult,
+    );
     return {
       ...preliminary,
       verdict: checkerVerdict.verdict,
-      score:
-        checkerVerdict.verdict === SubmissionVerdict.ACCEPTED ? score : 0,
+      score: checkerVerdict.verdict === SubmissionVerdict.ACCEPTED ? score : 0,
       checkerMessage: checkerResult.stdout?.trim(),
     };
   }
@@ -1648,7 +1803,11 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     let results = await this.fetchBatchResults(tokens);
     await this.syncExecutionProgress(results);
 
-    while (results.some((result) => isPendingStatus(result.status_id, result.status?.id))) {
+    while (
+      results.some((result) =>
+        isPendingStatus(result.status_id, result.status?.id),
+      )
+    ) {
       if (Date.now() - startedAt > orchestratorConfig.defaults.pollTimeoutMs) {
         throw new InternalServerErrorException('Judge0 polling timed out.');
       }
@@ -1684,22 +1843,26 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     }));
   }
 
-  private async submitProgramRequests(programRequests: Array<{
-    language_id: number;
-    source_code: string;
-    stdin?: string;
-    expected_output?: string;
-    additional_files?: string;
-    cpu_time_limit?: number;
-    wall_time_limit?: number;
-    memory_limit?: number;
-    redirect_stderr_to_stdout?: boolean;
-    enable_network?: boolean;
-  }>): Promise<Array<{ token: string }>> {
+  private async submitProgramRequests(
+    programRequests: Array<{
+      language_id: number;
+      source_code: string;
+      stdin?: string;
+      expected_output?: string;
+      additional_files?: string;
+      cpu_time_limit?: number;
+      wall_time_limit?: number;
+      memory_limit?: number;
+      redirect_stderr_to_stdout?: boolean;
+      enable_network?: boolean;
+    }>,
+  ): Promise<Array<{ token: string }>> {
     if (programRequests.length > JUDGE0_BATCH_LIMIT) {
       const midpoint = Math.ceil(programRequests.length / 2);
       return [
-        ...(await this.submitProgramRequests(programRequests.slice(0, midpoint))),
+        ...(await this.submitProgramRequests(
+          programRequests.slice(0, midpoint),
+        )),
         ...(await this.submitProgramRequests(programRequests.slice(midpoint))),
       ];
     }
@@ -1748,7 +1911,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   ) {
     await Promise.all(
       results
-        .filter((result) => typeof result.token === 'string' && result.token.length > 0)
+        .filter(
+          (result) =>
+            typeof result.token === 'string' && result.token.length > 0,
+        )
         .map((result) => {
           const statusId = result.status?.id ?? result.status_id;
           return this.judgePrisma.judgeExecution.updateMany({
@@ -1822,7 +1988,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     if (
       !parsed ||
       typeof parsed !== 'object' ||
-      (parsed as { version?: unknown }).version !== PROGRAM_RUN_MANY_RESULTS_VERSION ||
+      (parsed as { version?: unknown }).version !==
+        PROGRAM_RUN_MANY_RESULTS_VERSION ||
       !Array.isArray((parsed as { cases?: unknown[] }).cases)
     ) {
       throw new InternalServerErrorException(
@@ -1872,10 +2039,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           candidate.memory === null || candidate.memory === undefined
             ? null
             : Number(candidate.memory),
-        stdout:
-          typeof candidate.stdout === 'string' ? candidate.stdout : null,
-        stderr:
-          typeof candidate.stderr === 'string' ? candidate.stderr : null,
+        stdout: typeof candidate.stdout === 'string' ? candidate.stdout : null,
+        stderr: typeof candidate.stderr === 'string' ? candidate.stderr : null,
         compile_output:
           typeof candidate.compile_output === 'string'
             ? candidate.compile_output
@@ -2006,11 +2171,12 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      await syncUserAndProblemStats(tx, submission.userId, submission.problemId);
-      if (
-        submission.kind === SubmissionKind.NORMAL &&
-        submission.contestId
-      ) {
+      await syncUserAndProblemStats(
+        tx,
+        submission.userId,
+        submission.problemId,
+      );
+      if (submission.kind === SubmissionKind.NORMAL && submission.contestId) {
         await syncContestStats(tx, submission.contestId);
       }
       if (
@@ -2165,11 +2331,12 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
-      await syncUserAndProblemStats(tx, submission.userId, submission.problemId);
-      if (
-        submission.kind === SubmissionKind.NORMAL &&
-        submission.contestId
-      ) {
+      await syncUserAndProblemStats(
+        tx,
+        submission.userId,
+        submission.problemId,
+      );
+      if (submission.kind === SubmissionKind.NORMAL && submission.contestId) {
         await syncContestStats(tx, submission.contestId);
       }
       if (
@@ -2250,13 +2417,16 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async resolveDomjudgeProblemId(problemNumber: number) {
-    const templatedProblemId = orchestratorConfig.domjudge.problemIdTemplate.replace(
-      /\{number\}/g,
-      String(problemNumber),
-    );
+    const templatedProblemId =
+      orchestratorConfig.domjudge.problemIdTemplate.replace(
+        /\{number\}/g,
+        String(problemNumber),
+      );
 
     const problems = await this.domjudge.listProblems();
-    const templateMatch = problems.find((problem) => problem.id === templatedProblemId);
+    const templateMatch = problems.find(
+      (problem) => problem.id === templatedProblemId,
+    );
     if (templateMatch) {
       return templateMatch.id;
     }
@@ -2424,7 +2594,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         languageKey as keyof typeof orchestratorConfig.judge0.languageIds
       ];
     if (!value) {
-      throw new InternalServerErrorException(`Unsupported language: ${languageKey}`);
+      throw new InternalServerErrorException(
+        `Unsupported language: ${languageKey}`,
+      );
     }
     return value;
   }
@@ -2491,7 +2663,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const sourceCode = await this.getSubmissionSource(submission.sourceStorageKey);
+    const sourceCode = await this.getSubmissionSource(
+      submission.sourceStorageKey,
+    );
     const currentProfile = buildSubmissionSimilarityProfile(
       sourceCode,
       submission.languageKey,
@@ -2568,7 +2742,11 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       );
 
       if (
-        !isSubmissionSimilaritySuspicious(candidateProfile, currentProfile, match)
+        !isSubmissionSimilaritySuspicious(
+          candidateProfile,
+          currentProfile,
+          match,
+        )
       ) {
         continue;
       }
@@ -2659,15 +2837,13 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   private async ensureSubmissionSimilarityProfile(input: {
     id: string;
     sourceStorageKey: string;
-    existingProfile:
-      | {
-          detectorVersion: number;
-          tokenCount: number;
-          normalizedLength: number;
-          normalizedHash: string;
-          shingleHashes: string[];
-        }
-      | null;
+    existingProfile: {
+      detectorVersion: number;
+      tokenCount: number;
+      normalizedLength: number;
+      normalizedHash: string;
+      shingleHashes: string[];
+    } | null;
     languageKey: string;
   }): Promise<SubmissionSimilarityProfile | null> {
     if (
@@ -2685,7 +2861,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     }
 
     const sourceCode = await this.getSubmissionSource(input.sourceStorageKey);
-    const profile = buildSubmissionSimilarityProfile(sourceCode, input.languageKey);
+    const profile = buildSubmissionSimilarityProfile(
+      sourceCode,
+      input.languageKey,
+    );
 
     if (!profile) {
       return null;
@@ -2912,9 +3091,16 @@ function buildDomjudgeProblemStatement(problem: {
     '',
     problem.outputSpecMd,
     '',
-    problem.constraintMd ? ['Constraints', '-----------', '', problem.constraintMd].join('\n') : '',
+    problem.constraintMd
+      ? ['Constraints', '-----------', '', problem.constraintMd].join('\n')
+      : '',
     problem.constraints.length > 0
-      ? ['Constraint List', '---------------', '', ...problem.constraints.map((item) => `- ${item}`)].join('\n')
+      ? [
+          'Constraint List',
+          '---------------',
+          '',
+          ...problem.constraints.map((item) => `- ${item}`),
+        ].join('\n')
       : '',
     exampleText,
     problem.hintMd ? ['Hint', '----', '', problem.hintMd].join('\n') : '',
@@ -2984,7 +3170,9 @@ function aggregateVerdict(cases: FinalizedCase[]) {
   const score = cases.reduce((total, item) => total + item.score, 0);
   const runtimeMs = maxNullable(cases.map((item) => item.runtimeMs));
   const memoryKb = maxNullable(cases.map((item) => item.memoryKb));
-  const compilerOutput = cases.find((item) => item.compilerOutput)?.compilerOutput;
+  const compilerOutput = cases.find(
+    (item) => item.compilerOutput,
+  )?.compilerOutput;
   const stdoutPreview = cases.find((item) => item.stdoutPreview)?.stdoutPreview;
   const stderrPreview = cases.find((item) => item.stderrPreview)?.stderrPreview;
 
@@ -3035,71 +3223,71 @@ async function syncUserAndProblemStats(
     problemSubmissionCount,
     problemAcceptedCount,
   ] = await Promise.all([
-      tx.submission.count({
-        where: {
-          userId,
-          kind: SubmissionKind.NORMAL,
-          verdict: {
-            not: SubmissionVerdict.SYSTEM_ERROR,
-          },
-          problem: {
-            createdById: {
-              not: userId,
-            },
+    tx.submission.count({
+      where: {
+        userId,
+        kind: SubmissionKind.NORMAL,
+        verdict: {
+          not: SubmissionVerdict.SYSTEM_ERROR,
+        },
+        problem: {
+          createdById: {
+            not: userId,
           },
         },
-      }),
-      tx.submission.count({
-        where: {
-          userId,
-          kind: SubmissionKind.NORMAL,
-          verdict: SubmissionVerdict.ACCEPTED,
-          problem: {
-            createdById: {
-              not: userId,
-            },
+      },
+    }),
+    tx.submission.count({
+      where: {
+        userId,
+        kind: SubmissionKind.NORMAL,
+        verdict: SubmissionVerdict.ACCEPTED,
+        problem: {
+          createdById: {
+            not: userId,
           },
         },
-      }),
-      tx.submission.findMany({
-        where: {
-          userId,
-          kind: SubmissionKind.NORMAL,
-          verdict: SubmissionVerdict.ACCEPTED,
-          problem: {
-            createdById: {
-              not: userId,
-            },
+      },
+    }),
+    tx.submission.findMany({
+      where: {
+        userId,
+        kind: SubmissionKind.NORMAL,
+        verdict: SubmissionVerdict.ACCEPTED,
+        problem: {
+          createdById: {
+            not: userId,
           },
         },
-        distinct: ['problemId'],
-        select: {
-          problemId: true,
+      },
+      distinct: ['problemId'],
+      select: {
+        problemId: true,
+      },
+    }),
+    tx.submission.count({
+      where: {
+        problemId,
+        kind: SubmissionKind.NORMAL,
+        verdict: {
+          not: SubmissionVerdict.SYSTEM_ERROR,
         },
-      }),
-      tx.submission.count({
-        where: {
-          problemId,
-          kind: SubmissionKind.NORMAL,
-          verdict: {
-            not: SubmissionVerdict.SYSTEM_ERROR,
-          },
-          userId: {
-            not: problem.createdById,
-          },
+        userId: {
+          not: problem.createdById,
         },
-      }),
-      tx.submission.count({
-        where: {
-          problemId,
-          kind: SubmissionKind.NORMAL,
-          verdict: SubmissionVerdict.ACCEPTED,
-          userId: {
-            not: problem.createdById,
-          },
+      },
+    }),
+    tx.submission.count({
+      where: {
+        problemId,
+        kind: SubmissionKind.NORMAL,
+        verdict: SubmissionVerdict.ACCEPTED,
+        userId: {
+          not: problem.createdById,
         },
-      }),
-    ]);
+      },
+    }),
+  ]);
 
   await Promise.all([
     tx.user.update({
@@ -3329,7 +3517,8 @@ function isPendingStatus(
 
 function isExecutionTerminal(state: JudgeExecutionState) {
   return (
-    state === JudgeExecutionState.COMPLETED || state === JudgeExecutionState.FAILED
+    state === JudgeExecutionState.COMPLETED ||
+    state === JudgeExecutionState.FAILED
   );
 }
 

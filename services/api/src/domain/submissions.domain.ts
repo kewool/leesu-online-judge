@@ -38,7 +38,12 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import { CurrentUser, Public, Roles, type AuthenticatedUser } from '../common/auth';
+import {
+  CurrentUser,
+  Public,
+  Roles,
+  type AuthenticatedUser,
+} from '../common/auth';
 import { apiConfig } from '../common/config';
 import { SUPPORTED_LANGUAGES } from '../common/languages';
 import { MainPrismaService } from '../common/prisma.service';
@@ -69,7 +74,7 @@ class CreateSubmissionDto {
   @IsString()
   @MaxLength(4096)
   captchaToken?: string;
-};
+}
 
 type SubmissionAutomationRiskAssessment = {
   suspicious: boolean;
@@ -123,7 +128,9 @@ export class SubmissionsService {
 
     await this.assertCanSubmit(user.sub);
 
-    const language = SUPPORTED_LANGUAGES.find((item) => item.key === dto.languageKey);
+    const language = SUPPORTED_LANGUAGES.find(
+      (item) => item.key === dto.languageKey,
+    );
     if (!language) {
       throw new BadRequestException('Unsupported language.');
     }
@@ -277,7 +284,10 @@ export class SubmissionsService {
       });
 
       if (inFlightDuplicate) {
-        const serialized = serializeSubmission(inFlightDuplicate, dto.sourceCode);
+        const serialized = serializeSubmission(
+          inFlightDuplicate,
+          dto.sourceCode,
+        );
         return {
           submission: attachQueuedProgress(serialized),
           deduplicated: true,
@@ -554,82 +564,94 @@ export class SubmissionsService {
       },
     };
 
-    const [activeItems, recentItems, queuedCount, runningCount, verificationQueuedCount, verificationRunningCount, recentTotal] =
-      await this.prisma.$transaction([
-        this.prisma.submission.findMany({
-          where: activeWhere,
-          include: {
-            problem: {
-              select: {
-                number: true,
-                title: true,
-              },
-            },
-            user: {
-              select: {
-                handle: true,
-                displayName: true,
-                role: true,
-              },
-            },
-          },
-          orderBy: [{ status: 'asc' }, { submittedAt: 'asc' }],
-          take: 100,
-        }),
-        this.prisma.submission.findMany({
-          where: recentWhere,
-          include: {
-            problem: {
-              select: {
-                number: true,
-                title: true,
-              },
-            },
-            user: {
-              select: {
-                handle: true,
-                displayName: true,
-                role: true,
-              },
+    const [
+      activeItems,
+      recentItems,
+      queuedCount,
+      runningCount,
+      verificationQueuedCount,
+      verificationRunningCount,
+      recentTotal,
+    ] = await this.prisma.$transaction([
+      this.prisma.submission.findMany({
+        where: activeWhere,
+        include: {
+          problem: {
+            select: {
+              number: true,
+              title: true,
             },
           },
-          orderBy: [{ finishedAt: 'desc' }, { submittedAt: 'desc' }],
-          skip: (recentPage - 1) * recentPageSize,
-          take: recentPageSize,
-        }),
-        this.prisma.submission.count({
-          where: {
-            status: SubmissionStatus.QUEUED,
+          user: {
+            select: {
+              handle: true,
+              displayName: true,
+              role: true,
+            },
           },
-        }),
-        this.prisma.submission.count({
-          where: {
-            status: SubmissionStatus.RUNNING,
+        },
+        orderBy: [{ status: 'asc' }, { submittedAt: 'asc' }],
+        take: 100,
+      }),
+      this.prisma.submission.findMany({
+        where: recentWhere,
+        include: {
+          problem: {
+            select: {
+              number: true,
+              title: true,
+            },
           },
-        }),
-        this.prisma.submission.count({
-          where: {
-            status: SubmissionStatus.QUEUED,
-            kind: SubmissionKind.VERIFICATION,
+          user: {
+            select: {
+              handle: true,
+              displayName: true,
+              role: true,
+            },
           },
-        }),
-        this.prisma.submission.count({
-          where: {
-            status: SubmissionStatus.RUNNING,
-            kind: SubmissionKind.VERIFICATION,
-          },
-        }),
-        this.prisma.submission.count({
-          where: recentWhere,
-        }),
-      ]);
+        },
+        orderBy: [{ finishedAt: 'desc' }, { submittedAt: 'desc' }],
+        skip: (recentPage - 1) * recentPageSize,
+        take: recentPageSize,
+      }),
+      this.prisma.submission.count({
+        where: {
+          status: SubmissionStatus.QUEUED,
+        },
+      }),
+      this.prisma.submission.count({
+        where: {
+          status: SubmissionStatus.RUNNING,
+        },
+      }),
+      this.prisma.submission.count({
+        where: {
+          status: SubmissionStatus.QUEUED,
+          kind: SubmissionKind.VERIFICATION,
+        },
+      }),
+      this.prisma.submission.count({
+        where: {
+          status: SubmissionStatus.RUNNING,
+          kind: SubmissionKind.VERIFICATION,
+        },
+      }),
+      this.prisma.submission.count({
+        where: recentWhere,
+      }),
+    ]);
 
-    const activeItemsWithProgress = await Promise.all(
-      activeItems.map(async (item) => ({
-        ...serializeAdminJudgingSubmission(item),
-        judgingProgress: await this.fetchJudgingProgress(item.id, item.status),
+    const progressBySubmissionId = await this.fetchJudgingProgressMany(
+      activeItems.map((item) => ({
+        id: item.id,
+        status: item.status,
       })),
     );
+
+    const activeItemsWithProgress = activeItems.map((item) => ({
+      ...serializeAdminJudgingSubmission(item),
+      judgingProgress: progressBySubmissionId.get(item.id) ?? null,
+    }));
 
     activeItemsWithProgress.sort((a, b) => {
       const aPriority = a.status === SubmissionStatus.RUNNING ? 0 : 1;
@@ -653,7 +675,9 @@ export class SubmissionsService {
 
     return {
       activeItems: activeItemsWithProgress,
-      recentItems: recentItems.map((item) => serializeAdminJudgingSubmission(item)),
+      recentItems: recentItems.map((item) =>
+        serializeAdminJudgingSubmission(item),
+      ),
       counts,
       recentPagination: {
         page: recentPage,
@@ -815,8 +839,10 @@ export class SubmissionsService {
       }),
     ]);
 
-    const uniqueProblemCount = new Set(spread.map((item) => item.problemId)).size;
-    const uniqueLanguageCount = new Set(spread.map((item) => item.languageKey)).size;
+    const uniqueProblemCount = new Set(spread.map((item) => item.problemId))
+      .size;
+    const uniqueLanguageCount = new Set(spread.map((item) => item.languageKey))
+      .size;
     const factors: string[] = [];
     let suspicionScore = 0;
 
@@ -835,7 +861,11 @@ export class SubmissionsService {
       factors.push('wide_problem_spread');
     }
 
-    if (uniqueProblemCount >= 3 && uniqueLanguageCount >= 3 && spread.length >= 6) {
+    if (
+      uniqueProblemCount >= 3 &&
+      uniqueLanguageCount >= 3 &&
+      spread.length >= 6
+    ) {
       suspicionScore += 14;
       factors.push('multi_language_problem_spread');
     }
@@ -1025,6 +1055,80 @@ export class SubmissionsService {
     }
   }
 
+  private async fetchJudgingProgressMany(
+    submissions: Array<{ id: string; status: SubmissionStatus }>,
+  ): Promise<Map<string, SubmissionJudgingProgress | null>> {
+    const eligibleSubmissions = submissions.filter((submission) =>
+      [
+        SubmissionStatus.QUEUED,
+        SubmissionStatus.RUNNING,
+        SubmissionStatus.COMPLETED,
+        SubmissionStatus.FAILED,
+      ].includes(submission.status),
+    );
+    const progressBySubmissionId = new Map<
+      string,
+      SubmissionJudgingProgress | null
+    >();
+
+    if (eligibleSubmissions.length === 0) {
+      return progressBySubmissionId;
+    }
+
+    try {
+      const response = await fetch(
+        `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/submissions/progress`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-internal-token': apiConfig.internalServiceToken,
+          },
+          body: JSON.stringify({
+            submissionIds: eligibleSubmissions.map(
+              (submission) => submission.id,
+            ),
+          }),
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error(
+          `Progress batch request failed with ${response.status}`,
+        );
+      }
+
+      const payload = (await response.json()) as {
+        progressBySubmissionId?: Record<
+          string,
+          SubmissionJudgingProgress | null
+        >;
+      };
+      const progressMap = payload.progressBySubmissionId ?? {};
+
+      for (const submission of eligibleSubmissions) {
+        progressBySubmissionId.set(
+          submission.id,
+          progressMap[submission.id] ??
+            (submission.status === SubmissionStatus.QUEUED
+              ? buildQueuedProgress(submission.status)
+              : null),
+        );
+      }
+    } catch {
+      for (const submission of eligibleSubmissions) {
+        progressBySubmissionId.set(
+          submission.id,
+          submission.status === SubmissionStatus.QUEUED
+            ? buildQueuedProgress(submission.status)
+            : null,
+        );
+      }
+    }
+
+    return progressBySubmissionId;
+  }
+
   private async assertCanSubmit(userId: string) {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -1178,7 +1282,8 @@ function serializeSubmission(
 ) {
   return {
     id: submission.id,
-    kind: (submission as { kind?: SubmissionKind }).kind ?? SubmissionKind.NORMAL,
+    kind:
+      (submission as { kind?: SubmissionKind }).kind ?? SubmissionKind.NORMAL,
     languageKey: submission.languageKey,
     sourceLength: submission.sourceLength,
     sourceCode,
@@ -1203,29 +1308,27 @@ function serializeSubmission(
   };
 }
 
-function serializeAdminJudgingSubmission(
-  submission: {
-    id: string;
-    kind: SubmissionKind;
-    languageKey: string;
-    status: SubmissionStatus;
-    verdict: SubmissionVerdict;
-    score: number;
-    runtimeMs: number | null;
-    memoryKb: number | null;
-    submittedAt: Date;
-    startedAt: Date | null;
-    finishedAt: Date | null;
-    problemNumberSnapshot?: number | null;
-    problemTitleSnapshot?: string | null;
-    problem: { number: number; title: string };
-    user: {
-      handle: string;
-      displayName: string;
-      role?: UserRole;
-    };
-  },
-) {
+function serializeAdminJudgingSubmission(submission: {
+  id: string;
+  kind: SubmissionKind;
+  languageKey: string;
+  status: SubmissionStatus;
+  verdict: SubmissionVerdict;
+  score: number;
+  runtimeMs: number | null;
+  memoryKb: number | null;
+  submittedAt: Date;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+  problemNumberSnapshot?: number | null;
+  problemTitleSnapshot?: string | null;
+  problem: { number: number; title: string };
+  user: {
+    handle: string;
+    displayName: string;
+    role?: UserRole;
+  };
+}) {
   return {
     id: submission.id,
     kind: submission.kind,
@@ -1263,7 +1366,9 @@ function buildQueuedProgress(
   };
 }
 
-function attachQueuedProgress<T extends { status: SubmissionStatus }>(submission: T) {
+function attachQueuedProgress<T extends { status: SubmissionStatus }>(
+  submission: T,
+) {
   return {
     ...submission,
     judgingProgress: buildQueuedProgress(submission.status),
@@ -1275,7 +1380,8 @@ function buildSubmissionVisibilityWhere(
 ): Prisma.SubmissionWhereInput | undefined {
   if (
     currentUser &&
-    (currentUser.role === UserRole.ADMIN || currentUser.role === UserRole.MODERATOR)
+    (currentUser.role === UserRole.ADMIN ||
+      currentUser.role === UserRole.MODERATOR)
   ) {
     return undefined;
   }
@@ -1417,9 +1523,7 @@ function truncateForLog(value: string | null | undefined, maxLength = 400) {
     return '';
   }
 
-  return value.length > maxLength
-    ? `${value.slice(0, maxLength)}...`
-    : value;
+  return value.length > maxLength ? `${value.slice(0, maxLength)}...` : value;
 }
 
 function delay(ms: number) {

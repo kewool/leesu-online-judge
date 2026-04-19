@@ -1,4 +1,5 @@
 import {
+  Body,
   Controller,
   Get,
   NotFoundException,
@@ -26,12 +27,21 @@ export class JudgeController {
 
   @Post('problems/:problemNumber/sync-domjudge')
   async syncDomjudgeProblem(@Param('problemNumber') problemNumber: string) {
-    return this.judgeService.syncDomjudgeProblem(parseProblemNumber(problemNumber));
+    return this.judgeService.syncDomjudgeProblem(
+      parseProblemNumber(problemNumber),
+    );
   }
 
   @Get('submissions/:submissionId/progress')
   async progress(@Param('submissionId') submissionId: string) {
     return this.judgeService.getSubmissionProgress(submissionId);
+  }
+
+  @Post('submissions/progress')
+  async progressMany(@Body('submissionIds') submissionIds: unknown) {
+    return this.judgeService.getSubmissionsProgress(
+      Array.isArray(submissionIds) ? submissionIds : [],
+    );
   }
 }
 
