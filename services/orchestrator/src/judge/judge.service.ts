@@ -24,7 +24,24 @@ import {
 } from '../../../../packages/generated/judge-client';
 import { Job, Queue, Worker } from 'bullmq';
 import type Redis from 'ioredis';
+import JSZip from 'jszip';
 import { orchestratorConfig } from '../common/config';
+import {
+  DomjudgeClient,
+  type DomjudgeJudgement,
+  type DomjudgeProblem,
+  type DomjudgeRun,
+} from '../common/domjudge.client';
+import {
+  DOMJUDGE_ENTRY_POINTS,
+  DOMJUDGE_LANGUAGE_IDS,
+  DOMJUDGE_SOURCE_EXTENSIONS,
+  isDomjudgeSupportedLanguageKey,
+} from '../common/domjudge.constants';
+import {
+  DomjudgeMetadataClient,
+  type DomjudgeRunResourceUsage,
+} from '../common/domjudge-metadata.client';
 import { Judge0Client, Judge0HttpError } from '../common/judge0.client';
 import { JudgePrismaService } from '../common/judge-prisma.service';
 import { MainPrismaService } from '../common/main-prisma.service';
@@ -129,6 +146,18 @@ type LoadedSubmission = {
   sourceCode: string;
 };
 
+type DomjudgeProblemSyncPackage = {
+  problemId: string;
+  syncHash: string;
+  zip: Buffer;
+};
+
+type DomjudgeCompletedResult = {
+  judgement: DomjudgeJudgement;
+  runs: DomjudgeRun[];
+  runUsageById: Map<string, DomjudgeRunResourceUsage>;
+};
+
 @Injectable()
 export class JudgeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(JudgeService.name);
@@ -141,6 +170,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     private readonly judgePrisma: JudgePrismaService,
     private readonly redis: OrchestratorRedisService,
     private readonly storage: StorageService,
+    private readonly domjudge: DomjudgeClient,
+    private readonly domjudgeMetadata: DomjudgeMetadataClient,
     private readonly judge0: Judge0Client,
   ) {}
 
@@ -243,6 +274,118 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       queued: submissions.length,
       taskId,
     };
+  }
+
+  async syncDomjudgeProblem(problemNumber: number) {
+    if (orchestratorConfig.judgeBackend !== 'domjudge') {
+      return {
+        synced: false,
+        skipped: true,
+        reason: 'JUDGE_BACKEND is not domjudge.',
+        problemId: null,
+      };
+    }
+
+    const problem = await this.mainPrisma.problem.findUnique({
+      where: { number: problemNumber },
+      select: {
+        id: true,
+        number: true,
+        title: true,
+        judgeDataStatus: true,
+        judgeStrategy: true,
+        statementMd: true,
+        inputSpecMd: true,
+        outputSpecMd: true,
+        constraintMd: true,
+        constraints: true,
+        examplesJson: true,
+        hintMd: true,
+        source: true,
+        timeLimitMs: true,
+        memoryLimitKb: true,
+        outputLimitKb: true,
+        bundleManifestKey: true,
+        domjudgeProblemId: true,
+        domjudgeSyncHash: true,
+      },
+    });
+
+    if (!problem) {
+      throw new NotFoundException('Problem does not exist.');
+    }
+
+    if (problem.judgeDataStatus !== ProblemJudgeDataStatus.READY) {
+      throw new InternalServerErrorException(
+        `Problem #${problem.number} is not ready for DOMjudge sync.`,
+      );
+    }
+
+    if (problem.judgeStrategy !== 'STANDARD') {
+      throw new InternalServerErrorException(
+        `DOMjudge sync only supports STANDARD problems. Problem #${problem.number} uses ${problem.judgeStrategy}.`,
+      );
+    }
+
+    try {
+      const manifest = await this.storage.getProblemJson<ProblemManifest>(
+        problem.bundleManifestKey,
+      );
+      const syncPackage = await this.buildDomjudgeProblemPackage(problem, manifest);
+      const domjudgeProblems = await this.domjudge.listProblems();
+      const existingProblem = domjudgeProblems.find(
+        (item) => item.id === syncPackage.problemId,
+      );
+
+      if (
+        existingProblem &&
+        problem.domjudgeProblemId === syncPackage.problemId &&
+        problem.domjudgeSyncHash === syncPackage.syncHash
+      ) {
+        return {
+          synced: false,
+          skipped: true,
+          reason: 'DOMjudge problem is already up to date.',
+          problemId: syncPackage.problemId,
+          syncHash: syncPackage.syncHash,
+        };
+      }
+
+      const result = await this.domjudge.importProblemPackage({
+        problemId: syncPackage.problemId,
+        packageZip: syncPackage.zip,
+        updateExisting: !!existingProblem,
+      });
+
+      await this.mainPrisma.problem.update({
+        where: { id: problem.id },
+        data: {
+          domjudgeProblemId: syncPackage.problemId,
+          domjudgeSyncHash: syncPackage.syncHash,
+          domjudgeSyncedAt: new Date(),
+          domjudgeSyncError: null,
+        },
+      });
+
+      return {
+        synced: true,
+        skipped: false,
+        problemId: syncPackage.problemId,
+        syncHash: syncPackage.syncHash,
+        domjudgeResult: result,
+      };
+    } catch (error) {
+      await this.mainPrisma.problem
+        .update({
+          where: { id: problem.id },
+          data: {
+            domjudgeSyncError:
+              error instanceof Error ? error.message : String(error),
+          },
+        })
+        .catch(() => undefined);
+      throw error;
+    }
   }
 
   async getSubmissionProgress(submissionId: string) {
@@ -448,7 +591,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       });
 
       try {
-        const finalizedCases = await this.runCases(submission, manifest, judgeBatch.id);
+        const finalizedCases =
+          orchestratorConfig.judgeBackend === 'domjudge'
+            ? await this.runDomjudgeSubmission(submission, manifest, judgeBatch.id)
+            : await this.runCases(submission, manifest, judgeBatch.id);
         await this.finalizeSubmission(submission, judgeBatch.id, finalizedCases);
         await this.judgePrisma.judgeBatch.update({
           where: { id: judgeBatch.id },
@@ -528,23 +674,33 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       return null;
     }
 
-    return this.mainPrisma.submission.findFirst({
-      where: {
-        id: {
-          not: submission.id,
-        },
-        problemId: submission.problemId,
-        kind: submission.kind,
-        languageKey: submission.languageKey,
-        sourceHash: submission.sourceHash,
-        judgeFingerprint: submission.judgeFingerprint,
-        finishedAt: {
-          not: null,
-        },
-        NOT: {
-          verdict: SubmissionVerdict.SYSTEM_ERROR,
-        },
+    const where: Prisma.SubmissionWhereInput = {
+      id: {
+        not: submission.id,
       },
+      problemId: submission.problemId,
+      kind: submission.kind,
+      languageKey: submission.languageKey,
+      sourceHash: submission.sourceHash,
+      judgeFingerprint: submission.judgeFingerprint,
+      finishedAt: {
+        not: null,
+      },
+      NOT: {
+        verdict: SubmissionVerdict.SYSTEM_ERROR,
+      },
+    };
+    if (orchestratorConfig.judgeBackend === 'domjudge') {
+      where.runtimeMs = {
+        not: null,
+      };
+      where.memoryKb = {
+        not: null,
+      };
+    }
+
+    return this.mainPrisma.submission.findFirst({
+      where,
       include: {
         testcaseResults: {
           orderBy: {
@@ -556,6 +712,338 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         finishedAt: 'desc',
       },
     });
+  }
+
+  private async runDomjudgeSubmission(
+    submission: LoadedSubmission,
+    manifest: ProblemManifest,
+    judgeBatchId: string,
+  ): Promise<FinalizedCase[]> {
+    if (manifest.strategy === 'INTERACTIVE') {
+      throw new InternalServerErrorException(
+        'Interactive judge manifests are not supported by the DOMjudge adapter yet.',
+      );
+    }
+
+    if (manifest.cases.length === 0) {
+      throw new InternalServerErrorException(
+        'DOMjudge adapter requires at least one manifest testcase for result mapping.',
+      );
+    }
+
+    const domjudgeProblem = await this.syncDomjudgeProblem(
+      submission.problem.number,
+    );
+    if (!domjudgeProblem.problemId) {
+      throw new InternalServerErrorException(
+        `DOMjudge sync did not return a problem id for LOJ #${submission.problem.number}.`,
+      );
+    }
+
+    await this.judgePrisma.judgeExecution.createMany({
+      data: manifest.cases.map((testcase) => ({
+        batchId: judgeBatchId,
+        caseIndex: testcase.index,
+        stage: JudgeExecutionStage.PROGRAM,
+        state: JudgeExecutionState.SENT,
+        languageKey: submission.languageKey,
+        token: null,
+        stdinKey: testcase.inputKey,
+        expectedKey: testcase.outputKey,
+        sourceHash: hashSource(submission.sourceCode),
+      })),
+    });
+
+    const languageId = this.resolveDomjudgeLanguageId(submission.languageKey);
+    const domjudgeSubmission = await this.domjudge.submitSource({
+      problemId: domjudgeProblem.problemId,
+      languageId,
+      sourceCode: submission.sourceCode,
+      filename: this.buildDomjudgeFilename(submission.languageKey),
+      entryPoint: this.resolveDomjudgeEntryPoint(submission.languageKey),
+    });
+
+    await this.judgePrisma.judgeBatch.update({
+      where: { id: judgeBatchId },
+      data: {
+        state: JudgeBatchState.RUNNING,
+      },
+    });
+
+    await this.judgePrisma.judgeExecution.updateMany({
+      where: {
+        batchId: judgeBatchId,
+        stage: JudgeExecutionStage.PROGRAM,
+      },
+      data: {
+        state: JudgeExecutionState.PROCESSING,
+        statusDescription: `DOMjudge submission ${domjudgeSubmission.id}`,
+      },
+    });
+
+    const result = await this.pollDomjudgeResult(
+      domjudgeSubmission.id,
+      judgeBatchId,
+      submission.languageKey,
+    );
+    const finalizedCases = this.toDomjudgeFinalizedCases(manifest, result);
+    await this.syncDomjudgeFinalExecutions(
+      judgeBatchId,
+      submission.languageKey,
+      manifest,
+      result,
+      finalizedCases,
+    );
+
+    return finalizedCases;
+  }
+
+  private async pollDomjudgeResult(
+    submissionId: string,
+    judgeBatchId: string,
+    languageKey: string,
+  ): Promise<DomjudgeCompletedResult> {
+    const startedAt = Date.now();
+
+    while (true) {
+      const [judgements, runs] = await Promise.all([
+        this.domjudge.listJudgements(),
+        this.domjudge.listRuns(),
+      ]);
+      const judgement = this.findDomjudgeJudgement(judgements, submissionId);
+      const judgementRuns = judgement
+        ? sortDomjudgeRuns(
+            runs.filter((run) => run.judgement_id === judgement.id),
+          )
+        : [];
+
+      await this.syncDomjudgeProgress(
+        judgeBatchId,
+        languageKey,
+        judgement,
+        judgementRuns,
+      );
+
+      if (judgement?.judgement_type_id) {
+        const runUsageById = await this.domjudgeMetadata.listRunResourceUsage(
+          judgementRuns.map((run) => run.id),
+        );
+        return {
+          judgement,
+          runs: judgementRuns,
+          runUsageById,
+        };
+      }
+
+      if (Date.now() - startedAt > orchestratorConfig.defaults.pollTimeoutMs) {
+        throw new InternalServerErrorException('DOMjudge polling timed out.');
+      }
+
+      await wait(orchestratorConfig.defaults.pollIntervalMs);
+      await this.judgePrisma.judgeBatch.update({
+        where: { id: judgeBatchId },
+        data: {
+          state: JudgeBatchState.RUNNING,
+          pollAttempts: {
+            increment: 1,
+          },
+        },
+      });
+    }
+  }
+
+  private findDomjudgeJudgement(
+    judgements: DomjudgeJudgement[],
+    submissionId: string,
+  ) {
+    const matches = judgements
+      .filter(
+        (judgement) =>
+          judgement.submission_id === submissionId && judgement.valid !== false,
+      )
+      .sort((left, right) => Number(right.id) - Number(left.id));
+
+    return (
+      matches.find((judgement) => judgement.judgement_type_id) ??
+      matches[0] ??
+      null
+    );
+  }
+
+  private async syncDomjudgeProgress(
+    judgeBatchId: string,
+    languageKey: string,
+    judgement: DomjudgeJudgement | null,
+    runs: DomjudgeRun[],
+  ) {
+    if (!judgement) {
+      return;
+    }
+
+    await Promise.all(
+      runs.map((run, index) => {
+        const caseIndex = domjudgeRunCaseIndex(run, index + 1);
+        const judgementType = run.judgement_type_id ?? judgement.judgement_type_id;
+        return this.judgePrisma.judgeExecution.updateMany({
+          where: {
+            batchId: judgeBatchId,
+            caseIndex,
+            stage: JudgeExecutionStage.PROGRAM,
+          },
+          data: {
+            languageKey,
+            state: judgementType
+              ? JudgeExecutionState.COMPLETED
+              : JudgeExecutionState.PROCESSING,
+            statusId: mapDomjudgeStatusId(judgementType),
+            statusDescription: judgementType
+              ? `DOMjudge ${judgementType}`
+              : `DOMjudge judgement ${judgement.id}`,
+            timeSeconds: domjudgeRunTimeSeconds(run),
+          },
+        });
+      }),
+    );
+  }
+
+  private toDomjudgeFinalizedCases(
+    manifest: ProblemManifest,
+    result: DomjudgeCompletedResult,
+  ): FinalizedCase[] {
+    const verdict = mapDomjudgeVerdict(result.judgement.judgement_type_id);
+    const scoreByCaseIndex = new Map(
+      manifest.cases.map((testcase) => [testcase.index, testcase.score] as const),
+    );
+
+    if (result.runs.length === 0) {
+      return [
+        {
+          caseIndex: manifest.cases[0]?.index ?? 0,
+          verdict,
+          runtimeMs: domjudgeJudgementRuntimeMs(result.judgement),
+          memoryKb: maxDomjudgeMemoryKb(result.runUsageById),
+          score: verdict === SubmissionVerdict.ACCEPTED ? totalManifestScore(manifest) : 0,
+          compilerOutput:
+            verdict === SubmissionVerdict.COMPILATION_ERROR
+              ? 'DOMjudge reported compiler error.'
+              : undefined,
+          checkerMessage: `DOMjudge judgement ${result.judgement.id}: ${result.judgement.judgement_type_id}`,
+        },
+      ];
+    }
+
+    const finalizedCases = sortDomjudgeRuns(result.runs).map((run, index) => {
+      const caseIndex = domjudgeRunCaseIndex(run, index + 1);
+      const caseVerdict = mapDomjudgeVerdict(
+        run.judgement_type_id ?? result.judgement.judgement_type_id,
+      );
+      return {
+        caseIndex,
+        verdict: caseVerdict,
+        runtimeMs: domjudgeRunRuntimeMs(run),
+        memoryKb: domjudgeRunMemoryKb(run, result.runUsageById),
+        score:
+          caseVerdict === SubmissionVerdict.ACCEPTED
+            ? (scoreByCaseIndex.get(caseIndex) ?? 0)
+            : 0,
+        checkerMessage: `DOMjudge run ${run.id}: ${
+          run.judgement_type_id ?? result.judgement.judgement_type_id
+        }`,
+      };
+    });
+
+    const finalizedCaseIndexes = new Set(
+      finalizedCases.map((item) => item.caseIndex),
+    );
+
+    if (verdict === SubmissionVerdict.ACCEPTED) {
+      for (const testcase of manifest.cases) {
+        if (!finalizedCaseIndexes.has(testcase.index)) {
+          finalizedCases.push({
+            caseIndex: testcase.index,
+            verdict,
+            runtimeMs: null,
+            memoryKb: null,
+            score: testcase.score,
+            checkerMessage: `DOMjudge judgement ${result.judgement.id}: ${result.judgement.judgement_type_id}`,
+          });
+        }
+      }
+    } else if (finalizedCases.every((item) => item.verdict === SubmissionVerdict.ACCEPTED)) {
+      const firstMissingCase = manifest.cases.find(
+        (testcase) => !finalizedCaseIndexes.has(testcase.index),
+      );
+      finalizedCases.push({
+        caseIndex: firstMissingCase?.index ?? finalizedCases.length,
+        verdict,
+        runtimeMs: domjudgeJudgementRuntimeMs(result.judgement),
+        memoryKb: maxDomjudgeMemoryKb(result.runUsageById),
+        score: 0,
+        checkerMessage: `DOMjudge judgement ${result.judgement.id}: ${result.judgement.judgement_type_id}`,
+      });
+    }
+
+    return finalizedCases.sort((left, right) => left.caseIndex - right.caseIndex);
+  }
+
+  private async syncDomjudgeFinalExecutions(
+    judgeBatchId: string,
+    languageKey: string,
+    manifest: ProblemManifest,
+    result: DomjudgeCompletedResult,
+    finalizedCases: FinalizedCase[],
+  ) {
+    await Promise.all(
+      finalizedCases.map((item) =>
+        this.judgePrisma.judgeExecution.updateMany({
+          where: {
+            batchId: judgeBatchId,
+            caseIndex: item.caseIndex,
+            stage: JudgeExecutionStage.PROGRAM,
+          },
+          data: {
+            languageKey,
+            state: JudgeExecutionState.COMPLETED,
+            statusId: mapDomjudgeStatusId(
+              item.verdict === SubmissionVerdict.ACCEPTED
+                ? 'AC'
+                : result.judgement.judgement_type_id,
+            ),
+            statusDescription: `DOMjudge ${item.verdict}`,
+            timeSeconds:
+              item.runtimeMs === null || item.runtimeMs === undefined
+                ? null
+                : item.runtimeMs / 1000,
+            memoryKb: item.memoryKb,
+            checkerMessage: item.checkerMessage,
+            compileOutput: item.compilerOutput,
+          },
+        }),
+      ),
+    );
+
+    const finalizedCaseIndexes = new Set(
+      finalizedCases.map((item) => item.caseIndex),
+    );
+    const skippedCaseIndexes = manifest.cases
+      .map((testcase) => testcase.index)
+      .filter((caseIndex) => !finalizedCaseIndexes.has(caseIndex));
+
+    if (skippedCaseIndexes.length > 0) {
+      await this.judgePrisma.judgeExecution.updateMany({
+        where: {
+          batchId: judgeBatchId,
+          caseIndex: {
+            in: skippedCaseIndexes,
+          },
+          stage: JudgeExecutionStage.PROGRAM,
+        },
+        data: {
+          state: JudgeExecutionState.COMPLETED,
+          statusDescription: 'Skipped by DOMjudge after final judgement',
+        },
+      });
+    }
   }
 
   private async runCases(
@@ -1017,7 +1505,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
 
   private buildCompileArtifactKey(submission: LoadedSubmission) {
     return createHash('sha256')
-      .update(`${PROGRAM_COMPILE_ARTIFACT_VERSION}:${submission.id}`)
+      .update(`${PROGRAM_COMPILE_ARTIFACT_VERSION}:${submission.id}:${randomUUID()}`)
       .digest('hex');
   }
 
@@ -1719,6 +2207,175 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     await this.refreshSubmissionSimilarity(submission.id);
   }
 
+  private async resolveDomjudgeProblemId(problemNumber: number) {
+    const templatedProblemId = orchestratorConfig.domjudge.problemIdTemplate.replace(
+      /\{number\}/g,
+      String(problemNumber),
+    );
+
+    const problems = await this.domjudge.listProblems();
+    const templateMatch = problems.find((problem) => problem.id === templatedProblemId);
+    if (templateMatch) {
+      return templateMatch.id;
+    }
+
+    const numericMatch = problems.find((problem) => {
+      const probid = numericDomjudgeField(problem.probid);
+      const ordinal = numericDomjudgeField(problem.ordinal);
+      return probid === problemNumber || ordinal === problemNumber - 1;
+    });
+    if (numericMatch) {
+      return numericMatch.id;
+    }
+
+    const knownProblemIds = problems
+      .map((problem) => problem.id)
+      .filter(Boolean)
+      .join(', ');
+
+    throw new InternalServerErrorException(
+      `DOMjudge problem for LOJ #${problemNumber} was not found. Tried '${templatedProblemId}'. Available DOMjudge problem ids: ${knownProblemIds || '(none)'}.`,
+    );
+  }
+
+  private async buildDomjudgeProblemPackage(
+    problem: {
+      number: number;
+      title: string;
+      statementMd: string;
+      inputSpecMd: string;
+      outputSpecMd: string;
+      constraintMd: string | null;
+      constraints: string[];
+      examplesJson: Prisma.JsonValue | null;
+      hintMd: string | null;
+      source: string | null;
+      timeLimitMs: number;
+      memoryLimitKb: number;
+      outputLimitKb: number;
+    },
+    manifest: ProblemManifest,
+  ): Promise<DomjudgeProblemSyncPackage> {
+    if (manifest.strategy !== 'STANDARD') {
+      throw new InternalServerErrorException(
+        `DOMjudge sync only supports STANDARD manifests. Problem #${problem.number} uses ${manifest.strategy}.`,
+      );
+    }
+
+    if (manifest.cases.length === 0) {
+      throw new InternalServerErrorException(
+        `Problem #${problem.number} has no testcases to sync to DOMjudge.`,
+      );
+    }
+
+    const cases = await Promise.all(
+      [...manifest.cases]
+        .sort((left, right) => left.index - right.index)
+        .map(async (testcase) => ({
+          ...testcase,
+          input: await this.storage.getProblemText(testcase.inputKey),
+          output: testcase.outputKey
+            ? await this.storage.getProblemText(testcase.outputKey)
+            : '',
+        })),
+    );
+
+    const problemId = buildDomjudgeProblemId(problem.number);
+    const packageModel = {
+      packageVersion: 'domjudge-problem-sync-v1',
+      problemId,
+      problem: {
+        number: problem.number,
+        title: problem.title,
+        statementMd: problem.statementMd,
+        inputSpecMd: problem.inputSpecMd,
+        outputSpecMd: problem.outputSpecMd,
+        constraintMd: problem.constraintMd,
+        constraints: problem.constraints,
+        examplesJson: problem.examplesJson,
+        hintMd: problem.hintMd,
+        source: problem.source,
+        timeLimitMs: problem.timeLimitMs,
+        memoryLimitKb: problem.memoryLimitKb,
+        outputLimitKb: problem.outputLimitKb,
+      },
+      manifest: {
+        version: manifest.version,
+        strategy: manifest.strategy,
+        cases: cases.map((testcase) => ({
+          index: testcase.index,
+          score: testcase.score,
+          timeLimitMs: testcase.timeLimitMs,
+          memoryLimitKb: testcase.memoryLimitKb,
+          input: testcase.input,
+          output: testcase.output,
+        })),
+      },
+    };
+    const syncHash = createHash('sha256')
+      .update(JSON.stringify(packageModel), 'utf8')
+      .digest('hex');
+
+    const zip = new JSZip();
+    zip.file(
+      'problem.yaml',
+      `name: ${yamlString(problem.title)}\nvalidation: default\n`,
+    );
+    zip.file(
+      'domjudge-problem.ini',
+      [
+        `name = ${iniString(problem.title)}`,
+        `timelimit = ${formatDomjudgeTimeLimit(problem.timeLimitMs)}`,
+        `externalid = ${problemId}`,
+        'allow_submit = 1',
+        'allow_judge = 1',
+        'points = 1',
+        `short-name = ${iniString(String(problem.number))}`,
+        '',
+      ].join('\n'),
+    );
+    zip.file('problem.txt', buildDomjudgeProblemStatement(problem));
+
+    for (const testcase of cases) {
+      const caseName = String(testcase.index).padStart(3, '0');
+      zip.file(`data/secret/${caseName}.in`, testcase.input);
+      zip.file(`data/secret/${caseName}.ans`, testcase.output);
+    }
+
+    return {
+      problemId,
+      syncHash,
+      zip: await zip.generateAsync({
+        type: 'nodebuffer',
+        compression: 'DEFLATE',
+      }),
+    };
+  }
+
+  private resolveDomjudgeLanguageId(languageKey: string) {
+    if (!isDomjudgeSupportedLanguageKey(languageKey)) {
+      throw new InternalServerErrorException(
+        `Unsupported DOMjudge language: ${languageKey}`,
+      );
+    }
+    return DOMJUDGE_LANGUAGE_IDS[languageKey];
+  }
+
+  private buildDomjudgeFilename(languageKey: string) {
+    if (!isDomjudgeSupportedLanguageKey(languageKey)) {
+      throw new InternalServerErrorException(
+        `Unsupported DOMjudge language: ${languageKey}`,
+      );
+    }
+    return `Main.${DOMJUDGE_SOURCE_EXTENSIONS[languageKey]}`;
+  }
+
+  private resolveDomjudgeEntryPoint(languageKey: string) {
+    return isDomjudgeSupportedLanguageKey(languageKey)
+      ? DOMJUDGE_ENTRY_POINTS[languageKey]
+      : undefined;
+  }
+
   private resolveLanguageId(languageKey: string) {
     const value =
       orchestratorConfig.judge0.languageIds[
@@ -2061,13 +2718,230 @@ function mapJudgeVerdict(
   return SubmissionVerdict.SYSTEM_ERROR;
 }
 
+function mapDomjudgeVerdict(judgementType: string | null | undefined) {
+  switch ((judgementType ?? '').toUpperCase()) {
+    case 'AC':
+    case 'CORRECT':
+      return SubmissionVerdict.ACCEPTED;
+    case 'WA':
+    case 'NO':
+    case 'NO-OUTPUT':
+      return SubmissionVerdict.WRONG_ANSWER;
+    case 'TLE':
+      return SubmissionVerdict.TIME_LIMIT_EXCEEDED;
+    case 'MLE':
+      return SubmissionVerdict.MEMORY_LIMIT_EXCEEDED;
+    case 'RTE':
+      return SubmissionVerdict.RUNTIME_ERROR;
+    case 'CE':
+      return SubmissionVerdict.COMPILATION_ERROR;
+    case 'OLE':
+      return SubmissionVerdict.OUTPUT_LIMIT_EXCEEDED;
+    case 'PE':
+      return SubmissionVerdict.PRESENTATION_ERROR;
+    default:
+      return SubmissionVerdict.SYSTEM_ERROR;
+  }
+}
+
+function mapDomjudgeStatusId(judgementType: string | null | undefined) {
+  switch ((judgementType ?? '').toUpperCase()) {
+    case 'AC':
+    case 'CORRECT':
+      return 3;
+    case 'WA':
+    case 'NO':
+    case 'NO-OUTPUT':
+    case 'PE':
+      return 4;
+    case 'TLE':
+      return 5;
+    case 'CE':
+      return 6;
+    case 'MLE':
+      return 12;
+    case 'RTE':
+    case 'OLE':
+      return 11;
+    default:
+      return null;
+  }
+}
+
+function sortDomjudgeRuns(runs: DomjudgeRun[]) {
+  return [...runs].sort(
+    (left, right) =>
+      domjudgeRunCaseIndex(left, 0) - domjudgeRunCaseIndex(right, 0),
+  );
+}
+
+function domjudgeRunCaseIndex(run: DomjudgeRun, fallbackIndex: number) {
+  return typeof run.ordinal === 'number' && Number.isFinite(run.ordinal)
+    ? run.ordinal
+    : fallbackIndex;
+}
+
+function numericDomjudgeField(
+  value: DomjudgeProblem['probid'] | DomjudgeProblem['ordinal'],
+) {
+  if (value === null || value === undefined) {
+    return null;
+  }
+
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+function buildDomjudgeProblemId(problemNumber: number) {
+  return `p${problemNumber}`;
+}
+
+function yamlString(value: string) {
+  return JSON.stringify(value);
+}
+
+function iniString(value: string) {
+  return JSON.stringify(value);
+}
+
+function formatDomjudgeTimeLimit(timeLimitMs: number) {
+  const seconds = Math.max(timeLimitMs, 1) / 1000;
+  return Number.isInteger(seconds)
+    ? String(seconds)
+    : seconds.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+function buildDomjudgeProblemStatement(problem: {
+  title: string;
+  statementMd: string;
+  inputSpecMd: string;
+  outputSpecMd: string;
+  constraintMd: string | null;
+  constraints: string[];
+  examplesJson: Prisma.JsonValue | null;
+  hintMd: string | null;
+  source: string | null;
+  timeLimitMs: number;
+  memoryLimitKb: number;
+  outputLimitKb: number;
+}) {
+  const examples = Array.isArray(problem.examplesJson)
+    ? problem.examplesJson
+    : [];
+  const exampleText = examples
+    .map((entry, index) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        return '';
+      }
+      const record = entry as Record<string, unknown>;
+      return [
+        `Example ${index + 1}`,
+        '',
+        'Input',
+        '```',
+        typeof record.input === 'string' ? record.input : '',
+        '```',
+        '',
+        'Output',
+        '```',
+        typeof record.output === 'string' ? record.output : '',
+        '```',
+        typeof record.explanation === 'string' && record.explanation.trim()
+          ? `\n${record.explanation}`
+          : '',
+      ].join('\n');
+    })
+    .filter(Boolean)
+    .join('\n\n');
+
+  return [
+    problem.title,
+    '='.repeat(Math.max(1, problem.title.length)),
+    '',
+    problem.statementMd,
+    '',
+    'Input',
+    '-----',
+    '',
+    problem.inputSpecMd,
+    '',
+    'Output',
+    '------',
+    '',
+    problem.outputSpecMd,
+    '',
+    problem.constraintMd ? ['Constraints', '-----------', '', problem.constraintMd].join('\n') : '',
+    problem.constraints.length > 0
+      ? ['Constraint List', '---------------', '', ...problem.constraints.map((item) => `- ${item}`)].join('\n')
+      : '',
+    exampleText,
+    problem.hintMd ? ['Hint', '----', '', problem.hintMd].join('\n') : '',
+    problem.source ? `Source: ${problem.source}` : '',
+    '',
+    `Time limit: ${formatDomjudgeTimeLimit(problem.timeLimitMs)} seconds`,
+    `Memory limit: ${Math.floor(problem.memoryLimitKb / 1024)} MB`,
+    `Output limit: ${problem.outputLimitKb} KB`,
+    '',
+  ]
+    .filter((section) => section !== '')
+    .join('\n');
+}
+
+function domjudgeRunTimeSeconds(run: DomjudgeRun) {
+  const value = run.run_time;
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function domjudgeRunRuntimeMs(run: DomjudgeRun) {
+  const seconds = domjudgeRunTimeSeconds(run);
+  return seconds === null ? null : Math.round(seconds * 1000);
+}
+
+function domjudgeRunMemoryKb(
+  run: DomjudgeRun,
+  runUsageById: Map<string, DomjudgeRunResourceUsage>,
+) {
+  return runUsageById.get(run.id)?.memoryKb ?? null;
+}
+
+function maxDomjudgeMemoryKb(
+  runUsageById: Map<string, DomjudgeRunResourceUsage>,
+) {
+  const memoryValues = [...runUsageById.values()]
+    .map((usage) => usage.memoryKb)
+    .filter((memoryKb): memoryKb is number => memoryKb !== null);
+  if (memoryValues.length === 0) {
+    return null;
+  }
+  return Math.max(...memoryValues);
+}
+
+function domjudgeJudgementRuntimeMs(judgement: DomjudgeJudgement) {
+  const value = judgement.max_run_time;
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.round(parsed * 1000) : null;
+}
+
+function totalManifestScore(manifest: ProblemManifest) {
+  return manifest.cases.reduce((total, testcase) => total + testcase.score, 0);
+}
+
 function aggregateVerdict(cases: FinalizedCase[]) {
   const firstNonAccepted = cases.find(
     (item) => item.verdict !== SubmissionVerdict.ACCEPTED,
   );
   const score = cases.reduce((total, item) => total + item.score, 0);
-  const runtimeMs = Math.max(...cases.map((item) => item.runtimeMs ?? 0), 0);
-  const memoryKb = Math.max(...cases.map((item) => item.memoryKb ?? 0), 0);
+  const runtimeMs = maxNullable(cases.map((item) => item.runtimeMs));
+  const memoryKb = maxNullable(cases.map((item) => item.memoryKb));
   const compilerOutput = cases.find((item) => item.compilerOutput)?.compilerOutput;
   const stdoutPreview = cases.find((item) => item.stdoutPreview)?.stdoutPreview;
   const stderrPreview = cases.find((item) => item.stderrPreview)?.stderrPreview;
@@ -2083,12 +2957,19 @@ function aggregateVerdict(cases: FinalizedCase[]) {
   return {
     verdict,
     score,
-    runtimeMs: runtimeMs || null,
-    memoryKb: memoryKb || null,
+    runtimeMs,
+    memoryKb,
     compilerOutput,
     stdoutPreview,
     stderrPreview,
   };
+}
+
+function maxNullable(values: Array<number | null | undefined>) {
+  const numericValues = values.filter(
+    (value): value is number => value !== null && value !== undefined,
+  );
+  return numericValues.length === 0 ? null : Math.max(...numericValues);
 }
 
 async function syncUserAndProblemStats(
@@ -2445,7 +3326,7 @@ function wait(ms: number) {
 }
 
 function buildSubmissionQueueJobId(submissionId: string) {
-  return `submission:${submissionId}`;
+  return `submission-${submissionId}`;
 }
 
 function buildSubmissionProcessingLockKey(submissionId: string) {

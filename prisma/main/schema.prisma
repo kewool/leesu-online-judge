@@ -266,6 +266,10 @@ model Problem {
   bundleManifestKey      String
   testcaseBundleKey      String
   assetPrefix            String?
+  domjudgeProblemId      String?
+  domjudgeSyncHash       String?
+  domjudgeSyncedAt       DateTime?
+  domjudgeSyncError      String?                      @db.Text
   acceptedCount          Int                          @default(0)
   submissionCount        Int                          @default(0)
   createdById            String

@@ -2,6 +2,7 @@ import {
   awsText,
   buildAndPushImage,
   buildApiClientServiceConnectConfiguration,
+  buildOrchestratorDomjudgeSecretOverrides,
   buildOrchestratorGreenServiceConnectConfiguration,
   describeService,
   discoverSecurityGroups,
@@ -166,7 +167,12 @@ if (services.includes('orchestrator')) {
     )
 
   taskDefinitions.orchestrator = explicitlyRequestedServices.has('orchestrator')
-    ? registerTaskDefinitionRevision(region, 'orchestrator', orchestratorImage)
+    ? registerTaskDefinitionRevisionWithOverrides(
+        region,
+        'orchestrator',
+        orchestratorImage,
+        buildOrchestratorDomjudgeSecretOverrides(region),
+      )
     : getActiveTaskDefinition(
         region,
         cluster,

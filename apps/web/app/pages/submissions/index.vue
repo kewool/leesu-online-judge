@@ -146,10 +146,10 @@ const languages = computed(() => languagesData.value?.items ?? [])
                 </NuxtLink>
               </td>
               <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground md:table-cell">
-                {{ submission.runtimeMs ? `${submission.runtimeMs}ms` : '-' }}
+                {{ formatRuntimeMs(submission.runtimeMs) }}
               </td>
               <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
-                {{ submission.memoryKb ? `${Math.round(submission.memoryKb / 1024)}MB` : '-' }}
+                {{ formatMemoryKb(submission.memoryKb) }}
               </td>
               <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
                 {{ formatSourceLength(submission.sourceLength) }}

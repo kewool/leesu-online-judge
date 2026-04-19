@@ -69,74 +69,64 @@ services:
     volumes:
       - minio-data:/data
 
-  judge0-db:
-    image: postgres:16.2
+  domjudge-mariadb:
+    image: mariadb:11.4
     restart: unless-stopped
-    env_file:
-      - infra/judge0/.env
+    environment:
+      MYSQL_ROOT_PASSWORD: domjudge
+      MYSQL_USER: domjudge
+      MYSQL_PASSWORD: djpw
+      MYSQL_DATABASE: domjudge
+    command: --max-connections=1000 --max-allowed-packet=512M --innodb_snapshot_isolation=OFF
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
       interval: 5s
       timeout: 5s
-      retries: 20
-    volumes:
-      - judge0-db-data:/var/lib/postgresql/data
-
-  judge0-redis:
-    image: redis:7.2.4
-    restart: unless-stopped
-    command: ["sh", "-c", "exec docker-entrypoint.sh --appendonly no --requirepass \"$${REDIS_PASSWORD}\""]
-    env_file:
-      - infra/judge0/.env
-    healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-
-  judge0-server:
-    build:
-      context: .
-      dockerfile: infra/judge0/Dockerfile
-      target: runtime
-    restart: unless-stopped
-    privileged: true
-    env_file:
-      - infra/judge0/.env
+      retries: 30
     ports:
-      - "2358:2358"
-    depends_on:
-      - judge0-db
-      - judge0-redis
+      - "13306:3306"
+    volumes:
+      - domjudge-mariadb-data:/var/lib/mysql
 
-  judge0-worker:
-    build:
-      context: .
-      dockerfile: infra/judge0/Dockerfile
-      target: runtime
+  domjudge-domserver:
+    image: local/domjudge/domserver:9.0.0-local
     restart: unless-stopped
-    privileged: true
-    command: ["./scripts/workers"]
-    env_file:
-      - infra/judge0/.env
-    volumes:
-      - judge0-artifacts-data:/judge0-artifacts
+    hostname: domjudge-domserver
     depends_on:
-      - judge0-db
-      - judge0-redis
-
-  judge0-language-sync:
-    image: postgres:16.2
-    env_file:
-      - infra/judge0/.env
-    depends_on:
-      judge0-db:
+      domjudge-mariadb:
         condition: service_healthy
-      judge0-server:
-        condition: service_started
+    environment:
+      CONTAINER_TIMEZONE: Asia/Seoul
+      MYSQL_HOST: domjudge-mariadb
+      MYSQL_PORT: 3306
+      MYSQL_ROOT_PASSWORD: domjudge
+      MYSQL_USER: domjudge
+      MYSQL_PASSWORD: djpw
+      MYSQL_DATABASE: domjudge
+      DJ_DB_INSTALL_BARE: 0
+      INITIAL_ADMIN_PASSWORD: domjudge-admin
+      JUDGEDAEMON_USERNAME: judgehost
+      JUDGEDAEMON_PASSWORD: domjudge-judgehost
+    ports:
+      - "12345:80"
+
+  domjudge-judgehost:
+    image: local/domjudge/judgehost:9.0.0-local
+    restart: unless-stopped
+    hostname: judgedaemon-0
+    privileged: true
+    depends_on:
+      domjudge-domserver:
+        condition: service_healthy
+    environment:
+      CONTAINER_TIMEZONE: Asia/Seoul
+      DOMSERVER_BASEURL: http://domjudge-domserver/
+      JUDGEDAEMON_USERNAME: judgehost
+      JUDGEDAEMON_PASSWORD: domjudge-judgehost
+      DAEMON_ID: 0
+      DOMJUDGE_CREATE_WRITABLE_TEMP_DIR: 1
     volumes:
-      - ./infra/judge0/register-extra-languages.sh:/scripts/register-extra-languages.sh:ro
-    entrypoint: ["sh", "/scripts/register-extra-languages.sh"]
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
 
   api:
     build:
@@ -171,10 +161,10 @@ services:
         condition: service_healthy
       minio:
         condition: service_started
-      judge0-server:
+      domjudge-domserver:
+        condition: service_healthy
+      domjudge-judgehost:
         condition: service_started
-      judge0-language-sync:
-        condition: service_completed_successfully
     env_file:
       - services/orchestrator/.env
     ports:
@@ -211,5 +201,4 @@ volumes:
   main-db-data:
   judge-meta-db-data:
   minio-data:
-  judge0-db-data:
-  judge0-artifacts-data:
+  domjudge-mariadb-data:

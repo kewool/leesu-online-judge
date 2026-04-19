@@ -3,7 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
-const ROLLING_SERVICES = ['judge0-server', 'judge0-worker']
+const ROLLING_SERVICES = ['judge0-server', 'judge0-worker', 'domjudge-server', 'domjudge-judgehost']
 const BLUE_GREEN_SERVICES = ['orchestrator', 'api', 'web']
 const ALL_SERVICES = [...ROLLING_SERVICES, ...BLUE_GREEN_SERVICES]
 
@@ -47,7 +47,7 @@ function parseServices(value) {
   const normalized = (value ?? '').trim()
   if (!normalized) {
     throw new Error(
-      'Missing --services. Pass a comma-separated list like --services orchestrator,api or --services judge0-server,judge0-worker.',
+        'Missing --services. Pass a comma-separated list like --services orchestrator,api or --services domjudge-server,domjudge-judgehost.',
     )
   }
 
@@ -105,7 +105,7 @@ if (hasFlag('--help')) {
 
 Behavior:
   - orchestrator/api/web -> blue/green by default
-  - judge0-server/judge0-worker -> rolling deploy
+  - judge0-server/judge0-worker/domjudge-server/domjudge-judgehost -> rolling deploy
   - mixed requests run rolling services first, then blue/green services
 
 Usage:
@@ -113,6 +113,7 @@ Usage:
   npm run deploy:ecs -- -- --services orchestrator,api,web --tag 20260418-8
   npm run deploy:ecs -- -- --services orchestrator --tag 20260418-8
   npm run deploy:ecs -- -- --services judge0-server,judge0-worker --tag 20260418-8
+  npm run deploy:ecs -- -- --services domjudge-server,domjudge-judgehost --tag 20260418-8
 
 Notes:
   - --services is required

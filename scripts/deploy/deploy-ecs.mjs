@@ -10,7 +10,18 @@ const DEFAULT_APP_CLUSTER = process.env.ECS_CLUSTER ?? process.env.ECS_APP_CLUST
 const DEFAULT_JUDGE_CLUSTER = process.env.ECS_JUDGE_CLUSTER ?? 'loj-prod-judge-cluster'
 const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
-const DEPLOY_ORDER = ['orchestrator', 'api', 'web', 'judge0-server', 'judge0-worker']
+const DOMJUDGE_SECRET_NAME = process.env.DOMJUDGE_SECRET_NAME ?? 'loj-prod-domjudge-env'
+const DOMJUDGE_SERVER_BASE_URL =
+  process.env.DOMJUDGE_SERVER_BASE_URL ?? 'http://domjudge-server/'
+const DEPLOY_ORDER = [
+  'orchestrator',
+  'api',
+  'web',
+  'judge0-server',
+  'judge0-worker',
+  'domjudge-server',
+  'domjudge-judgehost',
+]
 
 const SERVICE_CONFIG = {
   orchestrator: {
@@ -52,6 +63,24 @@ const SERVICE_CONFIG = {
     container: 'judge0-worker',
     service: 'judge0-worker',
     clusterKey: 'judge',
+  },
+  'domjudge-server': {
+    repository: 'loj/domjudge-server',
+    taskDefinition: 'loj-prod-domjudge-server-task',
+    container: 'domjudge-server',
+    service: 'domjudge-server',
+    clusterKey: 'judge',
+    domjudgeImage: 'domserver',
+    logGroup: '/ecs/loj-prod-domjudge-server',
+  },
+  'domjudge-judgehost': {
+    repository: 'loj/domjudge-judgehost',
+    taskDefinition: 'loj-prod-domjudge-judgehost-task',
+    container: 'domjudge-judgehost',
+    service: 'domjudge-judgehost',
+    clusterKey: 'judge',
+    domjudgeImage: 'judgehost',
+    logGroup: '/ecs/loj-prod-domjudge-judgehost',
   },
 }
 
@@ -98,7 +127,9 @@ function parseList(value) {
 function parseServices(value) {
   const normalized = (value ?? '').trim()
   if (!normalized) {
-    throw new Error('Missing --services. Pass a comma-separated list like --services orchestrator,api or --services judge0-server,judge0-worker.')
+    throw new Error(
+      'Missing --services. Pass a comma-separated list like --services orchestrator,api or --services domjudge-server,domjudge-judgehost.',
+    )
   }
 
   const requested = parseList(normalized)
@@ -193,9 +224,43 @@ function ensureDockerLogin(region, accountId) {
   })
 }
 
+function ensureEcrRepository(region, repository) {
+  const existing = tryAwsJson(region, ['ecr', 'describe-repositories', '--repository-names', repository])
+  if (existing?.repositories?.length) {
+    return
+  }
+
+  awsJson(region, ['ecr', 'create-repository', '--repository-name', repository])
+}
+
 function buildAndPushImage(region, accountId, service, tag) {
   const config = SERVICE_CONFIG[service]
   const image = `${accountId}.dkr.ecr.${region}.amazonaws.com/${config.repository}:${tag}`
+
+  ensureEcrRepository(region, config.repository)
+
+  if (config.domjudgeImage) {
+    const buildNamespace = `${accountId}.dkr.ecr.${region}.amazonaws.com/loj/domjudge-build`
+    const buildArgs = [
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      'infra/domjudge/build.ps1',
+      '-Version',
+      tag,
+      '-Namespace',
+      buildNamespace,
+      config.domjudgeImage === 'domserver' ? '-DomserverOnly' : '-JudgehostOnly',
+    ]
+
+    console.log(`Building ${service} -> ${image}`)
+    run('powershell', buildArgs)
+    run('docker', ['tag', `${buildNamespace}/${config.domjudgeImage}:${tag}`, image])
+    console.log(`Pushing ${service} -> ${image}`)
+    run('docker', ['push', image])
+
+    return image
+  }
 
   console.log(`Building ${service} -> ${image}`)
   run('docker', ['build', '-f', config.dockerfile, '-t', image, '.'])
@@ -229,19 +294,158 @@ function sanitizeTaskDefinition(taskDefinition) {
   return Object.fromEntries(Object.entries(sanitized).filter(([, value]) => value !== undefined))
 }
 
-function registerTaskDefinitionRevision(region, service, image) {
-  const config = SERVICE_CONFIG[service]
-  const described = awsJson(region, ['ecs', 'describe-task-definition', '--task-definition', config.taskDefinition])
-  const input = sanitizeTaskDefinition(described.taskDefinition)
+function secretEntries(secretArn, names) {
+  return names.map((name) => ({
+    name,
+    valueFrom: `${secretArn}:${name}::`,
+  }))
+}
+
+function resolveSecretArn(region, secretName) {
+  return awsText(region, [
+    'secretsmanager',
+    'describe-secret',
+    '--secret-id',
+    secretName,
+    '--query',
+    'ARN',
+    '--output',
+    'text',
+  ])
+}
+
+function domjudgeLogConfiguration(region, logGroup) {
+  return {
+    logDriver: 'awslogs',
+    options: {
+      'awslogs-group': logGroup,
+      'awslogs-region': region,
+      'awslogs-stream-prefix': 'ecs',
+    },
+    secretOptions: [],
+  }
+}
+
+function domjudgeServerDefinition(region, container, image) {
+  const secretArn = resolveSecretArn(region, DOMJUDGE_SECRET_NAME)
+  return {
+    ...container,
+    image,
+    command: undefined,
+    entryPoint: undefined,
+    portMappings: [
+      {
+        containerPort: 80,
+        hostPort: 80,
+        protocol: 'tcp',
+        name: 'domjudge-server',
+        appProtocol: 'http',
+      },
+    ],
+    environment: [
+      { name: 'CONTAINER_TIMEZONE', value: 'Asia/Seoul' },
+      { name: 'DJ_DB_INSTALL_BARE', value: '0' },
+    ],
+    secrets: secretEntries(secretArn, [
+      'MYSQL_HOST',
+      'MYSQL_PORT',
+      'MYSQL_DATABASE',
+      'MYSQL_USER',
+      'MYSQL_PASSWORD',
+      'MYSQL_ROOT_USER',
+      'MYSQL_ROOT_PASSWORD',
+      'INITIAL_ADMIN_PASSWORD',
+      'JUDGEDAEMON_USERNAME',
+      'JUDGEDAEMON_PASSWORD',
+    ]),
+    mountPoints: [],
+    volumesFrom: [],
+    privileged: false,
+    healthCheck: {
+      command: ['CMD-SHELL', 'curl -fsS http://localhost/api/v4/contests >/dev/null || exit 1'],
+      interval: 30,
+      timeout: 5,
+      retries: 5,
+      startPeriod: 120,
+    },
+    logConfiguration: domjudgeLogConfiguration(region, SERVICE_CONFIG['domjudge-server'].logGroup),
+  }
+}
+
+function domjudgeJudgehostDefinition(region, container, image) {
+  const secretArn = resolveSecretArn(region, DOMJUDGE_SECRET_NAME)
+  return {
+    ...container,
+    image,
+    command: undefined,
+    entryPoint: undefined,
+    portMappings: [],
+    environment: [
+      { name: 'CONTAINER_TIMEZONE', value: 'Asia/Seoul' },
+      { name: 'DOMSERVER_BASEURL', value: DOMJUDGE_SERVER_BASE_URL },
+      { name: 'DAEMON_ID', value: '0' },
+      { name: 'DOMJUDGE_CREATE_WRITABLE_TEMP_DIR', value: '1' },
+    ],
+    secrets: secretEntries(secretArn, ['JUDGEDAEMON_USERNAME', 'JUDGEDAEMON_PASSWORD']),
+    mountPoints: [
+      {
+        sourceVolume: 'domjudge-cgroup',
+        containerPath: '/sys/fs/cgroup',
+        readOnly: false,
+      },
+    ],
+    volumesFrom: [],
+    privileged: true,
+    healthCheck: undefined,
+    logConfiguration: domjudgeLogConfiguration(region, SERVICE_CONFIG['domjudge-judgehost'].logGroup),
+  }
+}
+
+function applyServiceTaskOverrides(region, service, input, image) {
+  if (service === 'domjudge-server') {
+    input.containerDefinitions = input.containerDefinitions.map((container) =>
+      container.name === SERVICE_CONFIG[service].container
+        ? domjudgeServerDefinition(region, container, image)
+        : container,
+    )
+    input.volumes = []
+    return input
+  }
+
+  if (service === 'domjudge-judgehost') {
+    input.containerDefinitions = input.containerDefinitions.map((container) =>
+      container.name === SERVICE_CONFIG[service].container
+        ? domjudgeJudgehostDefinition(region, container, image)
+        : container,
+    )
+    input.volumes = [
+      {
+        name: 'domjudge-cgroup',
+        host: {
+          sourcePath: '/sys/fs/cgroup',
+        },
+      },
+    ]
+    return input
+  }
 
   input.containerDefinitions = input.containerDefinitions.map((container) =>
-    container.name === config.container
+    container.name === SERVICE_CONFIG[service].container
       ? {
           ...container,
           image,
         }
       : container,
   )
+  return input
+}
+
+function registerTaskDefinitionRevision(region, service, image) {
+  const config = SERVICE_CONFIG[service]
+  const described = awsJson(region, ['ecs', 'describe-task-definition', '--task-definition', config.taskDefinition])
+  const input = sanitizeTaskDefinition(described.taskDefinition)
+
+  applyServiceTaskOverrides(region, service, input, image)
 
   const registered = awsJson(region, [
     'ecs',
@@ -450,7 +654,13 @@ function waitForServices(region, cluster, serviceNames) {
         )
       }
 
-      if (primaryDesiredCount > 0 && primaryRunningCount >= primaryDesiredCount && pendingCount === 0) {
+      if (
+        rolloutState === 'COMPLETED' &&
+        primaryDesiredCount > 0 &&
+        primaryRunningCount >= primaryDesiredCount &&
+        runningCount === desiredCount &&
+        pendingCount === 0
+      ) {
         pending.delete(serviceName)
 
         if (!printedReady.has(serviceName)) {
@@ -516,6 +726,7 @@ Options:
   --cluster             App ECS cluster name (default: loj-prod-app-cluster)
   --judge-cluster       Judge ECS cluster name (default: loj-prod-judge-cluster)
   --services            Required comma-separated subset: orchestrator,api,web,judge0-server,judge0-worker
+                        DOMjudge cutover services: domjudge-server,domjudge-judgehost
   --subnets             Optional comma-separated migrate subnet ids
   --security-groups     Optional comma-separated migrate security group ids
   --orchestrator-service Override ECS service name for orchestrator
@@ -523,6 +734,8 @@ Options:
   --web-service         Override ECS service name for web
   --judge0-server-service Override ECS service name for judge0-server
   --judge0-worker-service Override ECS service name for judge0-worker
+  --domjudge-server-service Override ECS service name for domjudge-server
+  --domjudge-judgehost-service Override ECS service name for domjudge-judgehost
   --skip-build          Skip docker build/push
   --skip-migrate        Skip ECS migration task
   --allow-contract      Allow unapplied contract migrations after safety check

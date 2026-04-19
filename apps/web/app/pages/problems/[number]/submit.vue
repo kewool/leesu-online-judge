@@ -394,12 +394,12 @@ async function submitCode() {
                 </div>
                 <div>
                   <span class="text-muted-foreground">{{ text('실행 시간:', 'Runtime:') }}</span>
-                  <span class="font-mono">{{ result.runtimeMs ? `${result.runtimeMs}ms` : '-' }}</span>
+                  <span class="font-mono">{{ formatRuntimeMs(result.runtimeMs) }}</span>
                 </div>
                 <div>
                   <span class="text-muted-foreground">{{ text('메모리:', 'Memory:') }}</span>
                   <span class="font-mono">
-                    {{ result.memoryKb ? `${Math.round(result.memoryKb / 1024)}MB` : '-' }}
+                    {{ formatMemoryKb(result.memoryKb) }}
                   </span>
                 </div>
               </div>

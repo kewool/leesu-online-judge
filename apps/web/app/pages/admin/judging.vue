@@ -298,7 +298,7 @@ onBeforeUnmount(() => {
                   <div>
                     {{ text('점수', 'Score') }}: {{ item.score }}
                     · {{ text('실행 시간', 'Runtime') }}:
-                    {{ item.runtimeMs ? `${item.runtimeMs}ms` : '-' }}
+                    {{ formatRuntimeMs(item.runtimeMs) }}
                   </div>
                 </div>
               </div>

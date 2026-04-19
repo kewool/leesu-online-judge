@@ -1,4 +1,5 @@
 import {
+  BadGatewayException,
   BadRequestException,
   Body,
   ConflictException,
@@ -9,6 +10,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
   Param,
   Patch,
@@ -276,6 +278,8 @@ class UpdateProblemDuelSettingsDto {
 
 @Injectable()
 export class ProblemsService {
+  private readonly logger = new Logger(ProblemsService.name);
+
   constructor(
     private readonly prisma: MainPrismaService,
     private readonly redis: AppRedisService,
@@ -1071,6 +1075,10 @@ export class ProblemsService {
       throw normalizeProblemUniqueConstraintError(error);
     }
 
+    if (problem.judgeDataStatus === ProblemJudgeDataStatus.READY) {
+      await this.syncProblemToJudgeBackend(problem.number);
+    }
+
     return { problem: serializeProblem(problem, actor) };
   }
 
@@ -1274,6 +1282,8 @@ export class ProblemsService {
         },
       },
     });
+
+    await this.syncProblemToJudgeBackend(updated.number);
 
     return {
       problem: serializeProblem(updated, actor),
@@ -2348,6 +2358,45 @@ export class ProblemsService {
     return problem;
   }
 
+  private async syncProblemToJudgeBackend(problemNumber: number) {
+    const syncUrl = `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/problems/${problemNumber}/sync-domjudge`;
+
+    try {
+      const response = await fetch(syncUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-internal-token': apiConfig.internalServiceToken,
+        },
+      });
+
+      if (!response.ok) {
+        const responseBody = await response.text();
+        this.logger.error(
+          `Problem DOMjudge sync failed with ${response.status} for problem #${problemNumber}. url=${syncUrl} body=${truncateForLog(responseBody)}`,
+        );
+        throw new BadGatewayException('Failed to sync problem to judge backend.');
+      }
+
+      return (await response.json()) as {
+        synced: boolean;
+        skipped?: boolean;
+        problemId?: string | null;
+        syncHash?: string;
+      };
+    } catch (error) {
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
+
+      this.logger.error(
+        `Problem DOMjudge sync request threw for problem #${problemNumber}. url=${syncUrl} error=${error instanceof Error ? error.message : String(error)}`,
+        error instanceof Error ? error.stack : undefined,
+      );
+      throw new BadGatewayException('Failed to sync problem to judge backend.');
+    }
+  }
+
   private async getAccessibleProblem(
     problemNumber: number,
     user?: AuthenticatedUser,
@@ -2906,6 +2955,20 @@ function parseProblemNumber(value: string) {
     throw new NotFoundException('Problem does not exist.');
   }
   return parsed;
+}
+
+function stripTrailingSlash(value: string) {
+  return value.replace(/\/+$/, '');
+}
+
+function truncateForLog(value: string | null | undefined, maxLength = 400) {
+  if (!value) {
+    return '';
+  }
+
+  return value.length > maxLength
+    ? `${value.slice(0, maxLength)}...`
+    : value;
 }
 
 function parseProblemTagId(value: string) {

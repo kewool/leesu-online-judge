@@ -34,7 +34,8 @@ const envSchema = z
     S3_BUCKET_PROBLEMS: z.string().min(1),
     S3_BUCKET_SUBMISSIONS: z.string().min(1),
     S3_FORCE_PATH_STYLE: booleanFromEnv.default(false),
-    JUDGE0_BASE_URL: z.string().url(),
+    JUDGE_BACKEND: z.enum(['judge0', 'domjudge']).default('judge0'),
+    JUDGE0_BASE_URL: z.string().url().optional(),
     JUDGE0_AUTH_TOKEN: z.string().optional(),
     JUDGE0_ENABLE_BASE64: booleanFromEnv.default(true),
     JUDGE0_STANDARD_LANGUAGE_ID_C: z.coerce.number().default(49),
@@ -52,6 +53,14 @@ const envSchema = z
     JUDGE0_STANDARD_LANGUAGE_ID_SWIFT: z.coerce.number().default(83),
     JUDGE0_STANDARD_LANGUAGE_ID_TYPESCRIPT: z.coerce.number().default(74),
     JUDGE0_MULTIFILE_LANGUAGE_ID: z.coerce.number().default(89),
+    DOMJUDGE_BASE_URL: z.string().url().optional(),
+    DOMJUDGE_USERNAME: z.string().min(1).optional(),
+    DOMJUDGE_PASSWORD: z.string().min(1).optional(),
+    DOMJUDGE_CONTEST_ID: z.string().min(1).optional(),
+    DOMJUDGE_TEAM_ID: z.string().min(1).optional(),
+    DOMJUDGE_USER_ID: z.string().min(1).optional(),
+    DOMJUDGE_PROBLEM_ID_TEMPLATE: z.string().min(1).default('p{number}'),
+    DOMJUDGE_DATABASE_URL: z.string().min(1).optional(),
     DEFAULT_TIME_LIMIT_MS: z.coerce.number().default(2000),
     DEFAULT_MEMORY_LIMIT_KB: z.coerce.number().default(262144),
     SUBMISSION_POLL_INTERVAL_MS: z.coerce.number().default(1500),
@@ -67,6 +76,36 @@ const envSchema = z
         message: 'S3_ACCESS_KEY and S3_SECRET_KEY must be provided together.',
         path: hasAccessKey ? ['S3_SECRET_KEY'] : ['S3_ACCESS_KEY'],
       });
+    }
+
+    if (value.JUDGE_BACKEND === 'judge0' && !value.JUDGE0_BASE_URL) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'JUDGE0_BASE_URL is required when JUDGE_BACKEND=judge0.',
+        path: ['JUDGE0_BASE_URL'],
+      });
+    }
+
+    if (value.JUDGE_BACKEND === 'domjudge') {
+      const requiredDomjudgeEnv = [
+        ['DOMJUDGE_BASE_URL', value.DOMJUDGE_BASE_URL],
+        ['DOMJUDGE_USERNAME', value.DOMJUDGE_USERNAME],
+        ['DOMJUDGE_PASSWORD', value.DOMJUDGE_PASSWORD],
+        ['DOMJUDGE_CONTEST_ID', value.DOMJUDGE_CONTEST_ID],
+        ['DOMJUDGE_TEAM_ID', value.DOMJUDGE_TEAM_ID],
+        ['DOMJUDGE_USER_ID', value.DOMJUDGE_USER_ID],
+        ['DOMJUDGE_DATABASE_URL', value.DOMJUDGE_DATABASE_URL],
+      ] as const;
+
+      for (const [name, envValue] of requiredDomjudgeEnv) {
+        if (!envValue) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `${name} is required when JUDGE_BACKEND=domjudge.`,
+            path: [name],
+          });
+        }
+      }
     }
   });
 
@@ -91,8 +130,9 @@ export const orchestratorConfig = {
     submissionsBucket: parsed.S3_BUCKET_SUBMISSIONS,
     forcePathStyle: parsed.S3_FORCE_PATH_STYLE,
   },
+  judgeBackend: parsed.JUDGE_BACKEND,
   judge0: {
-    baseUrl: parsed.JUDGE0_BASE_URL,
+    baseUrl: parsed.JUDGE0_BASE_URL ?? '',
     authToken: parsed.JUDGE0_AUTH_TOKEN,
     enableBase64: parsed.JUDGE0_ENABLE_BASE64,
     languageIds: {
@@ -112,6 +152,16 @@ export const orchestratorConfig = {
       typescript: parsed.JUDGE0_STANDARD_LANGUAGE_ID_TYPESCRIPT,
       multifile: parsed.JUDGE0_MULTIFILE_LANGUAGE_ID,
     },
+  },
+  domjudge: {
+    baseUrl: parsed.DOMJUDGE_BASE_URL ?? null,
+    username: parsed.DOMJUDGE_USERNAME ?? null,
+    password: parsed.DOMJUDGE_PASSWORD ?? null,
+    contestId: parsed.DOMJUDGE_CONTEST_ID ?? null,
+    teamId: parsed.DOMJUDGE_TEAM_ID ?? null,
+    userId: parsed.DOMJUDGE_USER_ID ?? null,
+    problemIdTemplate: parsed.DOMJUDGE_PROBLEM_ID_TEMPLATE,
+    databaseUrl: parsed.DOMJUDGE_DATABASE_URL ?? null,
   },
   defaults: {
     timeLimitMs: parsed.DEFAULT_TIME_LIMIT_MS,

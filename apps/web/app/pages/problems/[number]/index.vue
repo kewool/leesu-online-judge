@@ -819,10 +819,10 @@ async function toggleBookmark() {
                   </NuxtLink>
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground md:table-cell">
-                  {{ submission.runtimeMs ? `${submission.runtimeMs}ms` : '-' }}
+                  {{ formatRuntimeMs(submission.runtimeMs) }}
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
-                  {{ submission.memoryKb ? `${Math.round(submission.memoryKb / 1024)}MB` : '-' }}
+                  {{ formatMemoryKb(submission.memoryKb) }}
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
                   {{ formatSourceLength(submission.sourceLength) }}
@@ -881,10 +881,10 @@ async function toggleBookmark() {
                   </NuxtLink>
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground md:table-cell">
-                  {{ submission.runtimeMs ? `${submission.runtimeMs}ms` : '-' }}
+                  {{ formatRuntimeMs(submission.runtimeMs) }}
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
-                  {{ submission.memoryKb ? `${Math.round(submission.memoryKb / 1024)}MB` : '-' }}
+                  {{ formatMemoryKb(submission.memoryKb) }}
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground lg:table-cell">
                   {{ formatSourceLength(submission.sourceLength) }}
@@ -949,10 +949,10 @@ async function toggleBookmark() {
                   <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(entry.languageKey) }}</span>
                 </td>
                 <td class="whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground">
-                  {{ entry.runtimeMs ? `${entry.runtimeMs}ms` : '-' }}
+                  {{ formatRuntimeMs(entry.runtimeMs) }}
                 </td>
                 <td class="whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground">
-                  {{ entry.memoryKb ? `${Math.round(entry.memoryKb / 1024)}MB` : '-' }}
+                  {{ formatMemoryKb(entry.memoryKb) }}
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle text-sm text-muted-foreground md:table-cell">
                   {{ formatDateTime(entry.submittedAt) }}
@@ -1015,10 +1015,10 @@ async function toggleBookmark() {
                   <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(entry.languageKey) }}</span>
                 </td>
                 <td class="whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground">
-                  {{ entry.runtimeMs ? `${entry.runtimeMs}ms` : '-' }}
+                  {{ formatRuntimeMs(entry.runtimeMs) }}
                 </td>
                 <td class="whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground">
-                  {{ entry.memoryKb ? `${Math.round(entry.memoryKb / 1024)}MB` : '-' }}
+                  {{ formatMemoryKb(entry.memoryKb) }}
                 </td>
                 <td class="p-4 text-right align-middle font-mono text-sm">
                   {{ formatSourceLength(entry.sourceLength) }}

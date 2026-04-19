@@ -1,0 +1,3 @@
+# DOMjudge package repository:
+deb	https://www.domjudge.org/debian	unstable/
+deb-src	https://www.domjudge.org/debian	unstable/

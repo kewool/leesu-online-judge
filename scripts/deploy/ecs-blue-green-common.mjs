@@ -18,6 +18,19 @@ const DEFAULT_SERVICE_CONNECT_NAMESPACE =
   process.env.ECS_BG_SERVICE_CONNECT_NAMESPACE ?? 'loj-internal'
 const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
+const DEFAULT_ORCHESTRATOR_SECRET_NAME =
+  process.env.ORCHESTRATOR_SECRET_NAME ?? 'loj-prod-orchestrator-env'
+const ORCHESTRATOR_DOMJUDGE_SECRET_NAMES = [
+  'JUDGE_BACKEND',
+  'DOMJUDGE_BASE_URL',
+  'DOMJUDGE_USERNAME',
+  'DOMJUDGE_PASSWORD',
+  'DOMJUDGE_CONTEST_ID',
+  'DOMJUDGE_TEAM_ID',
+  'DOMJUDGE_USER_ID',
+  'DOMJUDGE_PROBLEM_ID_TEMPLATE',
+  'DOMJUDGE_DATABASE_URL',
+]
 
 export const SERVICE_CONFIG = {
   orchestrator: {
@@ -282,6 +295,33 @@ export function registerTaskDefinitionRevision(region, service, image) {
   return registerTaskDefinitionRevisionWithOverrides(region, service, image)
 }
 
+function secretEntries(secretArn, names) {
+  return names.map((name) => ({
+    name,
+    valueFrom: `${secretArn}:${name}::`,
+  }))
+}
+
+function resolveSecretArn(region, secretName) {
+  return awsText(region, [
+    'secretsmanager',
+    'describe-secret',
+    '--secret-id',
+    secretName,
+    '--query',
+    'ARN',
+    '--output',
+    'text',
+  ])
+}
+
+export function buildOrchestratorDomjudgeSecretOverrides(region) {
+  const secretArn = resolveSecretArn(region, DEFAULT_ORCHESTRATOR_SECRET_NAME)
+  return {
+    addSecrets: secretEntries(secretArn, ORCHESTRATOR_DOMJUDGE_SECRET_NAMES),
+  }
+}
+
 function applyContainerOverrides(container, overrides = {}) {
   const next = {
     ...container,
@@ -305,6 +345,22 @@ function applyContainerOverrides(container, overrides = {}) {
       name,
       value,
     }))
+  }
+
+  if (overrides.addSecrets?.length) {
+    const secretNames = new Set(overrides.addSecrets.map((item) => item.name))
+    const merged = new Map(
+      (next.secrets ?? [])
+        .filter((secret) => !secretNames.has(secret.name))
+        .map((secret) => [secret.name, secret]),
+    )
+    for (const secret of overrides.addSecrets) {
+      merged.set(secret.name, secret)
+    }
+    next.secrets = Array.from(merged.values())
+    next.environment = (next.environment ?? []).filter(
+      (item) => !secretNames.has(item.name),
+    )
   }
 
   return next

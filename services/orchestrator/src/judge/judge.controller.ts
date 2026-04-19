@@ -1,4 +1,11 @@
-import { Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { InternalGuard } from '../common/internal.guard';
 import { JudgeService } from './judge.service';
 
@@ -17,8 +24,21 @@ export class JudgeController {
     return this.judgeService.enqueueRejudge(taskId);
   }
 
+  @Post('problems/:problemNumber/sync-domjudge')
+  async syncDomjudgeProblem(@Param('problemNumber') problemNumber: string) {
+    return this.judgeService.syncDomjudgeProblem(parseProblemNumber(problemNumber));
+  }
+
   @Get('submissions/:submissionId/progress')
   async progress(@Param('submissionId') submissionId: string) {
     return this.judgeService.getSubmissionProgress(submissionId);
   }
+}
+
+function parseProblemNumber(value: string) {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new NotFoundException('Problem does not exist.');
+  }
+  return parsed;
 }
