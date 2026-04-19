@@ -1426,22 +1426,23 @@ export class ProblemsService {
               ]
             : []),
           ...(names.length > 0
-            ? [
-                {
-                  name: {
-                    in: names,
-                  },
+            ? names.map((name) => ({
+                name: {
+                  equals: name,
+                  mode: 'insensitive' as const,
                 },
-              ]
+              }))
             : []),
         ],
       },
     });
 
     const byId = new Map(tags.map((tag) => [String(tag.id), tag]));
-    const byName = new Map(tags.map((tag) => [tag.name, tag]));
+    const byName = new Map(
+      tags.map((tag) => [normalizeProblemTagNameLookup(tag.name), tag]),
+    );
     const missing = normalized.filter(
-      (tag) => !byId.has(tag) && !byName.has(tag),
+      (tag) => !byId.has(tag) && !byName.has(normalizeProblemTagNameLookup(tag)),
     );
 
     if (missing.length > 0) {
@@ -1450,7 +1451,17 @@ export class ProblemsService {
       );
     }
 
-    return normalized.map((tag) => byId.get(tag) ?? byName.get(tag)!);
+    const resolved = normalized.map(
+      (tag) => byId.get(tag) ?? byName.get(normalizeProblemTagNameLookup(tag))!,
+    );
+    const seenTagIds = new Set<number>();
+    return resolved.filter((tag) => {
+      if (seenTagIds.has(tag.id)) {
+        return false;
+      }
+      seenTagIds.add(tag.id);
+      return true;
+    });
   }
 
   async uploadAsset(
@@ -3201,6 +3212,10 @@ function normalizeProblemTagInput(value: string | number) {
   }
 
   return value.trim();
+}
+
+function normalizeProblemTagNameLookup(value: string) {
+  return value.trim().toLowerCase();
 }
 
 function parseProblemLanguageKey(value: string | undefined) {
