@@ -22,7 +22,6 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { Type } from 'class-transformer';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   JudgeStrategy,
@@ -37,7 +36,6 @@ import {
 } from '@prisma/client';
 import {
   ArrayMaxSize,
-  ArrayMinSize,
   ArrayUnique,
   IsArray,
   IsBoolean,
@@ -49,7 +47,6 @@ import {
   MaxLength,
   Max,
   Min,
-  ValidateNested,
 } from 'class-validator';
 import type { Response } from 'express';
 import JSZip from 'jszip';
@@ -85,6 +82,8 @@ type UploadedImageFile = {
   mimetype: string;
   originalname: string;
 };
+
+type UploadedJudgeDataFile = UploadedImageFile;
 
 class UpsertProblemDto {
   @IsString()
@@ -255,22 +254,14 @@ class VoteProblemDifficultyDto {
   tierIndex!: number;
 }
 
-class UpsertProblemJudgeCaseDto {
-  @IsString()
-  input!: string;
+type UpsertProblemJudgeCaseInput = {
+  input: string;
+  output: string;
+};
 
-  @IsString()
-  output!: string;
-}
-
-class UpsertProblemJudgeDataDto {
-  @IsArray()
-  @ArrayMinSize(1)
-  @ArrayMaxSize(200)
-  @ValidateNested({ each: true })
-  @Type(() => UpsertProblemJudgeCaseDto)
-  cases!: UpsertProblemJudgeCaseDto[];
-}
+type UpsertProblemJudgeDataPayload = {
+  cases?: unknown;
+};
 
 class UpdateProblemDuelSettingsDto {
   @IsBoolean()
@@ -1269,23 +1260,13 @@ export class ProblemsService {
     actor: AuthenticatedUser | undefined,
   ) {
     const problem = await this.getManageableProblem(problemNumber, actor);
-    let cases: JudgeEditorCase[] = [];
+    let caseCount = 0;
 
     try {
       const manifest = await this.storage.getProblemJson<StoredProblemManifest>(
         problem.bundleManifestKey,
       );
-      cases = await Promise.all(
-        manifest.cases.map(async (testcase) => ({
-          input: await this.storage.getProblemText(testcase.inputKey),
-          output: testcase.outputKey
-            ? await this.storage.getProblemText(testcase.outputKey)
-            : '',
-          score: testcase.score,
-          timeLimitMs: testcase.timeLimitMs,
-          memoryLimitKb: testcase.memoryLimitKb,
-        })),
-      );
+      caseCount = manifest.cases.length;
     } catch (error) {
       if (!(error instanceof NotFoundException)) {
         throw error;
@@ -1297,15 +1278,46 @@ export class ProblemsService {
         status: problem.judgeDataStatus,
         strategy: problem.judgeStrategy,
         duelEligible: problem.duelEligible,
-        cases,
+        caseCount,
       },
+    };
+  }
+
+  async downloadJudgeData(
+    problemNumber: number,
+    actor: AuthenticatedUser | undefined,
+  ) {
+    const problem = await this.getManageableProblem(problemNumber, actor);
+
+    let cases: Array<{ input: string; output: string }> = [];
+    try {
+      const manifest = await this.storage.getProblemJson<StoredProblemManifest>(
+        problem.bundleManifestKey,
+      );
+      cases = await Promise.all(
+        manifest.cases.map(async (testcase) => ({
+          input: await this.storage.getProblemText(testcase.inputKey),
+          output: testcase.outputKey
+            ? await this.storage.getProblemText(testcase.outputKey)
+            : '',
+        })),
+      );
+    } catch (error) {
+      if (!(error instanceof NotFoundException)) {
+        throw error;
+      }
+    }
+
+    return {
+      fileName: `problem-${problem.number}-testcases.json`,
+      body: Buffer.from(JSON.stringify({ cases }, null, 2), 'utf8'),
     };
   }
 
   async upsertJudgeData(
     problemNumber: number,
     actor: AuthenticatedUser | undefined,
-    dto: UpsertProblemJudgeDataDto,
+    file: UploadedJudgeDataFile | undefined,
   ) {
     const problem = await this.getManageableProblem(problemNumber, actor);
 
@@ -1315,9 +1327,10 @@ export class ProblemsService {
       );
     }
 
+    const parsed = parseJudgeDataUploadFile(file);
     const normalizedCases = normalizeJudgeCases(
       problem.number,
-      dto.cases,
+      parsed.cases,
       problem.timeLimitMs,
       problem.memoryLimitKb,
     );
@@ -1380,9 +1393,8 @@ export class ProblemsService {
         status: ProblemJudgeDataStatus.READY,
         strategy: problem.judgeStrategy,
         duelEligible: updated.duelEligible,
-        cases: normalizedCases.map(
-          ({ inputKey: _inputKey, outputKey: _outputKey, ...rest }) => rest,
-        ),
+        caseCount: normalizedCases.length,
+        removedEmptyCaseCount: parsed.removedEmptyCaseCount,
       },
     };
   }
@@ -2706,16 +2718,43 @@ export class ProblemsController {
     );
   }
 
+  @Get('problems/:number/judge-data/download')
+  async downloadJudgeData(
+    @Param('number') numberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Res() response: Response,
+  ) {
+    const file = await this.problemsService.downloadJudgeData(
+      parseProblemNumber(numberParam),
+      user,
+    );
+    response.setHeader('Content-Type', 'application/json; charset=utf-8');
+    response.setHeader('Cache-Control', 'private, no-store');
+    response.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${file.fileName}"`,
+    );
+    response.send(file.body);
+  }
+
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: {
+        fileSize: 256 * 1024 * 1024,
+        files: 1,
+      },
+    }),
+  )
   @Patch('problems/:number/judge-data')
   async upsertJudgeData(
     @Param('number') numberParam: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
-    @Body() dto: UpsertProblemJudgeDataDto,
+    @UploadedFile() file: UploadedJudgeDataFile | undefined,
   ) {
     return this.problemsService.upsertJudgeData(
       parseProblemNumber(numberParam),
       user,
-      dto,
+      file,
     );
   }
 
@@ -3561,9 +3600,73 @@ type StoredJudgeCase = JudgeEditorCase & {
   outputKey: string;
 };
 
+function parseJudgeDataUploadFile(file: UploadedJudgeDataFile | undefined): {
+  cases: UpsertProblemJudgeCaseInput[];
+  removedEmptyCaseCount: number;
+} {
+  if (!file?.buffer?.length) {
+    throw new BadRequestException('A test case JSON file is required.');
+  }
+
+  let payload: UpsertProblemJudgeDataPayload;
+  try {
+    payload = JSON.parse(
+      file.buffer.toString('utf8').replace(/^\uFEFF/, ''),
+    ) as UpsertProblemJudgeDataPayload;
+  } catch {
+    throw new BadRequestException('The test case file must be valid JSON.');
+  }
+
+  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.cases)) {
+    throw new BadRequestException('The test case file must contain a cases array.');
+  }
+
+  if (payload.cases.length > 200) {
+    throw new BadRequestException('You can upload up to 200 test cases.');
+  }
+
+  const cases = payload.cases.map((candidate, index) =>
+    normalizeUploadedJudgeCase(candidate, index),
+  );
+  const nonEmptyCases = cases.filter((testcase) => {
+    const input = testcase.input ?? '';
+    const output = testcase.output ?? '';
+    return input.length > 0 || output.length > 0;
+  });
+
+  return {
+    cases: nonEmptyCases,
+    removedEmptyCaseCount: cases.length - nonEmptyCases.length,
+  };
+}
+
+function normalizeUploadedJudgeCase(
+  candidate: unknown,
+  index: number,
+): UpsertProblemJudgeCaseInput {
+  if (!candidate || typeof candidate !== 'object') {
+    throw new BadRequestException(`Case ${index + 1} must be an object.`);
+  }
+
+  const input = (candidate as { input?: unknown }).input;
+  const output = (candidate as { output?: unknown }).output;
+
+  if (input != null && typeof input !== 'string') {
+    throw new BadRequestException(`Case ${index + 1} input must be a string.`);
+  }
+  if (output != null && typeof output !== 'string') {
+    throw new BadRequestException(`Case ${index + 1} output must be a string.`);
+  }
+
+  return {
+    input: typeof input === 'string' ? input : '',
+    output: typeof output === 'string' ? output : '',
+  };
+}
+
 function normalizeJudgeCases(
   problemNumber: number,
-  cases: UpsertProblemJudgeCaseDto[],
+  cases: UpsertProblemJudgeCaseInput[],
   defaultTimeLimitMs: number,
   defaultMemoryLimitKb: number,
 ): StoredJudgeCase[] {

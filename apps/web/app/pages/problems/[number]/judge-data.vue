@@ -4,20 +4,6 @@ definePageMeta({
   validate: (route) => /^\d+$/.test(String(route.params.number ?? '')),
 })
 
-type JudgeCase = {
-  input: string
-  output: string
-}
-
-type JudgeCaseUploadItem = {
-  input: string
-  output: string
-}
-
-type JudgeCaseUploadPayload = {
-  cases: JudgeCaseUploadItem[]
-}
-
 const route = useRoute()
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
@@ -36,8 +22,10 @@ if (!user.value) {
 const problemNumber = computed(() => String(route.params.number))
 const isSaving = ref(false)
 const isUpdatingDuelSettings = ref(false)
+const isDownloadingJudgeData = ref(false)
 const errorMessage = ref('')
 const testcaseFileInput = ref<HTMLInputElement | null>(null)
+const selectedTestcaseFile = ref<File | null>(null)
 const testcaseTemplateHref = '/examples/problem-testcases.json'
 
 const [problemBundle, judgeDataBundle] = await Promise.all([
@@ -55,141 +43,55 @@ const problem = computed(() => problemBundle.data.value?.problem)
 const judgeData = computed(() => judgeDataBundle.data.value?.judgeData)
 const isAdmin = computed(() => user.value?.role === 'ADMIN')
 const duelEligible = computed(() => judgeData.value?.duelEligible ?? problem.value?.duelEligible ?? true)
+const currentCaseCount = computed(() => Number(judgeData.value?.caseCount ?? 0))
 
 if (problem.value && !problem.value.canEdit) {
   await navigateTo(`/problems/${problemNumber.value}`)
-}
-
-function makeCase(overrides: Partial<JudgeCase> = {}): JudgeCase {
-  return {
-    input: '',
-    output: '',
-    ...overrides,
-  }
-}
-
-const cases = ref<JudgeCase[]>([makeCase()])
-
-watch(
-  () => judgeData.value?.cases,
-  (value) => {
-    if (Array.isArray(value) && value.length > 0) {
-      cases.value = value.map((item: any) =>
-        makeCase({
-          input: item.input ?? '',
-          output: item.output ?? '',
-        }),
-      )
-      return
-    }
-
-    cases.value = [makeCase()]
-  },
-  { immediate: true },
-)
-
-function addCase() {
-  cases.value.push(makeCase())
-}
-
-function removeCase(index: number) {
-  if (cases.value.length === 1) {
-    cases.value[0] = makeCase()
-    return
-  }
-
-  cases.value.splice(index, 1)
-}
-
-function normalizeCases() {
-  return cases.value.map((testcase) => ({
-    input: testcase.input,
-    output: testcase.output,
-  }))
 }
 
 function openTestcaseFileDialog() {
   testcaseFileInput.value?.click()
 }
 
-function parseRequiredText(value: unknown, label: string) {
-  if (typeof value !== 'string') {
-    throw new Error(text('{label} must be a string.', '{label} must be a string.', { label }))
-  }
-
-  return value
-}
-
-function parseUploadedCases(raw: string) {
-  const normalizedRaw = raw.replace(/^\uFEFF/, '').trim()
-
-  if (!normalizedRaw) {
-    throw new Error(text('파일이 비어 있습니다.', 'The file is empty.'))
-  }
-
-  let payload: JudgeCaseUploadPayload
-  try {
-    payload = JSON.parse(normalizedRaw) as JudgeCaseUploadPayload
-  } catch {
-    throw new Error(text('JSON 형식이 올바르지 않습니다.', 'The JSON format is invalid.'))
-  }
-
-  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.cases)) {
-    throw new Error(
-      text(
-        '파일 형식이 올바르지 않습니다. cases 배열이 필요합니다.',
-        'The file format is invalid. A cases array is required.',
-      ),
-    )
-  }
-
-  if (payload.cases.length < 1 || payload.cases.length > 200) {
-    throw new Error(
-      text(
-        '테스트케이스는 1개 이상 200개 이하만 업로드할 수 있습니다.',
-        'You can upload between 1 and 200 test cases.',
-      ),
-    )
-  }
-
-  return payload.cases.map((item, index) =>
-    makeCase({
-      input: parseRequiredText(item?.input, `Case ${index + 1} input`),
-      output: parseRequiredText(item?.output, `Case ${index + 1} output`),
-    }),
-  )
-}
-
-async function handleCaseFileChange(event: Event) {
+function handleCaseFileChange(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  selectedTestcaseFile.value = input.files?.[0] ?? null
   input.value = ''
-
-  if (!file) {
-    return
-  }
-
   errorMessage.value = ''
+}
 
-  try {
-    cases.value = parseUploadedCases(await file.text())
-  } catch (error: any) {
-    errorMessage.value =
-      error?.message ??
-      text('테스트케이스 파일을 불러오지 못했습니다.', 'Failed to load the test case file.')
+function formatFileSize(file: File | null) {
+  if (!file) {
+    return ''
   }
+
+  if (file.size < 1024 * 1024) {
+    return `${Math.max(1, Math.round(file.size / 1024))}KB`
+  }
+
+  return `${(file.size / 1024 / 1024).toFixed(1)}MB`
 }
 
 async function saveJudgeData() {
   errorMessage.value = ''
+
+  if (!selectedTestcaseFile.value) {
+    errorMessage.value = text(
+      '테스트케이스 JSON 파일을 선택하세요.',
+      'Choose a test case JSON file.',
+    )
+    return
+  }
+
   isSaving.value = true
 
   try {
+    const formData = new FormData()
+    formData.append('file', selectedTestcaseFile.value)
+
     const response = await useApi<any>(`/problems/${problemNumber.value}/judge-data`, {
       method: 'PATCH',
-      body: {
-        cases: normalizeCases(),
-      },
+      body: formData,
     })
 
     problemBundle.data.value = {
@@ -198,12 +100,43 @@ async function saveJudgeData() {
     judgeDataBundle.data.value = {
       judgeData: response.judgeData,
     }
+    selectedTestcaseFile.value = null
   } catch (error: any) {
     errorMessage.value =
       error?.data?.message ??
       text('채점 데이터를 저장하지 못했습니다.', 'Failed to save judge data.')
   } finally {
     isSaving.value = false
+  }
+}
+
+async function downloadJudgeData() {
+  errorMessage.value = ''
+  isDownloadingJudgeData.value = true
+
+  try {
+    const response = await useApiRaw<Blob>(`/problems/${problemNumber.value}/judge-data/download`, {
+      responseType: 'blob',
+    })
+    const blob = response._data
+    if (!blob) {
+      throw new Error('Empty response')
+    }
+
+    const href = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = href
+    anchor.download = `problem-${problemNumber.value}-testcases.json`
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    URL.revokeObjectURL(href)
+  } catch (error: any) {
+    errorMessage.value =
+      error?.data?.message ??
+      text('테스트케이스 파일을 다운로드하지 못했습니다.', 'Failed to download test cases.')
+  } finally {
+    isDownloadingJudgeData.value = false
   }
 }
 
@@ -272,6 +205,9 @@ async function updateDuelEligible(nextValue: boolean) {
               <span class="ui-badge ui-badge-secondary">
                 {{ getProblemVerificationLabel(problem.verificationStatus) }}
               </span>
+              <span class="ui-badge ui-badge-outline">
+                {{ text('테스트케이스 {count}개', '{count} test cases', { count: currentCaseCount }) }}
+              </span>
             </div>
           </div>
         </div>
@@ -313,32 +249,45 @@ async function updateDuelEligible(nextValue: boolean) {
 
         <div class="ui-card">
           <div class="ui-card-header">
-            <div class="ui-card-title">{{ text('테스트케이스 편집', 'Edit test cases') }}</div>
+            <div class="ui-card-title">{{ text('테스트케이스 파일', 'Test case file') }}</div>
             <div class="ui-card-description">
               {{
                 text(
-                  '각 테스트케이스는 입력과 출력만 저장되며, 시간·메모리 제한은 문제 기본값을 따릅니다.',
-                  'Each test case stores only input and output, and time and memory limits follow the problem defaults.',
+                  '테스트케이스는 JSON 파일로만 업로드합니다. input과 output이 모두 빈 케이스는 저장 시 제거됩니다.',
+                  'Test cases can only be uploaded as a JSON file. Cases with both empty input and output are removed on save.',
                 )
               }}
             </div>
           </div>
 
           <div class="ui-card-content space-y-4">
+            <input
+              ref="testcaseFileInput"
+              type="file"
+              accept=".json,application/json"
+              class="hidden"
+              @change="handleCaseFileChange"
+            >
+
             <div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-              <input
-                ref="testcaseFileInput"
-                type="file"
-                accept=".json,application/json"
-                class="hidden"
-                @change="handleCaseFileChange"
-              >
               <button
                 type="button"
                 class="ui-button ui-button-outline ui-button-size-default"
                 @click="openTestcaseFileDialog"
               >
-                {{ text('JSON 불러오기', 'Load JSON') }}
+                {{ text('JSON 파일 선택', 'Choose JSON file') }}
+              </button>
+              <button
+                type="button"
+                class="ui-button ui-button-outline ui-button-size-default"
+                :disabled="currentCaseCount === 0 || isDownloadingJudgeData"
+                @click="downloadJudgeData"
+              >
+                {{
+                  isDownloadingJudgeData
+                    ? text('다운로드 중...', 'Downloading...')
+                    : text('현재 테스트케이스 다운로드', 'Download current test cases')
+                }}
               </button>
               <a
                 :href="testcaseTemplateHref"
@@ -349,46 +298,16 @@ async function updateDuelEligible(nextValue: boolean) {
               </a>
             </div>
 
-            <div
-              v-for="(testcase, index) in cases"
-              :key="index"
-              class="space-y-4 rounded-lg border border-border p-4"
-            >
-              <div class="flex items-center justify-between">
-                <h2 class="text-base font-semibold">
-                  {{ text('케이스 {index}', 'Case {index}', { index: index + 1 }) }}
-                </h2>
-                <button type="button" class="text-sm text-destructive" @click="removeCase(index)">
-                  {{ text('제거', 'Remove') }}
-                </button>
-              </div>
-
-              <div class="grid gap-4 md:grid-cols-2">
-                <div class="space-y-2">
-                  <label class="text-sm font-medium">{{ text('입력', 'Input') }}</label>
-                  <textarea v-model="testcase.input" class="ui-textarea min-h-[160px]" />
-                </div>
-
-                <div class="space-y-2">
-                  <label class="text-sm font-medium">{{ text('출력', 'Output') }}</label>
-                  <textarea v-model="testcase.output" class="ui-textarea min-h-[160px]" />
-                </div>
-              </div>
+            <div v-if="selectedTestcaseFile" class="rounded-lg border border-border bg-muted/40 p-4 text-sm">
+              <div class="font-medium">{{ selectedTestcaseFile.name }}</div>
+              <div class="text-muted-foreground">{{ formatFileSize(selectedTestcaseFile) }}</div>
             </div>
 
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <button
-                type="button"
-                class="ui-button ui-button-outline ui-button-size-default"
-                @click="addCase"
-              >
-                {{ text('케이스 추가', 'Add case') }}
-              </button>
-
+            <div class="flex justify-end">
               <button
                 type="button"
                 class="ui-button ui-button-default ui-button-size-default"
-                :disabled="isSaving"
+                :disabled="isSaving || !selectedTestcaseFile"
                 @click="saveJudgeData"
               >
                 {{ isSaving ? text('저장 중...', 'Saving...') : text('채점 데이터 저장', 'Save judge data') }}
