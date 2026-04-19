@@ -623,12 +623,38 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         });
         throw error;
       }
+    } catch (error) {
+      await this.markSubmissionAsSystemError(job.data.submissionId, error);
+      throw error;
     } finally {
       await Promise.all([
         this.releaseSubmissionProcessingLock(lockKey, lockToken),
         this.updateQueueMetrics(),
       ]);
     }
+  }
+
+  private async markSubmissionAsSystemError(
+    submissionId: string,
+    error: unknown,
+  ) {
+    const message =
+      error instanceof Error ? error.message : 'Unknown judge failure';
+
+    await this.mainPrisma.submission.updateMany({
+      where: {
+        id: submissionId,
+        status: {
+          in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
+        },
+      },
+      data: {
+        status: SubmissionStatus.FAILED,
+        verdict: SubmissionVerdict.SYSTEM_ERROR,
+        compilerOutput: message,
+        finishedAt: new Date(),
+      },
+    });
   }
 
   private async acquireSubmissionProcessingLock(
