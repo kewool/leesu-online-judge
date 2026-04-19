@@ -102,15 +102,15 @@ useHead(() => ({
         <div class="mx-auto max-w-7xl px-4 py-12">
           <div class="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
             <div class="text-center">
-              <div class="mb-1 text-3xl font-bold">{{ totals.problems.toLocaleString() }}+</div>
+              <div class="mb-1 text-3xl font-bold">{{ totals.problems.toLocaleString() }}</div>
               <div class="text-sm text-muted-foreground">{{ text('문제', 'Problems') }}</div>
             </div>
             <div class="text-center">
-              <div class="mb-1 text-3xl font-bold">{{ totals.workbooks == null ? '...' : `${totals.workbooks.toLocaleString()}+` }}</div>
+              <div class="mb-1 text-3xl font-bold">{{ totals.workbooks == null ? '...' : totals.workbooks.toLocaleString() }}</div>
               <div class="text-sm text-muted-foreground">{{ text('문제집', 'Workbooks') }}</div>
             </div>
             <div class="text-center sm:col-span-2 lg:col-span-1">
-              <div class="mb-1 text-3xl font-bold">{{ totals.posts == null ? '...' : `${totals.posts.toLocaleString()}+` }}</div>
+              <div class="mb-1 text-3xl font-bold">{{ totals.posts == null ? '...' : totals.posts.toLocaleString() }}</div>
               <div class="text-sm text-muted-foreground">{{ text('게시글', 'Posts') }}</div>
             </div>
           </div>
