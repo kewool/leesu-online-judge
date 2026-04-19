@@ -49,6 +49,8 @@ export type FastRunnerCaseResult = {
   exitCode?: number | null;
   signal?: number | null;
   checkerMessage?: string;
+  stdoutPreview?: string;
+  stderrPreview?: string;
 };
 
 export type FastRunnerJobResponse = {

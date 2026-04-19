@@ -23,6 +23,8 @@
     "tests:upload": "node tests/scripts/upload-problem-bundles.mjs --",
     "tests:verify": "node tests/scripts/verify-uploaded-problems.mjs --",
     "tests:judge0:smoke": "npm run smoke:judge0 --workspace orchestrator --",
+    "tests:fastrunner:smoke": "node scripts/smoke-fastrunner-verdicts.mjs",
+    "tests:fastrunner:load": "node scripts/loadtest-fastrunner.mjs",
     "setup": "npm ci && npm run prisma:generate",
     "test": "npm run test --workspace api && npm run test --workspace orchestrator",
     "compose:up": "docker compose up --build -d",

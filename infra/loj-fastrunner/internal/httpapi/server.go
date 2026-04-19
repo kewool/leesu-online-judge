@@ -20,6 +20,10 @@ type Server struct {
 }
 
 func NewServer(cfg config.Config, version string) *Server {
+	if err := runner.ResetWorkDirs(cfg); err != nil {
+		panic(err)
+	}
+
 	server := &Server{
 		cfg:     cfg,
 		version: version,

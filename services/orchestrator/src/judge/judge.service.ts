@@ -83,6 +83,7 @@ const FAST_RUNNER_SHADOW_POLL_INTERVAL_MS = 250;
 const FAST_RUNNER_ASSET_URL_TTL_SECONDS = 3600;
 const SUBMISSION_JOB_ATTEMPTS = 3;
 const SUBMISSION_JOB_BACKOFF_MS = 2000;
+const SUBMISSION_RECOVERY_LOCK_TTL_MS = 2 * 60 * 1000;
 const RUN_ONLY_SOURCE_PLACEHOLDER = '// compile artifact reuse';
 const COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS = new Set([
   'c',
@@ -229,6 +230,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         error.stack,
       );
     });
+    await this.recoverInFlightSubmissionJobs();
     await this.updateQueueMetrics();
   }
 
@@ -250,6 +252,16 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       throw new NotFoundException('Submission does not exist.');
     }
 
+    await this.enqueueSubmissionJob(submissionId, rejudgeTaskId);
+    await this.updateQueueMetrics();
+
+    return { queued: true, submissionId };
+  }
+
+  private async enqueueSubmissionJob(
+    submissionId: string,
+    rejudgeTaskId?: string,
+  ) {
     await this.queue.add(
       'evaluate',
       {
@@ -267,9 +279,6 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         removeOnFail: true,
       },
     );
-    await this.updateQueueMetrics();
-
-    return { queued: true, submissionId };
   }
 
   async enqueueRejudge(taskId: string) {
@@ -352,6 +361,82 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       queued: submissions.length,
       taskId,
     };
+  }
+
+  private async recoverInFlightSubmissionJobs() {
+    const lockKey = 'oj:judge:startup-recovery-lock';
+    const lockToken = randomUUID();
+    const acquired = await this.redis.judgeConnection.set(
+      lockKey,
+      lockToken,
+      'PX',
+      SUBMISSION_RECOVERY_LOCK_TTL_MS,
+      'NX',
+    );
+    if (acquired !== 'OK') {
+      this.logger.warn(
+        'Skipping in-flight submission recovery because another orchestrator owns the recovery lock.',
+      );
+      return;
+    }
+
+    let recovered = 0;
+    try {
+      const runningRejudgeTasks = await this.mainPrisma.rejudgeTask.findMany({
+        where: { status: RejudgeTaskStatus.RUNNING },
+        select: {
+          id: true,
+          submissionId: true,
+          problemId: true,
+          createdAt: true,
+        },
+      });
+      const rejudgeSubmissionIds = new Set<string>();
+
+      for (const task of runningRejudgeTasks) {
+        const submissions = await this.mainPrisma.submission.findMany({
+          where: {
+            ...buildRejudgeSubmissionWhere(task),
+            status: {
+              in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
+            },
+          },
+          select: { id: true },
+        });
+
+        for (const submission of submissions) {
+          rejudgeSubmissionIds.add(submission.id);
+          await this.enqueueSubmissionJob(submission.id, task.id);
+          recovered++;
+        }
+        await this.syncRejudgeTaskStatus(task.id);
+      }
+
+      const normalSubmissions = await this.mainPrisma.submission.findMany({
+        where: {
+          status: {
+            in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
+          },
+          ...(rejudgeSubmissionIds.size > 0
+            ? { id: { notIn: Array.from(rejudgeSubmissionIds) } }
+            : {}),
+        },
+        select: { id: true },
+      });
+
+      for (const submission of normalSubmissions) {
+        await this.enqueueSubmissionJob(submission.id);
+        recovered++;
+      }
+
+      if (recovered > 0) {
+        this.logger.warn(
+          `Recovered ${recovered} in-flight submission judge job(s) on startup.`,
+        );
+      }
+    } finally {
+      await this.releaseSubmissionProcessingLock(lockKey, lockToken);
+    }
   }
 
   async syncDomjudgeProblem(problemNumber: number) {
@@ -714,7 +799,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
 
       if (
         !job.data.rejudgeTaskId &&
-        storedSubmission.status !== SubmissionStatus.QUEUED
+        storedSubmission.status !== SubmissionStatus.QUEUED &&
+        storedSubmission.status !== SubmissionStatus.RUNNING
       ) {
         this.logger.warn(
           `Skipping stale submission judge job for ${storedSubmission.id} with status ${storedSubmission.status}.`,
@@ -1486,6 +1572,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         score:
           verdict === SubmissionVerdict.ACCEPTED ? (testcase?.score ?? 0) : 0,
         checkerMessage: caseResult.checkerMessage,
+        stdoutPreview: caseResult.stdoutPreview,
+        stderrPreview: caseResult.stderrPreview,
       };
     });
   }

@@ -60,14 +60,21 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 		cmd.Stdin = stdin
 	}
 
-	stdoutPipe, err := cmd.StdoutPipe()
+	stdoutFile, err := os.CreateTemp(spec.Dir, ".stdout-*")
 	if err != nil {
 		return ExecResult{}, err
 	}
-	stderrPipe, err := cmd.StderrPipe()
+	defer stdoutFile.Close()
+	defer os.Remove(stdoutFile.Name())
+	stderrFile, err := os.CreateTemp(spec.Dir, ".stderr-*")
 	if err != nil {
+		_ = stdoutFile.Close()
 		return ExecResult{}, err
 	}
+	defer stderrFile.Close()
+	defer os.Remove(stderrFile.Name())
+	cmd.Stdout = stdoutFile
+	cmd.Stderr = stderrFile
 
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Setpgid:     true,
@@ -96,10 +103,6 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 
 	stdoutLimit := int64(spec.OutputLimitKb) * 1024
 	stderrLimit := stdoutLimit
-	stdoutDone := make(chan outputCapture, 1)
-	stderrDone := make(chan outputCapture, 1)
-	go captureLimited(stdoutPipe, stdoutLimit, kill, stdoutDone)
-	go captureLimited(stderrPipe, stderrLimit, kill, stderrDone)
 
 	waitDone := make(chan error, 1)
 	go func() {
@@ -112,9 +115,21 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	cpuTicker := time.NewTicker(5 * time.Millisecond)
 	defer cpuTicker.Stop()
 
-	waitErr := waitWithLimits(ctx, waitDone, wallTimer.C, cpuTicker.C, cg, spec.CPUTimeLimitMs, kill, &result)
-	stdout := <-stdoutDone
-	stderr := <-stderrDone
+	waitErr := waitWithLimits(ctx, waitDone, wallTimer.C, cpuTicker.C, cg, spec.CPUTimeLimitMs, spec.MemoryLimitKb, kill, &result)
+	if err := stdoutFile.Close(); err != nil {
+		return result, err
+	}
+	if err := stderrFile.Close(); err != nil {
+		return result, err
+	}
+	stdout, err := readLimitedFile(stdoutFile.Name(), stdoutLimit)
+	if err != nil {
+		return result, err
+	}
+	stderr, err := readLimitedFile(stderrFile.Name(), stderrLimit)
+	if err != nil {
+		return result, err
+	}
 	result.Stdout = stdout.Value
 	result.Stderr = stderr.Value
 	result.OutputExceeded = stdout.Exceeded || stderr.Exceeded
@@ -130,10 +145,13 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	if cpuRuntimeMs, err := cg.CPURuntimeMs(); err == nil {
 		result.RuntimeMs = cpuRuntimeMs
 	}
-	if memoryKb, err := cg.MemoryPeakKb(); err == nil {
+	if memoryKb, err := cg.MemoryPeakKb(); err == nil && memoryKb > result.MemoryKb {
 		result.MemoryKb = memoryKb
 	}
 	if exceeded, err := cg.MemoryExceeded(); err == nil && exceeded {
+		result.MemoryExceeded = true
+	}
+	if spec.MemoryLimitKb > 0 && result.MemoryKb > int64(spec.MemoryLimitKb) {
 		result.MemoryExceeded = true
 	}
 
@@ -173,7 +191,7 @@ func wrapWithPrlimit(spec ExecSpec) []string {
 	return append(args, spec.Command...)
 }
 
-func waitWithLimits(ctx context.Context, waitDone <-chan error, wallTimeout <-chan time.Time, cpuTicks <-chan time.Time, cg *linuxCgroup, cpuLimitMs int64, kill func(), result *ExecResult) error {
+func waitWithLimits(ctx context.Context, waitDone <-chan error, wallTimeout <-chan time.Time, resourceTicks <-chan time.Time, cg *linuxCgroup, cpuLimitMs int64, memoryLimitKb int, kill func(), result *ExecResult) error {
 	ctxDone := ctx.Done()
 	for {
 		select {
@@ -186,16 +204,29 @@ func waitWithLimits(ctx context.Context, waitDone <-chan error, wallTimeout <-ch
 		case <-wallTimeout:
 			result.WallTimeExceeded = true
 			kill()
-		case <-cpuTicks:
-			if cpuLimitMs <= 0 {
+		case <-resourceTicks:
+			if cpuLimitMs > 0 {
+				runtimeMs, err := cg.CPURuntimeMs()
+				if err != nil {
+					runtimeMs = 0
+				}
+				if runtimeMs > cpuLimitMs {
+					result.CPUTimeExceeded = true
+					kill()
+				}
+			}
+			if memoryLimitKb <= 0 {
 				continue
 			}
-			runtimeMs, err := cg.CPURuntimeMs()
+			memoryKb, err := cg.MemoryCurrentKb()
 			if err != nil {
 				continue
 			}
-			if runtimeMs > cpuLimitMs {
-				result.CPUTimeExceeded = true
+			if memoryKb > result.MemoryKb {
+				result.MemoryKb = memoryKb
+			}
+			if memoryKb > int64(memoryLimitKb) {
+				result.MemoryExceeded = true
 				kill()
 			}
 		}
@@ -207,43 +238,28 @@ type outputCapture struct {
 	Exceeded bool
 }
 
-func captureLimited(reader io.Reader, limit int64, onExceeded func(), done chan<- outputCapture) {
-	defer close(done)
-
+func readLimitedFile(path string, limit int64) (outputCapture, error) {
 	if limit < 0 {
 		limit = 0
 	}
 
-	var builder strings.Builder
-	buffer := make([]byte, 32*1024)
-	var written int64
-	exceeded := false
-
-	for {
-		n, err := reader.Read(buffer)
-		if n > 0 {
-			chunk := buffer[:n]
-			remaining := limit - written
-			if remaining > 0 {
-				if int64(len(chunk)) > remaining {
-					builder.Write(chunk[:remaining])
-					written += remaining
-					exceeded = true
-					onExceeded()
-				} else {
-					builder.Write(chunk)
-					written += int64(len(chunk))
-				}
-			} else {
-				exceeded = true
-				onExceeded()
-			}
-		}
-		if err != nil {
-			done <- outputCapture{Value: builder.String(), Exceeded: exceeded}
-			return
-		}
+	info, err := os.Stat(path)
+	if err != nil {
+		return outputCapture{}, err
 	}
+	exceeded := info.Size() > limit
+
+	file, err := os.Open(path)
+	if err != nil {
+		return outputCapture{}, err
+	}
+	defer file.Close()
+
+	content, err := io.ReadAll(io.LimitReader(file, limit))
+	if err != nil {
+		return outputCapture{}, err
+	}
+	return outputCapture{Value: string(content), Exceeded: exceeded}, nil
 }
 
 func fillExitStatus(result *ExecResult, state *os.ProcessState) {
@@ -295,6 +311,10 @@ func createLinuxCgroup(cfg config.Config, spec ExecSpec) (*linuxCgroup, error) {
 		if err := cg.write("memory.max", strconv.Itoa(spec.MemoryLimitKb*1024)); err != nil {
 			cg.Remove()
 			return nil, fmt.Errorf("set memory.max: %w", err)
+		}
+		if err := cg.writeIfExists("memory.swap.max", "0"); err != nil {
+			cg.Remove()
+			return nil, fmt.Errorf("set memory.swap.max: %w", err)
 		}
 		_ = cg.write("memory.oom.group", "1")
 	}
@@ -356,8 +376,13 @@ func (cg *linuxCgroup) CPURuntimeMs() (int64, error) {
 func (cg *linuxCgroup) MemoryPeakKb() (int64, error) {
 	value, err := cg.readIntFile("memory.peak")
 	if err != nil {
-		value, err = cg.readIntFile("memory.current")
+		return cg.MemoryCurrentKb()
 	}
+	return value / 1024, nil
+}
+
+func (cg *linuxCgroup) MemoryCurrentKb() (int64, error) {
+	value, err := cg.readIntFile("memory.current")
 	if err != nil {
 		return 0, err
 	}
@@ -374,6 +399,17 @@ func (cg *linuxCgroup) MemoryExceeded() (bool, error) {
 
 func (cg *linuxCgroup) write(file string, value string) error {
 	return os.WriteFile(filepath.Join(cg.path, file), []byte(value), 0o644)
+}
+
+func (cg *linuxCgroup) writeIfExists(file string, value string) error {
+	path := filepath.Join(cg.path, file)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return os.WriteFile(path, []byte(value), 0o644)
 }
 
 func (cg *linuxCgroup) readIntFile(file string) (int64, error) {

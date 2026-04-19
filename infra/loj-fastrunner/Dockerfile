@@ -16,10 +16,10 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         cargo \
+        curl \
         g++ \
         gcc \
         golang-go \
-        kotlin \
         mono-devel \
         nodejs \
         npm \
@@ -29,7 +29,13 @@ RUN apt-get update \
         python3 \
         ruby-full \
         rustc \
+        unzip \
         util-linux \
+    && curl -fsSL -o /tmp/kotlin-compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip \
+    && unzip -q /tmp/kotlin-compiler.zip -d /opt \
+    && ln -sf /opt/kotlinc/bin/kotlinc /usr/local/bin/kotlinc \
+    && ln -sf /opt/kotlinc/bin/kotlin /usr/local/bin/kotlin \
+    && rm -f /tmp/kotlin-compiler.zip \
     && npm install -g typescript@4.9.5 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -rf /root/.npm \

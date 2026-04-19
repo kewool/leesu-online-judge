@@ -57,6 +57,8 @@ type CaseResult struct {
 	ExitCode       *int   `json:"exitCode"`
 	Signal         *int   `json:"signal"`
 	CheckerMessage string `json:"checkerMessage"`
+	StdoutPreview  string `json:"stdoutPreview,omitempty"`
+	StderrPreview  string `json:"stderrPreview,omitempty"`
 }
 
 type JobResponse struct {

@@ -1,6 +1,6 @@
 # LOJ Fast Runner
 
-`loj-fastrunner` is the planned BOJ-like execution backend for `STANDARD` problems.
+`loj-fastrunner` is the BOJ-like execution backend for `STANDARD` problems.
 
 It is intentionally separate from the orchestrator. The runner owns compiler/runtime tooling, cgroup checks, local testcase cache access, and untrusted-code execution. The orchestrator remains the control plane.
 
@@ -21,7 +21,18 @@ Local development:
 docker compose up --build loj-fastrunner
 ```
 
+Load test:
+
+```sh
+node scripts/smoke-fastrunner-verdicts.mjs
+node scripts/loadtest-fastrunner.mjs --jobs=64 --concurrency=16 --cases=50 --language=cpp17
+node scripts/loadtest-fastrunner.mjs --jobs=24 --concurrency=8 --cases=50 --language=python3
+```
+
+The script also accepts positional arguments in the order `jobs concurrency cases language`, which is useful when a package manager wrapper rewrites option flags.
+
 Production execution requires a Linux host with delegated cgroup v2.
+Per-run cgroups set `memory.max`, disable cgroup swap through `memory.swap.max=0` when the kernel exposes it, and sample `memory.current` during execution so environments without `memory.peak` still report and enforce memory use.
 
 On Docker Desktop with WSL2, `docker info` must report `CgroupVersion=2`.
 The local WSL config used for this is:

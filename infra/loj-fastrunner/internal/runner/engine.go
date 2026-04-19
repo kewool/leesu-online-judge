@@ -45,6 +45,25 @@ func NewEngine(cfg config.Config, version string) *Engine {
 	}
 }
 
+func ResetWorkDirs(cfg config.Config) error {
+	for _, name := range []string{"build", "run"} {
+		path := filepath.Join(cfg.WorkDir, name)
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			return err
+		}
+		if err := os.Chown(path, int(cfg.RunUID), int(cfg.RunGID)); err != nil {
+			return err
+		}
+		if err := os.Chmod(path, 0o700); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (engine *Engine) Execute(ctx context.Context, request JobRequest) (JobResponse, error) {
 	return engine.ExecuteWithEvents(ctx, request, nil)
 }
@@ -249,6 +268,10 @@ func (engine *Engine) executeCase(ctx context.Context, jobID string, profile Lan
 	default:
 		caseResult.Verdict = "ACCEPTED"
 		caseResult.CheckerMessage = "OK"
+	}
+	if caseResult.Verdict != "ACCEPTED" {
+		caseResult.StdoutPreview = truncateString(execResult.Stdout, 4096)
+		caseResult.StderrPreview = truncateString(execResult.Stderr, 4096)
 	}
 
 	return caseResult
