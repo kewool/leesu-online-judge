@@ -184,6 +184,25 @@ function getTierLabel(index: string) {
   if (!Number.isInteger(parsed)) return text('전체', 'All')
   return problemTierScale[parsed]?.label ?? text('전체', 'All')
 }
+function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
+  if (problem.judgeStrategy === 'SPECIAL') {
+    return {
+      label: text('스페셜 저지', 'Special judge'),
+      shortLabel: text('스페셜 저지', 'SPJ'),
+      className: 'border-orange-500/25 bg-orange-500/10 text-orange-600',
+    }
+  }
+
+  if (problem.judgeStrategy === 'INTERACTIVE') {
+    return {
+      label: text('인터랙티브', 'Interactive'),
+      shortLabel: text('인터랙티브', 'INT'),
+      className: 'border-sky-500/25 bg-sky-500/10 text-sky-600',
+    }
+  }
+
+  return null
+}
 </script>
 
 <template>
@@ -360,6 +379,18 @@ function getTierLabel(index: string) {
               {{ problem.title }}
             </div>
 
+            <div v-if="getJudgeStrategyBadge(problem)" class="mt-2">
+              <span
+                :class="[
+                  'ui-badge ui-badge-outline text-[11px] font-semibold uppercase tracking-wide',
+                  getJudgeStrategyBadge(problem)?.className,
+                ]"
+                :title="getJudgeStrategyBadge(problem)?.label"
+              >
+                {{ getJudgeStrategyBadge(problem)?.shortLabel }}
+              </span>
+            </div>
+
             <div class="mt-4 grid grid-cols-3 gap-2 text-xs text-muted-foreground">
               <div>
                 <div>{{ text('제출', 'Submissions') }}</div>
@@ -414,9 +445,21 @@ function getTierLabel(index: string) {
                 <td class="p-4 align-middle">
                   <div class="flex items-center justify-between gap-3">
                     <div class="min-w-0 flex-1">
-                      <NuxtLink :to="`/problems/${problem.number}`" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
-                        {{ problem.title }}
-                      </NuxtLink>
+                      <div class="flex min-w-0 flex-wrap items-center gap-2">
+                        <NuxtLink :to="`/problems/${problem.number}`" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                          {{ problem.title }}
+                        </NuxtLink>
+                        <span
+                          v-if="getJudgeStrategyBadge(problem)"
+                          :class="[
+                            'ui-badge ui-badge-outline text-[11px] font-semibold uppercase tracking-wide',
+                            getJudgeStrategyBadge(problem)?.className,
+                          ]"
+                          :title="getJudgeStrategyBadge(problem)?.label"
+                        >
+                          {{ getJudgeStrategyBadge(problem)?.shortLabel }}
+                        </span>
+                      </div>
                     </div>
                     <span
                       v-if="hasProblemTier(problem.problemTier)"
