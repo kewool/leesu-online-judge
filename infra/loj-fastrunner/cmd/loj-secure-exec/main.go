@@ -40,10 +40,14 @@ const (
 	seccompDataNrOffset   = 0
 	seccompDataArchOffset = 4
 	seccompDataArg0Offset = 16
+	seccompDataArg1Offset = 24
+	seccompDataArg2Offset = 32
 
-	cloneSyscall  = 56
-	clone3Syscall = 435
-	cloneThread   = 0x00010000
+	cloneSyscall    = 56
+	execveSyscall   = 59
+	clone3Syscall   = 435
+	execveatSyscall = 322
+	cloneThread     = 0x00010000
 )
 
 var runtimeAllowedSyscalls = []uint32{
@@ -85,7 +89,6 @@ var runtimeAllowedSyscalls = []uint32{
 	38,  // setitimer
 	39,  // getpid
 	40,  // sendfile
-	59,  // execve
 	60,  // exit
 	61,  // wait4
 	62,  // kill
@@ -237,6 +240,7 @@ var compileAllowedSyscalls = appendUniqueSyscalls(runtimeAllowedSyscalls, []uint
 	56,  // clone
 	57,  // fork
 	58,  // vfork
+	59,  // execve
 	76,  // truncate
 	92,  // chown
 	93,  // fchown
@@ -272,11 +276,25 @@ var compileAllowedSyscalls = appendUniqueSyscalls(runtimeAllowedSyscalls, []uint
 })
 
 type options struct {
-	uid     uint32
-	gid     uint32
-	workDir string
-	policy  string
-	command []string
+	uid          uint32
+	gid          uint32
+	workDir      string
+	policy       string
+	rlimitFsize  uint64
+	rlimitNofile uint64
+	rlimitCPU    uint64
+	child        bool
+	command      []string
+}
+
+type execveGuard struct {
+	path uintptr
+	argv uintptr
+	envp uintptr
+}
+
+func (guard execveGuard) enabled() bool {
+	return guard.path != 0 && guard.argv != 0 && guard.envp != 0
 }
 
 func main() {
@@ -290,29 +308,20 @@ func main() {
 		os.Exit(127)
 	}
 
-	if err := prepareSandbox(opts); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
-		os.Exit(127)
-	}
-	if err := dropPrivileges(opts.uid, opts.gid); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
-		os.Exit(127)
-	}
-	if err := hardenProcess(opts.policy); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
-		os.Exit(127)
+	if opts.child {
+		if err := runChild(opts); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
+			os.Exit(127)
+		}
+		return
 	}
 
-	binary, err := exec.LookPath(opts.command[0])
+	exitCode, err := runSupervisor(opts)
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
 		os.Exit(127)
 	}
-
-	if err := syscall.Exec(binary, opts.command, os.Environ()); err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: exec %s: %v\n", binary, err)
-		os.Exit(127)
-	}
+	os.Exit(exitCode)
 }
 
 func parseOptions(args []string) (options, error) {
@@ -376,6 +385,60 @@ func parseOptions(args []string) (options, error) {
 		case strings.HasPrefix(arg, "--seccomp-policy="):
 			opts.policy = strings.TrimPrefix(arg, "--seccomp-policy=")
 			args = args[1:]
+		case arg == "--rlimit-fsize":
+			if len(args) < 2 {
+				return options{}, fmt.Errorf("--rlimit-fsize requires a value")
+			}
+			value, err := parseUint64(args[1])
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --rlimit-fsize: %w", err)
+			}
+			opts.rlimitFsize = value
+			args = args[2:]
+		case strings.HasPrefix(arg, "--rlimit-fsize="):
+			value, err := parseUint64(strings.TrimPrefix(arg, "--rlimit-fsize="))
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --rlimit-fsize: %w", err)
+			}
+			opts.rlimitFsize = value
+			args = args[1:]
+		case arg == "--rlimit-nofile":
+			if len(args) < 2 {
+				return options{}, fmt.Errorf("--rlimit-nofile requires a value")
+			}
+			value, err := parseUint64(args[1])
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --rlimit-nofile: %w", err)
+			}
+			opts.rlimitNofile = value
+			args = args[2:]
+		case strings.HasPrefix(arg, "--rlimit-nofile="):
+			value, err := parseUint64(strings.TrimPrefix(arg, "--rlimit-nofile="))
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --rlimit-nofile: %w", err)
+			}
+			opts.rlimitNofile = value
+			args = args[1:]
+		case arg == "--rlimit-cpu":
+			if len(args) < 2 {
+				return options{}, fmt.Errorf("--rlimit-cpu requires a value")
+			}
+			value, err := parseUint64(args[1])
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --rlimit-cpu: %w", err)
+			}
+			opts.rlimitCPU = value
+			args = args[2:]
+		case strings.HasPrefix(arg, "--rlimit-cpu="):
+			value, err := parseUint64(strings.TrimPrefix(arg, "--rlimit-cpu="))
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --rlimit-cpu: %w", err)
+			}
+			opts.rlimitCPU = value
+			args = args[1:]
+		case arg == "--sandbox-child":
+			opts.child = true
+			args = args[1:]
 		default:
 			return options{}, fmt.Errorf("unknown option %s", arg)
 		}
@@ -403,6 +466,159 @@ func parseUint32(value string) (uint32, error) {
 		return 0, err
 	}
 	return uint32(parsed), nil
+}
+
+func parseUint64(value string) (uint64, error) {
+	return strconv.ParseUint(value, 10, 64)
+}
+
+func runSupervisor(opts options) (int, error) {
+	if err := prepareSandbox(opts); err != nil {
+		return 127, err
+	}
+
+	// Keep mount setup in the initial root process, then run the target through
+	// a child that drops privileges and installs seccomp immediately before exec.
+	command := exec.Command(os.Args[0], childArgs(opts)...)
+	command.Stdin = os.Stdin
+	command.Stdout = os.Stdout
+	command.Stderr = os.Stderr
+	command.Env = os.Environ()
+	command.Dir = opts.workDir
+
+	if err := command.Start(); err != nil {
+		return 127, fmt.Errorf("start sandbox child: %w", err)
+	}
+
+	if err := dropPrivileges(opts.uid, opts.gid); err != nil {
+		_ = command.Process.Kill()
+		_ = command.Wait()
+		return 127, err
+	}
+
+	waitErr := command.Wait()
+	return exitCodeFromWaitError(waitErr), nil
+}
+
+func childArgs(opts options) []string {
+	args := []string{
+		"--sandbox-child",
+		"--uid=" + strconv.FormatUint(uint64(opts.uid), 10),
+		"--gid=" + strconv.FormatUint(uint64(opts.gid), 10),
+		"--work-dir=" + opts.workDir,
+		"--seccomp-policy=" + opts.policy,
+	}
+	if opts.rlimitFsize > 0 {
+		args = append(args, "--rlimit-fsize="+strconv.FormatUint(opts.rlimitFsize, 10))
+	}
+	if opts.rlimitNofile > 0 {
+		args = append(args, "--rlimit-nofile="+strconv.FormatUint(opts.rlimitNofile, 10))
+	}
+	if opts.rlimitCPU > 0 {
+		args = append(args, "--rlimit-cpu="+strconv.FormatUint(opts.rlimitCPU, 10))
+	}
+	args = append(args, "--")
+	return append(args, opts.command...)
+}
+
+func runChild(opts options) error {
+	runtime.LockOSThread()
+
+	if err := os.Chdir(opts.workDir); err != nil {
+		return fmt.Errorf("chdir work dir: %w", err)
+	}
+	if err := applyRlimits(opts); err != nil {
+		return err
+	}
+	if err := hardenBaseProcess(); err != nil {
+		return err
+	}
+
+	binary, err := exec.LookPath(opts.command[0])
+	if err != nil {
+		return err
+	}
+
+	binaryPtr, argvPtrs, envPtrs, guard, err := prepareExecve(binary, opts.command, os.Environ())
+	if err != nil {
+		return err
+	}
+
+	if err := dropPrivileges(opts.uid, opts.gid); err != nil {
+		return err
+	}
+
+	if os.Getenv("LOJ_SECURE_EXEC_SECCOMP") != "0" && opts.policy != "none" {
+		switch opts.policy {
+		case "runtime":
+			if err := installRuntimeExecGuardFilter(guard); err != nil {
+				return err
+			}
+		default:
+			if err := installSeccompFilter(opts.policy); err != nil {
+				return err
+			}
+		}
+	}
+
+	if err := rawExecve(binary, binaryPtr, argvPtrs, envPtrs, guard); err != nil {
+		return err
+	}
+	return nil
+}
+
+func applyRlimits(opts options) error {
+	if opts.rlimitFsize > 0 {
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: opts.rlimitFsize, Max: opts.rlimitFsize}); err != nil {
+			return fmt.Errorf("set rlimit fsize: %w", err)
+		}
+	}
+	if opts.rlimitNofile > 0 {
+		if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &syscall.Rlimit{Cur: opts.rlimitNofile, Max: opts.rlimitNofile}); err != nil {
+			return fmt.Errorf("set rlimit nofile: %w", err)
+		}
+	}
+	if opts.rlimitCPU > 0 {
+		if err := syscall.Setrlimit(syscall.RLIMIT_CPU, &syscall.Rlimit{Cur: opts.rlimitCPU, Max: opts.rlimitCPU}); err != nil {
+			return fmt.Errorf("set rlimit cpu: %w", err)
+		}
+	}
+	return nil
+}
+
+func prepareExecve(binary string, argv []string, env []string) (*byte, []*byte, []*byte, execveGuard, error) {
+	binaryPtr, err := syscall.BytePtrFromString(binary)
+	if err != nil {
+		return nil, nil, nil, execveGuard{}, fmt.Errorf("prepare exec path: %w", err)
+	}
+	argvPtrs, err := syscall.SlicePtrFromStrings(argv)
+	if err != nil {
+		return nil, nil, nil, execveGuard{}, fmt.Errorf("prepare exec argv: %w", err)
+	}
+	envPtrs, err := syscall.SlicePtrFromStrings(env)
+	if err != nil {
+		return nil, nil, nil, execveGuard{}, fmt.Errorf("prepare exec env: %w", err)
+	}
+	if len(argvPtrs) == 0 || len(envPtrs) == 0 {
+		return nil, nil, nil, execveGuard{}, fmt.Errorf("prepare exec vectors")
+	}
+	guard := execveGuard{
+		path: uintptr(unsafe.Pointer(binaryPtr)),
+		argv: uintptr(unsafe.Pointer(&argvPtrs[0])),
+		envp: uintptr(unsafe.Pointer(&envPtrs[0])),
+	}
+	return binaryPtr, argvPtrs, envPtrs, guard, nil
+}
+
+func rawExecve(binary string, binaryPtr *byte, argvPtrs []*byte, envPtrs []*byte, guard execveGuard) error {
+	_, _, errno := syscall.RawSyscall(syscall.SYS_EXECVE, guard.path, guard.argv, guard.envp)
+	runtime.KeepAlive(binaryPtr)
+	runtime.KeepAlive(argvPtrs)
+	runtime.KeepAlive(envPtrs)
+	if errno != 0 {
+		return fmt.Errorf("exec %s: %w", binary, errno)
+	}
+	return nil
 }
 
 func prepareSandbox(opts options) error {
@@ -571,17 +787,14 @@ func dropPrivileges(uid uint32, gid uint32) error {
 	return nil
 }
 
-func hardenProcess(policy string) error {
+func hardenBaseProcess() error {
 	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetDumpable, 0, 0, 0, 0, 0); errno != 0 {
 		return fmt.Errorf("set dumpable=0: %w", errno)
 	}
 	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); errno != 0 {
 		return fmt.Errorf("set no_new_privs: %w", errno)
 	}
-	if os.Getenv("LOJ_SECURE_EXEC_SECCOMP") == "0" || policy == "none" {
-		return nil
-	}
-	return installSeccompFilter(policy)
+	return nil
 }
 
 func installSeccompFilter(policy string) error {
@@ -590,15 +803,30 @@ func installSeccompFilter(policy string) error {
 	}
 	switch policy {
 	case "compile":
-		return installAllowlistFilter(compileAllowedSyscalls, false)
+		return installAllowlistFilter(compileAllowedSyscalls, false, execveGuard{})
 	case "runtime":
-		return installAllowlistFilter(runtimeAllowedSyscalls, true)
+		return fmt.Errorf("runtime seccomp requires an exec guard")
 	default:
 		return fmt.Errorf("unsupported seccomp policy %q", policy)
 	}
 }
 
-func installAllowlistFilter(allowedSyscalls []uint32, threadOnlyClone bool) error {
+func installRuntimeExecGuardFilter(guard execveGuard) error {
+	if runtime.GOARCH != "amd64" {
+		return fmt.Errorf("seccomp exec guard currently supports linux/amd64 only, got %s", runtime.GOARCH)
+	}
+	if !guard.enabled() {
+		return fmt.Errorf("seccomp exec guard was not initialized")
+	}
+	return installAllowlistFilter(runtimeAllowedSyscalls, true, guard)
+}
+
+func installAllowlistFilter(allowedSyscalls []uint32, threadOnlyClone bool, guard execveGuard) error {
+	filters := buildAllowlistFilter(allowedSyscalls, threadOnlyClone, guard)
+	return installSockFilter(filters)
+}
+
+func buildAllowlistFilter(allowedSyscalls []uint32, threadOnlyClone bool, guard execveGuard) []syscall.SockFilter {
 	filters := []syscall.SockFilter{
 		stmt(bpfLd|bpfW|bpfAbs, seccompDataArchOffset),
 		jump(bpfJmp|bpfJeq|bpfK, auditArchX86_64, 1, 0),
@@ -611,8 +839,15 @@ func installAllowlistFilter(allowedSyscalls []uint32, threadOnlyClone bool) erro
 			stmt(bpfRet|bpfK, seccompRetErrno|uint32(syscall.ENOSYS)),
 		)
 	}
+	if guard.enabled() {
+		filters = appendExecveGuard(filters, guard)
+		filters = appendExecveatDeny(filters)
+	}
 	for _, syscallNumber := range allowedSyscalls {
 		if threadOnlyClone && (syscallNumber == cloneSyscall || syscallNumber == clone3Syscall) {
+			continue
+		}
+		if guard.enabled() && (syscallNumber == execveSyscall || syscallNumber == execveatSyscall) {
 			continue
 		}
 		filters = append(filters,
@@ -631,8 +866,58 @@ func installAllowlistFilter(allowedSyscalls []uint32, threadOnlyClone bool) erro
 		)
 	}
 	filters = append(filters, stmt(bpfRet|bpfK, seccompRetErrno|uint32(syscall.EPERM)))
+	return filters
+}
 
-	return installSockFilter(filters)
+func appendExecveGuard(filters []syscall.SockFilter, guard execveGuard) []syscall.SockFilter {
+	// Allow exactly the raw execve prepared by loj-secure-exec. After the
+	// process image changes, later execve calls cannot reproduce these vector
+	// pointers without knowing the launcher's previous address space.
+	const blockLen = 14
+	filters = append(filters,
+		jump(bpfJmp|bpfJeq|bpfK, execveSyscall, 0, blockLen),
+	)
+	return appendPointerTripleGuard(filters, guard.path, guard.argv, guard.envp)
+}
+
+func appendPointerTripleGuard(filters []syscall.SockFilter, path uintptr, argv uintptr, envp uintptr) []syscall.SockFilter {
+	values := []struct {
+		offset uint32
+		value  uintptr
+	}{
+		{offset: seccompDataArg0Offset, value: path},
+		{offset: seccompDataArg1Offset, value: argv},
+		{offset: seccompDataArg2Offset, value: envp},
+	}
+	for index, item := range values {
+		remainingPairs := len(values) - index - 1
+		lowFailJump := uint8(remainingPairs*4 + 3)
+		highFailJump := uint8(remainingPairs*4 + 1)
+		low, high := splitUintptr(item.value)
+		filters = append(filters,
+			stmt(bpfLd|bpfW|bpfAbs, item.offset),
+			jump(bpfJmp|bpfJeq|bpfK, low, 0, lowFailJump),
+			stmt(bpfLd|bpfW|bpfAbs, item.offset+4),
+			jump(bpfJmp|bpfJeq|bpfK, high, 0, highFailJump),
+		)
+	}
+	filters = append(filters,
+		stmt(bpfRet|bpfK, seccompRetAllow),
+		stmt(bpfRet|bpfK, seccompRetErrno|uint32(syscall.EPERM)),
+	)
+	return filters
+}
+
+func appendExecveatDeny(filters []syscall.SockFilter) []syscall.SockFilter {
+	return append(filters,
+		jump(bpfJmp|bpfJeq|bpfK, execveatSyscall, 0, 1),
+		stmt(bpfRet|bpfK, seccompRetErrno|uint32(syscall.EPERM)),
+	)
+}
+
+func splitUintptr(value uintptr) (uint32, uint32) {
+	raw := uint64(value)
+	return uint32(raw & 0xffffffff), uint32(raw >> 32)
 }
 
 func installSockFilter(filters []syscall.SockFilter) error {
@@ -656,6 +941,23 @@ func installSockFilter(filters []syscall.SockFilter) error {
 		return fmt.Errorf("install seccomp filter: %w", errno)
 	}
 	return nil
+}
+
+func exitCodeFromWaitError(err error) int {
+	if err == nil {
+		return 0
+	}
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		if status, ok := exitErr.Sys().(syscall.WaitStatus); ok {
+			if status.Exited() {
+				return status.ExitStatus()
+			}
+			if status.Signaled() {
+				return 128 + int(status.Signal())
+			}
+		}
+	}
+	return 127
 }
 
 func appendUniqueSyscalls(base []uint32, extra []uint32) []uint32 {

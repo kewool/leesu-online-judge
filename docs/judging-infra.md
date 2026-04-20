@@ -100,3 +100,4 @@ That would require a stricter runner and host policy, such as:
 Until then, runtime and memory should be presented as judge-local reference values rather than absolute performance scores.
 
 For the original FastRunner design notes, see [`standard-fast-runner-plan.md`](./standard-fast-runner-plan.md).
+For the next product/code work, see [`judge-development-plan.md`](./judge-development-plan.md).

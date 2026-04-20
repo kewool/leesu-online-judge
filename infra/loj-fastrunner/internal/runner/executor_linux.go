@@ -48,7 +48,7 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 		return ExecResult{}, fmt.Errorf("prepare sandbox tmpdir: %w", err)
 	}
 
-	command := wrapWithPrlimit(spec)
+	command := wrapWithSecureExec(spec)
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Dir = spec.Dir
 	cmd.Env = []string{
@@ -175,7 +175,7 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	return result, nil
 }
 
-func wrapWithPrlimit(spec ExecSpec) []string {
+func wrapWithSecureExec(spec ExecSpec) []string {
 	fileSizeLimitBytes := int64(spec.OutputLimitKb) * 1024
 	if fileSizeLimitBytes < 1024*1024 {
 		fileSizeLimitBytes = 1024 * 1024
@@ -193,11 +193,9 @@ func wrapWithPrlimit(spec ExecSpec) []string {
 		"--gid=" + strconv.FormatUint(uint64(spec.GID), 10),
 		"--work-dir=" + spec.Dir,
 		"--seccomp-policy=" + seccompPolicy(spec),
-		"--",
-		"prlimit",
-		"--fsize=" + strconv.FormatInt(fileSizeLimitBytes, 10),
-		"--nofile=1024",
-		"--cpu=" + strconv.FormatInt(cpuLimitSeconds, 10),
+		"--rlimit-fsize=" + strconv.FormatInt(fileSizeLimitBytes, 10),
+		"--rlimit-nofile=1024",
+		"--rlimit-cpu=" + strconv.FormatInt(cpuLimitSeconds, 10),
 		"--",
 	}
 	return append(args, spec.Command...)
