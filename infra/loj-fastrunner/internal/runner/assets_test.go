@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -28,5 +30,19 @@ func TestAssetStorePreservesUnicodeBase64Content(t *testing.T) {
 	}
 	if string(stored) != string(content) {
 		t.Fatalf("cached content mismatch: got %q, want %q", string(stored), string(content))
+	}
+}
+
+func TestAssetStoreRejectsLocalStorageKeyFallback(t *testing.T) {
+	store := newAssetStore(t.TempDir())
+	err := store.writeAsset(context.Background(), assetRef{
+		Key:    "/etc/passwd",
+		Sha256: strings.Repeat("0", sha256.Size*2),
+	}, filepath.Join(t.TempDir(), "out"))
+	if err == nil {
+		t.Fatal("expected storageKey-only asset to be rejected")
+	}
+	if !strings.Contains(err.Error(), "metadata only") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }

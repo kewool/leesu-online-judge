@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,37 +140,10 @@ func (store assetStore) copyAsset(ctx context.Context, ref assetRef, out io.Writ
 	}
 
 	if ref.Key != "" {
-		sourcePath, err := localPathFromKey(ref.Key)
-		if err != nil {
-			return err
-		}
-		in, err := os.Open(sourcePath)
-		if err != nil {
-			return err
-		}
-		defer in.Close()
-		_, err = io.Copy(out, in)
-		return err
+		return fmt.Errorf("storageKey is metadata only; provide downloadUrl or contentBase64")
 	}
 
 	return fmt.Errorf("asset has no supported source")
-}
-
-func localPathFromKey(key string) (string, error) {
-	if strings.HasPrefix(key, "file://") {
-		parsed, err := url.Parse(key)
-		if err != nil {
-			return "", err
-		}
-		return parsed.Path, nil
-	}
-	if filepath.IsAbs(key) {
-		return key, nil
-	}
-	if _, err := os.Stat(key); err == nil {
-		return key, nil
-	}
-	return "", fmt.Errorf("storage key %q is not directly readable; provide downloadUrl or contentBase64", key)
 }
 
 func normalizeSha256(value string) (string, error) {

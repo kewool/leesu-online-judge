@@ -228,13 +228,18 @@ export class WorkbooksService {
             AND: [
               visibleProblemWhere,
               {
-                submissions: {
-                  some: {
-                    userId: user.sub,
-                    kind: SubmissionKind.NORMAL,
-                    verdict: SubmissionVerdict.ACCEPTED,
+                OR: [
+                  { createdById: user.sub },
+                  {
+                    submissions: {
+                      some: {
+                        userId: user.sub,
+                        kind: SubmissionKind.NORMAL,
+                        verdict: SubmissionVerdict.ACCEPTED,
+                      },
+                    },
                   },
-                },
+                ],
               },
             ],
           },
@@ -305,6 +310,7 @@ export class WorkbooksService {
                 difficulty: true,
                 acceptedCount: true,
                 submissionCount: true,
+                createdById: true,
                 ...(user
                   ? {
                       submissions: {
@@ -361,13 +367,18 @@ export class WorkbooksService {
               AND: [
                 visibleProblemWhere,
                 {
-                  submissions: {
-                    some: {
-                      userId: user.sub,
-                      kind: SubmissionKind.NORMAL,
-                      verdict: SubmissionVerdict.ACCEPTED,
+                  OR: [
+                    { createdById: user.sub },
+                    {
+                      submissions: {
+                        some: {
+                          userId: user.sub,
+                          kind: SubmissionKind.NORMAL,
+                          verdict: SubmissionVerdict.ACCEPTED,
+                        },
+                      },
                     },
-                  },
+                  ],
                 },
               ],
             },
@@ -377,7 +388,10 @@ export class WorkbooksService {
 
     return {
       workbook: {
-        ...serializeWorkbook(workbook, { solvedCountByMe: solvedCountByMe }),
+        ...serializeWorkbook(workbook, {
+          solvedCountByMe: solvedCountByMe,
+          viewerId: user?.sub,
+        }),
         problemCount: visibleProblemTotal,
       },
       pagination: {
@@ -863,6 +877,7 @@ const workbookDetailInclude = {
           difficulty: true,
           acceptedCount: true,
           submissionCount: true,
+          createdById: true,
         },
       },
     },
@@ -899,6 +914,7 @@ function serializeWorkbook(
         difficulty: number | null;
         acceptedCount: number;
         submissionCount: number;
+        createdById: string;
         submissions?: Array<{ id: string }>;
       };
     }>;
@@ -911,6 +927,7 @@ function serializeWorkbook(
   },
   options: {
     solvedCountByMe?: number;
+    viewerId?: string;
   } = {},
 ) {
   return {
@@ -932,7 +949,10 @@ function serializeWorkbook(
         problem: {
           ...item.problem,
           ...getProblemScoring(item.problem.difficulty),
-          isSolvedByMe: !!item.problem.submissions?.length,
+          isSolvedByMe:
+            !!options.viewerId &&
+            (item.problem.createdById === options.viewerId ||
+              !!item.problem.submissions?.length),
         },
       })) ?? [],
   };

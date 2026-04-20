@@ -80,8 +80,8 @@ func (request JobRequest) Validate() []string {
 	if _, ok := LanguageProfiles[request.LanguageKey]; !ok {
 		errors = append(errors, fmt.Sprintf("unsupported languageKey %q", request.LanguageKey))
 	}
-	if strings.TrimSpace(request.Source.StorageKey) == "" && strings.TrimSpace(request.Source.DownloadURL) == "" && strings.TrimSpace(request.Source.ContentBase64) == "" {
-		errors = append(errors, "source.storageKey, source.downloadUrl, or source.contentBase64 is required")
+	if strings.TrimSpace(request.Source.DownloadURL) == "" && strings.TrimSpace(request.Source.ContentBase64) == "" {
+		errors = append(errors, "source.downloadUrl or source.contentBase64 is required")
 	}
 	if strings.TrimSpace(request.Source.Sha256) == "" {
 		errors = append(errors, "source.sha256 is required")
@@ -117,14 +117,14 @@ func (request JobRequest) Validate() []string {
 			errors = append(errors, fmt.Sprintf("duplicate case index %d", c.Index))
 		}
 		seenCaseIndexes[c.Index] = struct{}{}
-		if strings.TrimSpace(c.InputKey) == "" && strings.TrimSpace(c.InputDownloadURL) == "" && strings.TrimSpace(c.InputContentBase64) == "" {
-			errors = append(errors, fmt.Sprintf("cases[%d].inputKey, inputDownloadUrl, or inputContentBase64 is required", index))
+		if strings.TrimSpace(c.InputDownloadURL) == "" && strings.TrimSpace(c.InputContentBase64) == "" {
+			errors = append(errors, fmt.Sprintf("cases[%d].inputDownloadUrl or inputContentBase64 is required", index))
 		}
 		if strings.TrimSpace(c.InputSha256) == "" {
 			errors = append(errors, fmt.Sprintf("cases[%d].inputSha256 is required", index))
 		}
-		if strings.TrimSpace(c.OutputKey) == "" && strings.TrimSpace(c.OutputDownloadURL) == "" && strings.TrimSpace(c.OutputContentBase64) == "" {
-			errors = append(errors, fmt.Sprintf("cases[%d].outputKey, outputDownloadUrl, or outputContentBase64 is required", index))
+		if strings.TrimSpace(c.OutputDownloadURL) == "" && strings.TrimSpace(c.OutputContentBase64) == "" {
+			errors = append(errors, fmt.Sprintf("cases[%d].outputDownloadUrl or outputContentBase64 is required", index))
 		}
 		if strings.TrimSpace(c.OutputSha256) == "" {
 			errors = append(errors, fmt.Sprintf("cases[%d].outputSha256 is required", index))

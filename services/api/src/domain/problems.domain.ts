@@ -323,22 +323,24 @@ export class ProblemsService {
 
     if (solvedByHandle) {
       andFilters.push({
-        createdBy: {
-          handle: {
-            not: solvedByHandle,
-          },
-        },
-      });
-      andFilters.push({
-        submissions: {
-          some: {
-            user: {
+        OR: [
+          {
+            createdBy: {
               handle: solvedByHandle,
             },
-            kind: SubmissionKind.NORMAL,
-            verdict: SubmissionVerdict.ACCEPTED,
           },
-        },
+          {
+            submissions: {
+              some: {
+                user: {
+                  handle: solvedByHandle,
+                },
+                kind: SubmissionKind.NORMAL,
+                verdict: SubmissionVerdict.ACCEPTED,
+              },
+            },
+          },
+        ],
       });
     } else if (attemptedByHandle) {
       andFilters.push({
@@ -378,18 +380,20 @@ export class ProblemsService {
 
     if (user && status === 'solved') {
       andFilters.push({
-        createdById: {
-          not: user.sub,
-        },
-      });
-      andFilters.push({
-        submissions: {
-          some: {
-            userId: user.sub,
-            kind: SubmissionKind.NORMAL,
-            verdict: SubmissionVerdict.ACCEPTED,
+        OR: [
+          {
+            createdById: user.sub,
           },
-        },
+          {
+            submissions: {
+              some: {
+                userId: user.sub,
+                kind: SubmissionKind.NORMAL,
+                verdict: SubmissionVerdict.ACCEPTED,
+              },
+            },
+          },
+        ],
       });
     } else if (user && status === 'unsolved') {
       andFilters.push({
@@ -3108,8 +3112,7 @@ function serializeProblem(
     createdBy: problem.createdBy,
     isSolvedByMe:
       !!user &&
-      problem.createdById !== user.sub &&
-      !!problem.submissions?.length,
+      (problem.createdById === user.sub || !!problem.submissions?.length),
     isBookmarkedByMe: !!user && !!problem.bookmarks?.length,
     canEdit:
       !!user &&

@@ -15,6 +15,8 @@ Current state:
 - compile/runtime syscall allowlists for all currently supported languages, with runtime thread-only `clone`, runtime `clone3` fallback to `ENOSYS`, and default `EPERM` for non-allowlisted syscalls
 - read-only root filesystem remount with writable per-execution workdir plus private `/tmp` and `/dev/shm`
 - hidden testcase cache, cgroup filesystem, sensitive `/proc` paths, and common secret mount paths inside submitted-code namespaces
+- tamper-resistant stdout/stderr capture from parent-held file descriptors, so submitted code cannot replace output paths after execution starts
+- asset fetch accepts `downloadUrl` or `contentBase64`; `storageKey` is metadata only and is never interpreted as a local filesystem path
 - fail-closed job endpoint unless `FAST_RUNNER_EXECUTION_ENABLED=true` and preflight passes
 - async job API with in-memory queue and per-case progress snapshots
 - bounded testcase cache with age/LRU cleanup for cached input/output blobs

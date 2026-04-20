@@ -128,17 +128,11 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	defer cpuTicker.Stop()
 
 	waitErr := waitWithLimits(ctx, waitDone, wallTimer.C, cpuTicker.C, cg, spec.CPUTimeLimitMs, spec.MemoryLimitKb, kill, &result)
-	if err := stdoutFile.Close(); err != nil {
-		return result, err
-	}
-	if err := stderrFile.Close(); err != nil {
-		return result, err
-	}
-	stdout, err := readLimitedFile(stdoutFile.Name(), stdoutLimit)
+	stdout, err := readLimitedFile(stdoutFile, stdoutLimit)
 	if err != nil {
 		return result, err
 	}
-	stderr, err := readLimitedFile(stderrFile.Name(), stderrLimit)
+	stderr, err := readLimitedFile(stderrFile, stderrLimit)
 	if err != nil {
 		return result, err
 	}
@@ -266,22 +260,20 @@ type outputCapture struct {
 	Exceeded bool
 }
 
-func readLimitedFile(path string, limit int64) (outputCapture, error) {
+func readLimitedFile(file *os.File, limit int64) (outputCapture, error) {
 	if limit < 0 {
 		limit = 0
 	}
 
-	info, err := os.Stat(path)
+	info, err := file.Stat()
 	if err != nil {
 		return outputCapture{}, err
 	}
 	exceeded := info.Size() > limit
 
-	file, err := os.Open(path)
-	if err != nil {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return outputCapture{}, err
 	}
-	defer file.Close()
 
 	content, err := io.ReadAll(io.LimitReader(file, limit))
 	if err != nil {
