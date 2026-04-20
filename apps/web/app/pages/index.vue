@@ -16,11 +16,11 @@ const { data: rankingsData, status: rankingsStatus } = useLazyAsyncData(
   () => useApi<any>(`/rankings/users?page=1&pageSize=5${rankingCurrentHandle.value ? `&currentHandle=${encodeURIComponent(rankingCurrentHandle.value)}` : ''}`),
   { watch: [rankingCurrentHandle] },
 )
-const { data: workbooksData, status: workbooksStatus } = useLazyAsyncData(
+const { data: workbooksData, status: workbooksStatus } = await useAsyncData(
   'home-workbooks',
   () => useApi<any>('/workbooks?page=1&pageSize=3'),
 )
-const { data: postsData, status: postsStatus } = useLazyAsyncData(
+const { data: postsData, status: postsStatus } = await useAsyncData(
   'home-posts',
   () => useApi<any>('/posts?page=1&pageSize=3'),
 )
@@ -34,10 +34,12 @@ const workbooksLoading = computed(() => workbooksStatus.value === 'pending')
 const postsLoading = computed(() => postsStatus.value === 'pending')
 
 const totals = computed(() => ({
-  problems: problemsData.value?.pagination?.total ?? 0,
+  problems: problemsData.value?.pagination?.total ?? null,
   workbooks: workbooksData.value?.pagination?.total ?? null,
   posts: postsData.value?.pagination?.total ?? null,
 }))
+
+const formatTotal = (value: number | null) => value == null ? '-' : value.toLocaleString()
 
 const structuredData = computed(() => ({
   '@context': 'https://schema.org',
@@ -76,7 +78,7 @@ useHead(() => ({
               {{ text('실력을 기록하세요', 'and track your growth') }}
             </h1>
             <p class="mb-8 max-w-xl text-lg text-muted-foreground">
-              {{ text('실제 채점 환경에서 제출하고, 토론을 공유하고, 랭킹으로 성장 흐름을 확인할 수 있습니다.', 'Submit in a real judged environment, share ideas, and measure your progress through rankings.') }}
+              {{ text('실제 채점 환경에서 제출하고, 질문을 나누며, 랭킹으로 성장 흐름을 확인할 수 있습니다.', 'Submit in a real judged environment, ask questions, and measure your progress through rankings.') }}
             </p>
             <div class="flex flex-wrap gap-4">
               <template v-if="user">
@@ -102,15 +104,15 @@ useHead(() => ({
         <div class="mx-auto max-w-7xl px-4 py-12">
           <div class="grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
             <div class="text-center">
-              <div class="mb-1 text-3xl font-bold">{{ totals.problems.toLocaleString() }}</div>
+              <div class="mb-1 text-3xl font-bold">{{ formatTotal(totals.problems) }}</div>
               <div class="text-sm text-muted-foreground">{{ text('문제', 'Problems') }}</div>
             </div>
             <div class="text-center">
-              <div class="mb-1 text-3xl font-bold">{{ totals.workbooks == null ? '...' : totals.workbooks.toLocaleString() }}</div>
+              <div class="mb-1 text-3xl font-bold">{{ formatTotal(totals.workbooks) }}</div>
               <div class="text-sm text-muted-foreground">{{ text('문제집', 'Workbooks') }}</div>
             </div>
             <div class="text-center sm:col-span-2 lg:col-span-1">
-              <div class="mb-1 text-3xl font-bold">{{ totals.posts == null ? '...' : totals.posts.toLocaleString() }}</div>
+              <div class="mb-1 text-3xl font-bold">{{ formatTotal(totals.posts) }}</div>
               <div class="text-sm text-muted-foreground">{{ text('게시글', 'Posts') }}</div>
             </div>
           </div>
@@ -139,7 +141,7 @@ useHead(() => ({
               <div class="ui-card-header">
                 <Users class="mb-2 h-8 w-8" />
                 <div class="ui-card-title">{{ text('커뮤니티', 'Community') }}</div>
-                <div class="ui-card-description">{{ text('문제별 토론과 게시판으로 풀이와 아이디어를 공유할 수 있습니다.', 'Share solutions and ideas through problem discussions and boards.') }}</div>
+                <div class="ui-card-description">{{ text('문제별 토론과 게시판으로 질문과 학습 기록을 나눌 수 있습니다.', 'Ask questions and share learning notes through problem discussions and boards.') }}</div>
               </div>
             </div>
           </div>

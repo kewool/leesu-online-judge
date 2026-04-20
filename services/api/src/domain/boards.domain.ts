@@ -161,7 +161,7 @@ const DEFAULT_GLOBAL_BOARDS: Array<{
   {
     slug: 'tips',
     title: '팁',
-    description: '학습 팁과 풀이 아이디어를 공유하는 게시판입니다.',
+    description: '학습 팁과 연습 기록을 나누는 게시판입니다.',
     kind: BoardKind.TIPS,
   },
   {
@@ -193,7 +193,7 @@ const DEFAULT_GLOBAL_BOARDS_CLEAN: Array<{
   {
     slug: 'tips',
     title: '팁 게시판',
-    description: '학습 성과와 풀이 아이디어를 공유하는 게시판입니다.',
+    description: '학습 성과와 연습 기록을 나누는 게시판입니다.',
     kind: BoardKind.TIPS,
   },
   {
@@ -225,7 +225,7 @@ const DEFAULT_GLOBAL_BOARDS_SEED: Array<{
   {
     slug: 'tips',
     title: '팁 게시판',
-    description: '학습 성과와 풀이 아이디어를 공유하는 게시판입니다.',
+    description: '학습 성과와 연습 기록을 나누는 게시판입니다.',
     kind: BoardKind.TIPS,
   },
   {

@@ -1084,7 +1084,7 @@ async function toggleBookmark() {
           <div class="ui-card-content space-y-4">
             <textarea
               v-model="noteContent"
-              :placeholder="text('아이디어나 풀이 메모를 적어 두세요.', 'Write down ideas or solution notes.')"
+              :placeholder="text('개인 메모를 적어 두세요.', 'Write down private notes.')"
               class="ui-textarea min-h-[200px] font-mono text-sm"
               @input="noteSaved = false"
             />
