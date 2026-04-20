@@ -104,7 +104,7 @@ const maxSelectableTier = computed(() => getProblemTierMeta(maxSelectableIndex.v
 const isVoteRangeLimited = computed(
   () => props.canVote && maxSelectableIndex.value < problemTierScale.length - 1,
 )
-const currentTierLabel = computed(() => props.currentTier || text('중계 없음', 'Not rated yet'))
+const currentTierLabel = computed(() => props.currentTier || text('등급 없음', 'Not rated yet'))
 const hasChanged = computed(() => {
   if (props.initialVote === null || props.initialVote === undefined) {
     return true
