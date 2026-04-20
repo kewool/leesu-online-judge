@@ -285,6 +285,42 @@ function ensureEcrRepository(region, repository) {
   awsJson(region, ['ecr', 'create-repository', '--repository-name', repository])
 }
 
+function ecrImageTagExists(region, repository, tag) {
+  try {
+    const stdout = execFileSync(resolveAwsCli(), [
+      '--region',
+      region,
+      'ecr',
+      'describe-images',
+      '--repository-name',
+      repository,
+      '--image-ids',
+      `imageTag=${tag}`,
+    ], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: {
+        ...process.env,
+        AWS_PAGER: '',
+      },
+    })
+    const result = JSON.parse(stdout)
+    return !!result?.imageDetails?.length
+  } catch {
+    return false
+  }
+}
+
+function assertEcrImageTagExists(region, service, tag) {
+  const repository = SERVICE_CONFIG[service].repository
+  if (!ecrImageTagExists(region, repository, tag)) {
+    throw new Error(
+      `ECR image tag does not exist for ${service}: ${repository}:${tag}. ` +
+        'Build and push it first, or use an existing tag.',
+    )
+  }
+}
+
 function buildAndPushImage(region, accountId, service, tag) {
   const config = SERVICE_CONFIG[service]
   const image = `${accountId}.dkr.ecr.${region}.amazonaws.com/${config.repository}:${tag}`
@@ -1380,6 +1416,9 @@ for (const service of services) {
   images[service] = shouldBuild
     ? buildAndPushImage(region, accountId, service, tag)
     : `${accountId}.dkr.ecr.${region}.amazonaws.com/${SERVICE_CONFIG[service].repository}:${tag}`
+  if (!shouldBuild) {
+    assertEcrImageTagExists(region, service, tag)
+  }
   taskDefinitions[service] = registerTaskDefinitionRevision(region, service, images[service])
 }
 

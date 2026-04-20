@@ -241,6 +241,42 @@ export function ensureDockerLogin(region, accountId) {
   })
 }
 
+function ecrImageTagExists(region, repository, tag) {
+  try {
+    const stdout = execFileSync(resolveAwsCli(), [
+      '--region',
+      region,
+      'ecr',
+      'describe-images',
+      '--repository-name',
+      repository,
+      '--image-ids',
+      `imageTag=${tag}`,
+    ], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: {
+        ...process.env,
+        AWS_PAGER: '',
+      },
+    })
+    const result = JSON.parse(stdout)
+    return !!result?.imageDetails?.length
+  } catch {
+    return false
+  }
+}
+
+export function assertEcrImageTagExists(region, service, tag) {
+  const repository = SERVICE_CONFIG[service].repository
+  if (!ecrImageTagExists(region, repository, tag)) {
+    throw new Error(
+      `ECR image tag does not exist for ${service}: ${repository}:${tag}. ` +
+        'Build and push it first, or use an existing tag.',
+    )
+  }
+}
+
 export function buildAndPushImage(region, accountId, service, tag, repoRoot) {
   const config = SERVICE_CONFIG[service]
   const image = `${accountId}.dkr.ecr.${region}.amazonaws.com/${config.repository}:${tag}`

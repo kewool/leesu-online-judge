@@ -1,4 +1,5 @@
 import {
+  assertEcrImageTagExists,
   awsText,
   buildAndPushImage,
   buildApiClientServiceConnectConfiguration,
@@ -138,6 +139,9 @@ for (const service of config.services) {
   builtImages[service] = shouldBuild
     ? buildAndPushImage(region, accountId, service, tag, repoRoot)
     : `${accountId}.dkr.ecr.${region}.amazonaws.com/${SERVICE_CONFIG[service].repository}:${tag}`
+  if (!shouldBuild) {
+    assertEcrImageTagExists(region, service, tag)
+  }
 }
 
 const taskDefinitions = {}
