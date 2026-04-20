@@ -1257,7 +1257,6 @@ export class SubmissionsController {
     return this.submissionsService.list(query, user);
   }
 
-  @Public()
   @Get('submissions/:id')
   async detail(
     @Param('id') id: string,
@@ -1481,21 +1480,9 @@ function buildSubmissionVisibilityWhere(
 function canViewSubmission(
   submission: {
     userId: string;
-    problem: {
-      deletedAt?: Date | null;
-      visibility: ProblemVisibility;
-      createdById: string;
-    };
   },
   currentUser?: AuthenticatedUser,
 ) {
-  if (
-    submission.problem.deletedAt === null &&
-    submission.problem.visibility === ProblemVisibility.PUBLIC
-  ) {
-    return true;
-  }
-
   if (!currentUser) {
     return false;
   }
@@ -1507,14 +1494,7 @@ function canViewSubmission(
     return true;
   }
 
-  if (submission.problem.deletedAt !== null) {
-    return false;
-  }
-
-  return (
-    currentUser.sub === submission.userId ||
-    currentUser.sub === submission.problem.createdById
-  );
+  return currentUser.sub === submission.userId;
 }
 
 function parseOptionalProblemNumber(value: string | undefined) {

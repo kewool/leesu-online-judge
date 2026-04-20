@@ -8,7 +8,7 @@ const AsyncCodeEditor = defineAsyncComponent(
 );
 
 const route = useRoute();
-const { user } = useSession();
+const { user, fetchMe } = useSession();
 const { text } = useLocale();
 const {
   formatDateTime,
@@ -19,6 +19,12 @@ const {
 } = useUi();
 
 const submissionId = computed(() => String(route.params.id ?? ""));
+
+await fetchMe();
+
+if (!user.value) {
+  await navigateToLoginRedirect();
+}
 
 const { data, refresh } = await useAsyncData(
   () => `submission-detail-${submissionId.value}`,
