@@ -42,7 +42,7 @@ function isValidScope(value: string) {
 }
 
 const search = ref(getQueryValue('search'))
-const sort = ref(isValidSort(getQueryValue('sort')) ? getQueryValue('sort') : 'updated')
+const sort = ref(isValidSort(getQueryValue('sort')) ? getQueryValue('sort') : 'oldest')
 const scope = ref(
   user.value && isValidScope(getQueryValue('scope')) ? getQueryValue('scope') : 'all',
 )
@@ -67,7 +67,7 @@ const routeQuery = computed<Record<string, string>>(() => {
   const query: Record<string, string> = {}
 
   if (search.value.trim()) query.search = search.value.trim()
-  if (sort.value !== 'updated') query.sort = sort.value
+  if (sort.value !== 'oldest') query.sort = sort.value
   if (user.value && scope.value === 'mine') query.scope = scope.value
   if (page.value > 1) query.page = String(page.value)
 
@@ -81,7 +81,7 @@ const queryString = computed(() => {
   })
 
   if (search.value.trim()) params.set('search', search.value.trim())
-  if (sort.value !== 'updated') params.set('sort', sort.value)
+  if (sort.value !== 'oldest') params.set('sort', sort.value)
   if (user.value && scope.value === 'mine') params.set('mine', 'true')
 
   return params.toString()
@@ -120,7 +120,7 @@ const workbooksLoading = computed(() => pending.value && !data.value)
 const activeFilterCount = computed(() => {
   let count = 0
   if (search.value.trim()) count += 1
-  if (sort.value !== 'updated') count += 1
+  if (sort.value !== 'oldest') count += 1
   if (user.value && scope.value === 'mine') count += 1
   return count
 })

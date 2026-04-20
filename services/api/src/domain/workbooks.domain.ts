@@ -982,9 +982,8 @@ function parseWorkbookSort(
       return [{ problems: { _count: 'desc' } }, { updatedAt: 'desc' }];
     case 'title_asc':
       return [{ title: 'asc' }];
-    case 'updated':
     default:
-      return [{ updatedAt: 'desc' }];
+      return [{ createdAt: 'asc' }, { id: 'asc' }];
   }
 }
 
