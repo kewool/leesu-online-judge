@@ -25,12 +25,18 @@ function isChunkLoadFailure(error: unknown) {
   )
 }
 
-function reloadOnceForChunkFailure() {
+function reloadOnceForChunkFailure(targetPath?: string) {
   if (sessionStorage.getItem(CHUNK_RECOVERY_KEY) === '1') {
     return
   }
 
   sessionStorage.setItem(CHUNK_RECOVERY_KEY, '1')
+
+  if (targetPath && targetPath.startsWith('/')) {
+    window.location.assign(targetPath)
+    return
+  }
+
   window.location.reload()
 }
 
@@ -62,9 +68,9 @@ export default defineNuxtPlugin((nuxtApp) => {
     }
   })
 
-  router.onError((error) => {
+  router.onError((error, to) => {
     if (isChunkLoadFailure(error)) {
-      reloadOnceForChunkFailure()
+      reloadOnceForChunkFailure(to?.fullPath)
     }
   })
 
