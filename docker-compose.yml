@@ -180,9 +180,6 @@ services:
       - SETGID
       - SETUID
       - SYS_ADMIN
-    security_opt:
-      - seccomp=unconfined
-      - apparmor=unconfined
     environment:
       FAST_RUNNER_LISTEN_ADDR: ":4020"
       FAST_RUNNER_EXECUTION_ENABLED: "true"

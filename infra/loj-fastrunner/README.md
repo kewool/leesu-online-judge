@@ -42,6 +42,8 @@ When `FAST_RUNNER_CPU_AFFINITY` is set, per-run cgroups also receive `cpuset.cpu
 Set `FAST_RUNNER_AUTH_TOKEN` on the runner and orchestrator to require `X-Fast-Runner-Token` for `/v1/*` execution and capacity endpoints. `GET /healthz` and `GET /readyz` remain unauthenticated for load balancer health checks.
 The seccomp wrapper is currently linux/amd64-only. Compile and runtime steps both use syscall allowlists that support every language in `LanguageProfiles`. The compile allowlist is wider because compiler drivers need process creation and toolchain IPC. The runtime allowlist blocks process-style `clone`, returns `ENOSYS` for `clone3` so runtimes fall back to filterable `clone`, and fails non-allowlisted syscalls with `EPERM`. Keep the runner on isolated EC2 capacity and do not colocate unrelated workloads.
 The local and ECS task definitions avoid `privileged=true`; they grant only the capabilities required for per-execution mount namespace setup, UID/GID switching, cgroup control, and process cleanup.
+The local compose service leaves `security_opt` unset and has been smoke-tested with Docker's default outer seccomp/AppArmor profile.
+ECS EC2 task definitions do not support Docker CLI-style `seccomp=unconfined` in `dockerSecurityOptions`; the deploy script intentionally leaves `dockerSecurityOptions` unset. If the ECS container instance default seccomp profile blocks sandbox setup syscalls on a target AMI, fix it at the dedicated judge host/runtime layer or move the runner to a host-managed service instead of adding unsupported task-definition options.
 
 On Docker Desktop with WSL2, `docker info` must report `CgroupVersion=2`.
 The local WSL config used for this is:

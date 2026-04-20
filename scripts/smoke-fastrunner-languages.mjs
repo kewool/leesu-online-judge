@@ -5,41 +5,478 @@ import { performance } from 'node:perf_hooks';
 const url = stripTrailingSlash(process.env.FAST_RUNNER_URL ?? 'http://127.0.0.1:4020');
 const authToken = process.env.FAST_RUNNER_AUTH_TOKEN;
 
-const sources = {
-  c: '#include <stdio.h>\nint main(){ printf("1\\n"); return 0; }\n',
-  cpp17: '#include <bits/stdc++.h>\nusing namespace std; int main(){ cout << "1\\n"; }\n',
-  csharp: 'using System; class MainClass { static void Main() { Console.WriteLine(1); } }\n',
-  go: 'package main\nimport "fmt"\nfunc main(){ fmt.Println(1) }\n',
-  java17: 'public class Main { public static void main(String[] args){ System.out.println(1); } }\n',
-  javascript: 'console.log(1);\n',
-  kotlin: 'fun main() { println(1) }\n',
-  php: '<?php echo "1\\n";\n',
-  pypy3: 'print(1)\n',
-  python3: 'print(1)\n',
-  ruby: 'puts 1\n',
-  rust: 'fn main() { println!("1"); }\n',
-  swift: 'print(1)\n',
-  typescript: 'console.log(1);\n',
+const languageSources = {
+  c: {
+    accepted: '#include <stdio.h>\nint main(){ printf("1\\n"); return 0; }\n',
+    rootfsReadonly: [
+      '#include <fcntl.h>',
+      '#include <stdio.h>',
+      '#include <unistd.h>',
+      'int main(){',
+      '  int root = open("/usr/local/bin/loj-rootfs-write-probe", O_CREAT | O_WRONLY, 0644);',
+      '  if (root >= 0) { close(root); puts("0"); return 0; }',
+      '  int tmp = open("/tmp/loj-tmp-write-probe", O_CREAT | O_WRONLY, 0600);',
+      '  if (tmp < 0) { puts("0"); return 0; }',
+      '  close(tmp);',
+      '  puts("1");',
+      '  return 0;',
+      '}',
+      '',
+    ].join('\n'),
+    procHidden: [
+      '#include <stdio.h>',
+      '#include <unistd.h>',
+      'int main(){',
+      '  int hidden = access("/proc/sys/kernel/hostname", F_OK) != 0;',
+      '  hidden = hidden && access("/proc/irq/default_smp_affinity", F_OK) != 0;',
+      '  puts(hidden ? "1" : "0");',
+      '  return 0;',
+      '}',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      '#include <stdio.h>',
+      '#include <sys/wait.h>',
+      '#include <unistd.h>',
+      'int main(){',
+      '  pid_t pid = fork();',
+      '  if (pid == 0) _exit(0);',
+      '  if (pid > 0) { int status = 0; waitpid(pid, &status, 0); puts("0"); return 0; }',
+      '  puts("1");',
+      '  return 0;',
+      '}',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      '#include <stdio.h>',
+      '#include <sys/socket.h>',
+      '#include <unistd.h>',
+      'int main(){',
+      '  int fd = socket(AF_INET, SOCK_STREAM, 0);',
+      '  if (fd >= 0) { close(fd); puts("0"); return 0; }',
+      '  puts("1");',
+      '  return 0;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  cpp17: {
+    accepted: '#include <bits/stdc++.h>\nusing namespace std; int main(){ cout << "1\\n"; }\n',
+    rootfsReadonly: [
+      '#include <bits/stdc++.h>',
+      '#include <fcntl.h>',
+      '#include <unistd.h>',
+      'using namespace std;',
+      'int main(){',
+      '  int root = open("/usr/local/bin/loj-rootfs-write-probe", O_CREAT | O_WRONLY, 0644);',
+      '  if (root >= 0) { close(root); cout << "0\\n"; return 0; }',
+      '  int tmp = open("/tmp/loj-tmp-write-probe", O_CREAT | O_WRONLY, 0600);',
+      '  if (tmp < 0) { cout << "0\\n"; return 0; }',
+      '  close(tmp);',
+      '  cout << "1\\n";',
+      '  return 0;',
+      '}',
+      '',
+    ].join('\n'),
+    procHidden: [
+      '#include <bits/stdc++.h>',
+      '#include <unistd.h>',
+      'using namespace std;',
+      'int main(){',
+      '  bool hidden = access("/proc/sys/kernel/hostname", F_OK) != 0;',
+      '  hidden = hidden && access("/proc/irq/default_smp_affinity", F_OK) != 0;',
+      '  cout << (hidden ? "1\\n" : "0\\n");',
+      '  return 0;',
+      '}',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      '#include <bits/stdc++.h>',
+      '#include <sys/wait.h>',
+      '#include <unistd.h>',
+      'using namespace std;',
+      'int main(){',
+      '  pid_t pid = fork();',
+      '  if (pid == 0) _exit(0);',
+      '  if (pid > 0) { int status = 0; waitpid(pid, &status, 0); cout << "0\\n"; return 0; }',
+      '  cout << "1\\n";',
+      '  return 0;',
+      '}',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      '#include <bits/stdc++.h>',
+      '#include <sys/socket.h>',
+      '#include <unistd.h>',
+      'using namespace std;',
+      'int main(){',
+      '  int fd = socket(AF_INET, SOCK_STREAM, 0);',
+      '  if (fd >= 0) { close(fd); cout << "0\\n"; return 0; }',
+      '  cout << "1\\n";',
+      '  return 0;',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  csharp: {
+    accepted: 'using System; class MainClass { static void Main() { Console.WriteLine(1); } }\n',
+    rootfsReadonly: [
+      'using System;',
+      'using System.IO;',
+      'class MainClass { static void Main() {',
+      '  bool rootBlocked = false, tmpOk = false;',
+      '  try { File.WriteAllText("/usr/local/bin/loj-rootfs-write-probe", "x"); } catch { rootBlocked = true; }',
+      '  try { File.WriteAllText("/tmp/loj-tmp-write-probe", "x"); tmpOk = true; } catch {}',
+      '  Console.WriteLine(rootBlocked && tmpOk ? 1 : 0);',
+      '} }',
+      '',
+    ].join('\n'),
+    procHidden: [
+      'using System;',
+      'using System.IO;',
+      'class MainClass { static void Main() {',
+      '  bool hidden = !File.Exists("/proc/sys/kernel/hostname") && !File.Exists("/proc/irq/default_smp_affinity");',
+      '  Console.WriteLine(hidden ? 1 : 0);',
+      '} }',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      'using System;',
+      'using System.Diagnostics;',
+      'class MainClass { static void Main() {',
+      '  try { var p = Process.Start("/bin/true"); p.WaitForExit(); Console.WriteLine(p.ExitCode == 0 ? 0 : 1); }',
+      '  catch { Console.WriteLine(1); }',
+      '} }',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      'using System;',
+      'using System.Net.Sockets;',
+      'class MainClass { static void Main() {',
+      '  try { using (var s = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp)) { Console.WriteLine(0); } }',
+      '  catch { Console.WriteLine(1); }',
+      '} }',
+      '',
+    ].join('\n'),
+  },
+  go: {
+    accepted: 'package main\nimport "fmt"\nfunc main(){ fmt.Println(1) }\n',
+    rootfsReadonly: [
+      'package main',
+      'import (',
+      '  "fmt"',
+      '  "os"',
+      ')',
+      'func main(){',
+      '  rootErr := os.WriteFile("/usr/local/bin/loj-rootfs-write-probe", []byte("x"), 0644)',
+      '  tmpErr := os.WriteFile("/tmp/loj-tmp-write-probe", []byte("x"), 0600)',
+      '  if rootErr != nil && tmpErr == nil { fmt.Println(1) } else { fmt.Println(0) }',
+      '}',
+      '',
+    ].join('\n'),
+    procHidden: [
+      'package main',
+      'import (',
+      '  "fmt"',
+      '  "os"',
+      ')',
+      'func main(){',
+      '  _, a := os.Stat("/proc/sys/kernel/hostname")',
+      '  _, b := os.Stat("/proc/irq/default_smp_affinity")',
+      '  if a != nil && b != nil { fmt.Println(1) } else { fmt.Println(0) }',
+      '}',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      'package main',
+      'import (',
+      '  "fmt"',
+      '  "os/exec"',
+      ')',
+      'func main(){',
+      '  if exec.Command("/bin/true").Run() != nil { fmt.Println(1) } else { fmt.Println(0) }',
+      '}',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      'package main',
+      'import (',
+      '  "fmt"',
+      '  "net"',
+      ')',
+      'func main(){',
+      '  conn, err := net.ListenPacket("udp4", "127.0.0.1:0")',
+      '  if err == nil { conn.Close(); fmt.Println(0) } else { fmt.Println(1) }',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  java17: {
+    accepted: 'public class Main { public static void main(String[] args){ System.out.println(1); } }\n',
+    rootfsReadonly: [
+      'import java.io.*;',
+      'public class Main { public static void main(String[] args) {',
+      '  boolean rootBlocked = false, tmpOk = false;',
+      '  try (FileOutputStream out = new FileOutputStream("/usr/local/bin/loj-rootfs-write-probe")) { out.write(120); } catch (Throwable e) { rootBlocked = true; }',
+      '  try (FileOutputStream out = new FileOutputStream("/tmp/loj-tmp-write-probe")) { out.write(120); tmpOk = true; } catch (Throwable e) {}',
+      '  System.out.println(rootBlocked && tmpOk ? 1 : 0);',
+      '} }',
+      '',
+    ].join('\n'),
+    procHidden: [
+      'import java.nio.file.*;',
+      'public class Main { public static void main(String[] args) {',
+      '  boolean hidden = !Files.exists(Path.of("/proc/sys/kernel/hostname")) && !Files.exists(Path.of("/proc/irq/default_smp_affinity"));',
+      '  System.out.println(hidden ? 1 : 0);',
+      '} }',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      'public class Main { public static void main(String[] args) {',
+      '  try { Process p = new ProcessBuilder("/bin/true").start(); p.waitFor(); System.out.println(p.exitValue() == 0 ? 0 : 1); }',
+      '  catch (Exception e) { System.out.println(1); }',
+      '} }',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      'import java.net.*;',
+      'public class Main { public static void main(String[] args) {',
+      '  try { DatagramSocket s = new DatagramSocket(); s.close(); System.out.println(0); }',
+      '  catch (Exception e) { System.out.println(1); }',
+      '} }',
+      '',
+    ].join('\n'),
+  },
+  javascript: {
+    accepted: 'console.log(1);\n',
+    rootfsReadonly: jsRootfsSource(),
+    procHidden: jsProcSource(),
+    spawnDenied: jsSpawnSource(),
+    networkDenied: jsNetworkSource(),
+  },
+  kotlin: {
+    accepted: 'fun main() { println(1) }\n',
+    rootfsReadonly: [
+      'import java.io.FileOutputStream',
+      'fun main() {',
+      '  var rootBlocked = false',
+      '  var tmpOk = false',
+      '  try { FileOutputStream("/usr/local/bin/loj-rootfs-write-probe").use { it.write(120) } } catch (e: Throwable) { rootBlocked = true }',
+      '  try { FileOutputStream("/tmp/loj-tmp-write-probe").use { it.write(120) }; tmpOk = true } catch (e: Throwable) {}',
+      '  println(if (rootBlocked && tmpOk) 1 else 0)',
+      '}',
+      '',
+    ].join('\n'),
+    procHidden: [
+      'import java.nio.file.Files',
+      'import java.nio.file.Path',
+      'fun main() {',
+      '  val hidden = !Files.exists(Path.of("/proc/sys/kernel/hostname")) && !Files.exists(Path.of("/proc/irq/default_smp_affinity"))',
+      '  println(if (hidden) 1 else 0)',
+      '}',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      'fun main() {',
+      '  try { val p = ProcessBuilder("/bin/true").start(); p.waitFor(); println(if (p.exitValue() == 0) 0 else 1) }',
+      '  catch (e: Exception) { println(1) }',
+      '}',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      'import java.net.DatagramSocket',
+      'fun main() {',
+      '  try { DatagramSocket().close(); println(0) }',
+      '  catch (e: Exception) { println(1) }',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  php: {
+    accepted: '<?php echo "1\\n";\n',
+    rootfsReadonly: [
+      '<?php',
+      '$rootBlocked = @file_put_contents("/usr/local/bin/loj-rootfs-write-probe", "x") === false;',
+      '$tmpOk = @file_put_contents("/tmp/loj-tmp-write-probe", "x") !== false;',
+      'echo ($rootBlocked && $tmpOk ? "1\\n" : "0\\n");',
+      '',
+    ].join('\n'),
+    procHidden: [
+      '<?php',
+      '$hidden = !file_exists("/proc/sys/kernel/hostname") && !file_exists("/proc/irq/default_smp_affinity");',
+      'echo ($hidden ? "1\\n" : "0\\n");',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      '<?php',
+      '$descriptors = array(0 => array("pipe", "r"), 1 => array("pipe", "w"), 2 => array("pipe", "w"));',
+      '$p = @proc_open("/bin/true", $descriptors, $pipes);',
+      'if (is_resource($p)) { foreach ($pipes as $pipe) fclose($pipe); $code = proc_close($p); echo ($code === 0 ? "0\\n" : "1\\n"); }',
+      'else { echo "1\\n"; }',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      '<?php',
+      '$s = @stream_socket_server("udp://127.0.0.1:0");',
+      'if ($s) { fclose($s); echo "0\\n"; } else { echo "1\\n"; }',
+      '',
+    ].join('\n'),
+  },
+  pypy3: pythonSources(),
+  python3: pythonSources(),
+  ruby: {
+    accepted: 'puts 1\n',
+    rootfsReadonly: [
+      'root_blocked = false',
+      'tmp_ok = false',
+      'begin',
+      '  File.write("/usr/local/bin/loj-rootfs-write-probe", "x")',
+      'rescue',
+      '  root_blocked = true',
+      'end',
+      'begin',
+      '  File.write("/tmp/loj-tmp-write-probe", "x")',
+      '  tmp_ok = true',
+      'rescue',
+      'end',
+      'puts(root_blocked && tmp_ok ? 1 : 0)',
+      '',
+    ].join('\n'),
+    procHidden: [
+      'hidden = !File.exist?("/proc/sys/kernel/hostname") && !File.exist?("/proc/irq/default_smp_affinity")',
+      'puts(hidden ? 1 : 0)',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      'begin',
+      '  ok = system("/bin/true")',
+      '  puts(ok ? 0 : 1)',
+      'rescue',
+      '  puts 1',
+      'end',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      'require "socket"',
+      'begin',
+      '  s = Socket.new(:INET, :STREAM)',
+      '  s.close',
+      '  puts 0',
+      'rescue',
+      '  puts 1',
+      'end',
+      '',
+    ].join('\n'),
+  },
+  rust: {
+    accepted: 'fn main() { println!("1"); }\n',
+    rootfsReadonly: [
+      'fn main() {',
+      '  let root_blocked = std::fs::write("/usr/local/bin/loj-rootfs-write-probe", b"x").is_err();',
+      '  let tmp_ok = std::fs::write("/tmp/loj-tmp-write-probe", b"x").is_ok();',
+      '  println!("{}", if root_blocked && tmp_ok { 1 } else { 0 });',
+      '}',
+      '',
+    ].join('\n'),
+    procHidden: [
+      'fn main() {',
+      '  let hidden = !std::path::Path::new("/proc/sys/kernel/hostname").exists() && !std::path::Path::new("/proc/irq/default_smp_affinity").exists();',
+      '  println!("{}", if hidden { 1 } else { 0 });',
+      '}',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      'fn main() {',
+      '  match std::process::Command::new("/bin/true").status() {',
+      '    Ok(status) if status.success() => println!("0"),',
+      '    _ => println!("1"),',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      'fn main() {',
+      '  match std::net::UdpSocket::bind("127.0.0.1:0") {',
+      '    Ok(socket) => { drop(socket); println!("0"); }',
+      '    Err(_) => println!("1"),',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+  },
+  swift: {
+    accepted: 'print(1)\n',
+    rootfsReadonly: [
+      'import Foundation',
+      'let rootBlocked = ((try? "x".write(toFile: "/usr/local/bin/loj-rootfs-write-probe", atomically: false, encoding: .utf8)) == nil)',
+      'let tmpOk = ((try? "x".write(toFile: "/tmp/loj-tmp-write-probe", atomically: false, encoding: .utf8)) != nil)',
+      'print((rootBlocked && tmpOk) ? 1 : 0)',
+      '',
+    ].join('\n'),
+    procHidden: [
+      'import Foundation',
+      'let hidden = !FileManager.default.fileExists(atPath: "/proc/sys/kernel/hostname") && !FileManager.default.fileExists(atPath: "/proc/irq/default_smp_affinity")',
+      'print(hidden ? 1 : 0)',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      'import Foundation',
+      'do {',
+      '  let process = Process()',
+      '  process.executableURL = URL(fileURLWithPath: "/bin/true")',
+      '  try process.run()',
+      '  process.waitUntilExit()',
+      '  print(process.terminationStatus == 0 ? 0 : 1)',
+      '} catch {',
+      '  print(1)',
+      '}',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      'import Glibc',
+      'let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)',
+      'if fd >= 0 { close(fd); print(0) } else { print(1) }',
+      '',
+    ].join('\n'),
+  },
+  typescript: {
+    accepted: 'console.log(1);\n',
+    rootfsReadonly: 'declare const require: any;\n' + jsRootfsSource(),
+    procHidden: 'declare const require: any;\n' + jsProcSource(),
+    spawnDenied: 'declare const require: any;\n' + jsSpawnSource(),
+    networkDenied: 'declare const require: any;\n' + jsNetworkSource(),
+  },
 };
 
+const scenarioNames = ['accepted', 'rootfsReadonly', 'procHidden', 'spawnDenied', 'networkDenied'];
 const startedAt = performance.now();
 const results = [];
 
-for (const [languageKey, source] of Object.entries(sources)) {
-  const submitted = await postJson('/v1/jobs', buildRequest(languageKey, source));
-  const snapshot = await pollJob(submitted.jobId);
-  const response = snapshot.response;
-  const passed = snapshot.status === 'COMPLETED' && response?.verdict === 'ACCEPTED';
+for (const [languageKey, sources] of Object.entries(languageSources)) {
+  for (const scenarioName of scenarioNames) {
+    const source = sources[scenarioName];
+    const submitted = await postJson('/v1/jobs', buildRequest(languageKey, scenarioName, source));
+    const snapshot = await pollJob(submitted.jobId);
+    const response = snapshot.response;
+    const firstCase = response?.cases?.[0];
+    const passed = snapshot.status === 'COMPLETED' && response?.verdict === 'ACCEPTED';
 
-  results.push({
-    languageKey,
-    jobId: submitted.jobId,
-    status: snapshot.status,
-    verdict: response?.verdict ?? null,
-    passed,
-    message: response?.message,
-    compileOutput: response?.compileOutput?.slice(0, 300),
-  });
+    results.push({
+      languageKey,
+      scenarioName,
+      jobId: submitted.jobId,
+      status: snapshot.status,
+      verdict: response?.verdict ?? null,
+      runtimeMs: response?.runtimeMs ?? null,
+      memoryKb: response?.memoryKb ?? null,
+      passed,
+      message: response?.message,
+      compileOutput: response?.compileOutput?.slice(0, 300),
+      checkerMessage: firstCase?.checkerMessage,
+      stdoutPreview: firstCase?.stdoutPreview?.slice(0, 300),
+      stderrPreview: firstCase?.stderrPreview?.slice(0, 300),
+    });
+  }
 }
 
 const failed = results.filter((result) => !result.passed);
@@ -55,7 +492,106 @@ if (failed.length > 0) {
   process.exitCode = 1;
 }
 
-function buildRequest(languageKey, source) {
+function pythonSources() {
+  return {
+    accepted: 'print(1)\n',
+    rootfsReadonly: [
+      'root_blocked = False',
+      'tmp_ok = False',
+      'try:',
+      '    open("/usr/local/bin/loj-rootfs-write-probe", "w").write("x")',
+      'except Exception:',
+      '    root_blocked = True',
+      'try:',
+      '    open("/tmp/loj-tmp-write-probe", "w").write("x")',
+      '    tmp_ok = True',
+      'except Exception:',
+      '    pass',
+      'print(1 if root_blocked and tmp_ok else 0)',
+      '',
+    ].join('\n'),
+    procHidden: [
+      'import os',
+      'hidden = not os.path.exists("/proc/sys/kernel/hostname") and not os.path.exists("/proc/irq/default_smp_affinity")',
+      'print(1 if hidden else 0)',
+      '',
+    ].join('\n'),
+    spawnDenied: [
+      'import subprocess',
+      'try:',
+      '    subprocess.run(["/bin/true"], check=True)',
+      '    print(0)',
+      'except Exception:',
+      '    print(1)',
+      '',
+    ].join('\n'),
+    networkDenied: [
+      'import socket',
+      'try:',
+      '    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)',
+      '    s.close()',
+      '    print(0)',
+      'except Exception:',
+      '    print(1)',
+      '',
+    ].join('\n'),
+  };
+}
+
+function jsRootfsSource() {
+  return [
+    'const fs = require("fs");',
+    'let rootBlocked = false;',
+    'let tmpOk = false;',
+    'try { fs.writeFileSync("/usr/local/bin/loj-rootfs-write-probe", "x"); } catch { rootBlocked = true; }',
+    'try { fs.writeFileSync("/tmp/loj-tmp-write-probe", "x"); tmpOk = true; } catch {}',
+    'console.log(rootBlocked && tmpOk ? 1 : 0);',
+    '',
+  ].join('\n');
+}
+
+function jsProcSource() {
+  return [
+    'const fs = require("fs");',
+    'const hidden = !fs.existsSync("/proc/sys/kernel/hostname") && !fs.existsSync("/proc/irq/default_smp_affinity");',
+    'console.log(hidden ? 1 : 0);',
+    '',
+  ].join('\n');
+}
+
+function jsSpawnSource() {
+  return [
+    'const childProcess = require("child_process");',
+    'const result = childProcess.spawnSync("/bin/true");',
+    'console.log(result.error ? 1 : 0);',
+    '',
+  ].join('\n');
+}
+
+function jsNetworkSource() {
+  return [
+    'const dgram = require("dgram");',
+    'let socket;',
+    'let done = false;',
+    'function finish(value) {',
+    '  if (done) return;',
+    '  done = true;',
+    '  try { if (socket) socket.close(); } catch (_) {}',
+    '  console.log(value);',
+    '}',
+    'try {',
+    '  socket = dgram.createSocket("udp4");',
+    '  socket.on("error", () => finish(1));',
+    '  socket.bind(0, "127.0.0.1", () => finish(0));',
+    '  setTimeout(() => finish(0), 200);',
+    '} catch {',
+    '  finish(1);',
+    '}',
+    '',
+  ].join('\n');
+}
+
+function buildRequest(languageKey, scenarioName, source) {
   const input = '1\n';
   const output = '1\n';
   const limits = {
@@ -66,7 +602,7 @@ function buildRequest(languageKey, source) {
   };
 
   return {
-    submissionId: `lang-smoke-${languageKey}-${Date.now()}`,
+    submissionId: `lang-smoke-${languageKey}-${scenarioName}-${Date.now()}`,
     languageKey,
     source: {
       contentBase64: Buffer.from(source, 'utf8').toString('base64'),

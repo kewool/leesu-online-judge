@@ -620,7 +620,6 @@ function fastrunnerDefinition(region, image) {
     ],
     volumesFrom: [],
     privileged: false,
-    dockerSecurityOptions: ['label:disable', 'seccomp=unconfined'],
     linuxParameters: {
       capabilities: {
         drop: ['ALL'],
