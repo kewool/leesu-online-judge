@@ -23,7 +23,7 @@ import {
   JudgeExecutionStage,
   JudgeExecutionState,
 } from '../../../../packages/generated/judge-client';
-import { Job, Queue, Worker } from 'bullmq';
+import { DelayedError, Job, Queue, Worker } from 'bullmq';
 import type Redis from 'ioredis';
 import JSZip from 'jszip';
 import { orchestratorConfig } from '../common/config';
@@ -77,7 +77,9 @@ const PROGRAM_COMPILE_ARTIFACT_VERSION = 'compile-artifact-v1';
 const PROGRAM_COMPILE_ARTIFACT_PREFIX = 'judge-artifacts';
 const PROGRAM_COMPILE_ARTIFACT_URL_TTL_SECONDS = 3600;
 const PROGRAM_RUN_MANY_RESULTS_VERSION = 'run-many-v1';
-const SUBMISSION_PROCESSING_LOCK_TTL_MS = 6 * 60 * 60 * 1000;
+const SUBMISSION_PROCESSING_LOCK_TTL_MS = 2 * 60 * 1000;
+const SUBMISSION_PROCESSING_LOCK_RENEW_INTERVAL_MS = 30 * 1000;
+const SUBMISSION_LOCK_BUSY_RETRY_DELAY_MS = 5 * 1000;
 const FAST_RUNNER_SHADOW_CASE_FETCH_CHUNK_SIZE = 16;
 const FAST_RUNNER_SHADOW_POLL_INTERVAL_MS = 250;
 const FAST_RUNNER_ASSET_URL_TTL_SECONDS = 3600;
@@ -221,7 +223,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       async (job) => this.processSubmissionJob(job),
       {
         connection: this.workerConnection,
-        concurrency: 4,
+        concurrency: orchestratorConfig.judgeWorker.concurrency,
       },
     );
     this.worker.on('failed', (job, error) => {
@@ -763,21 +765,16 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
 
     if (!lockAcquired) {
       this.logger.warn(
-        `Skipping duplicate submission judge job for ${job.data.submissionId}.`,
+        `Submission ${job.data.submissionId} is already locked; delaying judge job retry.`,
       );
       await this.updateQueueMetrics();
-      if (job.data.rejudgeTaskId) {
-        const error = new Error(
-          `Submission ${job.data.submissionId} is already being judged.`,
-        );
-        if (!hasRemainingAttempts(job)) {
-          await this.markSubmissionAsSystemError(job.data.submissionId, error);
-          await this.syncRejudgeTaskStatus(job.data.rejudgeTaskId);
-        }
-        throw error;
-      }
-      return;
+      await delayJobRetry(job, SUBMISSION_LOCK_BUSY_RETRY_DELAY_MS);
     }
+
+    const stopLockRenewal = this.startSubmissionProcessingLockRenewal(
+      lockKey,
+      lockToken,
+    );
 
     try {
       const storedSubmission = await this.mainPrisma.submission.findUnique({
@@ -799,7 +796,6 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       }
 
       if (
-        !job.data.rejudgeTaskId &&
         storedSubmission.status !== SubmissionStatus.QUEUED &&
         storedSubmission.status !== SubmissionStatus.RUNNING
       ) {
@@ -923,6 +919,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       }
       throw error;
     } finally {
+      stopLockRenewal();
       await Promise.all([
         this.releaseSubmissionProcessingLock(lockKey, lockToken),
         this.updateQueueMetrics(),
@@ -1042,6 +1039,43 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       'NX',
     );
     return result === 'OK';
+  }
+
+  private startSubmissionProcessingLockRenewal(key: string, token: string) {
+    const timer = setInterval(() => {
+      this.renewSubmissionProcessingLock(key, token).catch((error) => {
+        this.logger.warn(
+          `Failed to renew submission processing lock ${key}: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
+    }, SUBMISSION_PROCESSING_LOCK_RENEW_INTERVAL_MS);
+    timer.unref();
+    return () => clearInterval(timer);
+  }
+
+  private async renewSubmissionProcessingLock(
+    key: string,
+    token: string,
+  ): Promise<void> {
+    const renewed = await this.redis.judgeConnection.eval(
+      `
+      if redis.call("get", KEYS[1]) == ARGV[1] then
+        return redis.call("pexpire", KEYS[1], ARGV[2])
+      end
+      return 0
+      `,
+      1,
+      key,
+      token,
+      String(SUBMISSION_PROCESSING_LOCK_TTL_MS),
+    );
+    if (renewed !== 1) {
+      this.logger.warn(
+        `Submission processing lock ${key} was not renewed because ownership was lost.`,
+      );
+    }
   }
 
   private async releaseSubmissionProcessingLock(
@@ -4185,6 +4219,11 @@ function chunkArray<T>(items: T[], size: number): T[][] {
 
 function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function delayJobRetry(job: Job<SubmissionJobData>, delayMs: number) {
+  await job.moveToDelayed(Date.now() + delayMs, job.token);
+  throw new DelayedError();
 }
 
 function buildSubmissionQueueJobId(

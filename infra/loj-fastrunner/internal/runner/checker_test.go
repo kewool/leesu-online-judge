@@ -19,3 +19,9 @@ func TestCompareDefaultRejectsMissingLine(t *testing.T) {
 		t.Fatal("expected missing line to be rejected")
 	}
 }
+
+func TestCompareDefaultAcceptsUnicodeOutput(t *testing.T) {
+	if !CompareDefault("\ud55c\uae00\U0001f642\n\u6f22\u5b57\t \n", "\ud55c\uae00\U0001f642\n\u6f22\u5b57\n") {
+		t.Fatal("expected unicode outputs to match")
+	}
+}

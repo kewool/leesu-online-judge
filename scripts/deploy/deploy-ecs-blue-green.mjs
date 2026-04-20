@@ -1,10 +1,9 @@
 import {
   awsText,
   buildAndPushImage,
-  buildApiRuntimeOverrides,
   buildApiClientServiceConnectConfiguration,
-  buildOrchestratorJudgeBackendOverrides,
-  buildOrchestratorGreenServiceConnectConfiguration,
+  buildOrchestratorPreviewServiceConnectConfiguration,
+  demoteOrchestratorServiceConnect,
   describeService,
   discoverSecurityGroups,
   discoverSubnetIds,
@@ -16,8 +15,8 @@ import {
   getRepoRoot,
   getServiceContainerImage,
   hasFlag,
-  mergeContainerOverrides,
   printBlueGreenPlan,
+  promoteOrchestratorServiceConnect,
   readArg,
   registerTaskDefinitionRevision,
   registerTaskDefinitionRevisionWithOverrides,
@@ -64,11 +63,8 @@ Options:
   --app-cluster         App ECS cluster name (default: loj-prod-app-cluster)
   --alb                 ALB name (default: loj-prod-alb)
   --api-host            API host rule to switch (default: api.loj.kr)
-  --service-connect-namespace Service Connect namespace for orchestrator green slot (default: loj-internal)
+  --service-connect-namespace Service Connect namespace for orchestrator/api client routing (default: loj-internal)
   --migrate-task-definition Task definition used for the one-off migrate task when no fresh api/orchestrator task exists (default: loj-prod-api-task)
-  --judge-backend       Backend injected into orchestrator task env (default: fast-runner)
-  --fast-runner-url     FastRunner URL injected when --judge-backend fast-runner (default: http://fastrunner:4020)
-  --fast-runner-urls    Comma-separated FastRunner URLs for orchestrator-side distribution
   --subnets             Optional comma-separated migrate subnet ids
   --security-groups     Optional comma-separated migrate security group ids
   --orchestrator-service Override the blue orchestrator service name
@@ -127,13 +123,9 @@ if (services.includes('web')) {
   serviceContexts.web = resolveSlotContext(region, cluster, 'web', albContext)
 }
 if (services.includes('orchestrator')) {
-  if (!serviceContexts.api) {
-    throw new Error('orchestrator blue/green requires api slot context.')
-  }
   serviceContexts.orchestrator = resolveOrchestratorSlotContext(
     region,
     cluster,
-    serviceContexts.api,
   )
 }
 
@@ -176,7 +168,6 @@ if (services.includes('orchestrator')) {
         region,
         'orchestrator',
         orchestratorImage,
-        buildOrchestratorJudgeBackendOverrides(region),
       )
     : getActiveTaskDefinition(
         region,
@@ -195,31 +186,13 @@ if (services.includes('api')) {
       'api',
     )
 
-  const apiOverrides =
-    mergeContainerOverrides(
-      buildApiRuntimeOverrides(region),
-      services.includes('orchestrator')
-        ? {
-            removeSecrets: ['ORCHESTRATOR_BASE_URL'],
-            environment: [
-              {
-                name: 'ORCHESTRATOR_BASE_URL',
-                value: `http://${serviceContexts.orchestrator.inactive.hostName}:4010`,
-              },
-            ],
-          }
-        : undefined,
-    )
-
   taskDefinitions.api =
     explicitlyRequestedServices.has('api') ||
-    explicitlyRequestedServices.has('orchestrator') ||
-    apiOverrides
+    explicitlyRequestedServices.has('orchestrator')
       ? registerTaskDefinitionRevisionWithOverrides(
           region,
           'api',
           apiImage,
-          apiOverrides,
         )
       : getActiveTaskDefinition(region, cluster, serviceContexts.api.active.serviceName)
 }
@@ -273,6 +246,15 @@ function cleanupServiceSlot(serviceName, context) {
     `Cleaning up previous ${serviceName} slot ${context.active.slot} (${context.active.serviceName}) by scaling it to 0.`,
   )
   scaleService(region, cluster, context.active.serviceName, 0)
+  if (serviceName === 'orchestrator') {
+    demoteOrchestratorServiceConnect(
+      region,
+      cluster,
+      context.active.serviceName,
+      context.active.slot,
+      serviceConnectNamespace,
+    )
+  }
 }
 
 function waitPostSwitchBeforeCleanup(serviceName, context, desiredCount) {
@@ -320,18 +302,15 @@ if (services.includes('orchestrator')) {
     taskDefinitions.orchestrator,
     null,
     desiredCount,
-    context.inactive.slot === 'green'
-      ? {
-          loadBalancers: [],
-          serviceRegistries: [],
-          serviceConnectConfiguration:
-            buildOrchestratorGreenServiceConnectConfiguration(
-              serviceConnectNamespace,
-            ),
-        }
-      : {
-          loadBalancers: [],
-        },
+    {
+      loadBalancers: [],
+      serviceRegistries: [],
+      serviceConnectConfiguration:
+        buildOrchestratorPreviewServiceConnectConfiguration(
+          serviceConnectNamespace,
+          context.inactive.slot,
+        ),
+    },
   )
 
   if (shouldWait) {
@@ -377,6 +356,21 @@ if (services.includes('api')) {
     `Switching api traffic ${context.active.slot} -> ${context.inactive.slot}.`,
   )
   switchTraffic(region, 'api', albContext, context.inactive.targetGroupArn)
+  if (services.includes('orchestrator')) {
+    promoteOrchestratorServiceConnect(
+      region,
+      cluster,
+      serviceContexts.orchestrator,
+      serviceConnectNamespace,
+    )
+    if (shouldWait) {
+      waitForService(
+        region,
+        cluster,
+        serviceContexts.orchestrator.inactive.serviceName,
+      )
+    }
+  }
 
   const activeService = describeService(region, cluster, context.active.serviceName)
   const inactiveService = describeService(

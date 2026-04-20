@@ -18,37 +18,6 @@ const DEFAULT_SERVICE_CONNECT_NAMESPACE =
   process.env.ECS_BG_SERVICE_CONNECT_NAMESPACE ?? 'loj-internal'
 const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
-const DEFAULT_ORCHESTRATOR_SECRET_NAME =
-  process.env.ORCHESTRATOR_SECRET_NAME ?? 'loj-prod-orchestrator-env'
-const DEFAULT_API_SECRET_NAME = process.env.API_SECRET_NAME ?? 'loj-prod-api-env'
-const API_PASSWORD_RESET_SECRET_NAMES = [
-  'SMTP_HOST',
-  'SMTP_PORT',
-  'SMTP_SECURE',
-  'SMTP_USER',
-  'SMTP_PASSWORD',
-  'MAIL_FROM',
-  'PASSWORD_RESET_TOKEN_TTL_MINUTES',
-]
-const ORCHESTRATOR_DOMJUDGE_SECRET_NAMES = [
-  'JUDGE_BACKEND',
-  'DOMJUDGE_BASE_URL',
-  'DOMJUDGE_USERNAME',
-  'DOMJUDGE_PASSWORD',
-  'DOMJUDGE_CONTEST_ID',
-  'DOMJUDGE_TEAM_ID',
-  'DOMJUDGE_USER_ID',
-  'DOMJUDGE_PROBLEM_ID_TEMPLATE',
-  'DOMJUDGE_DATABASE_URL',
-]
-const ORCHESTRATOR_FAST_RUNNER_ENV_NAMES = [
-  'JUDGE_BACKEND',
-  'FAST_RUNNER_URL',
-  'FAST_RUNNER_URLS',
-  'FAST_RUNNER_SHADOW_MODE',
-  'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
-  'FAST_RUNNER_REQUEST_TIMEOUT_MS',
-]
 
 export const SERVICE_CONFIG = {
   orchestrator: {
@@ -62,14 +31,17 @@ export const SERVICE_CONFIG = {
     defaultGreenService:
       process.env.ECS_BG_ORCHESTRATOR_GREEN_SERVICE ?? 'orchestrator-green',
     slotHostNames: {
-      blue: 'orchestrator',
+      blue: 'orchestrator-blue',
       green: 'orchestrator-green',
     },
     serviceConnect: {
       portName: 'orchestrator',
       port: 4010,
-      discoveryName: 'orchestrator-green',
-      clientAliasDnsName: 'orchestrator-green',
+      stableAlias: 'orchestrator',
+      previewAliases: {
+        blue: 'orchestrator-blue',
+        green: 'orchestrator-green',
+      },
     },
     kind: 'internal',
   },
@@ -313,34 +285,6 @@ export function registerTaskDefinitionRevision(region, service, image) {
   return registerTaskDefinitionRevisionWithOverrides(region, service, image)
 }
 
-function secretEntries(secretArn, names) {
-  return names.map((name) => ({
-    name,
-    valueFrom: `${secretArn}:${name}::`,
-  }))
-}
-
-function resolveSecretArn(region, secretName) {
-  return awsText(region, [
-    'secretsmanager',
-    'describe-secret',
-    '--secret-id',
-    secretName,
-    '--query',
-    'ARN',
-    '--output',
-    'text',
-  ])
-}
-
-export function buildApiRuntimeOverrides(region) {
-  const secretArn = resolveSecretArn(region, DEFAULT_API_SECRET_NAME)
-
-  return {
-    addSecrets: secretEntries(secretArn, API_PASSWORD_RESET_SECRET_NAMES),
-  }
-}
-
 export function mergeContainerOverrides(...overrides) {
   return overrides.reduce(
     (merged, override) => {
@@ -365,75 +309,6 @@ export function mergeContainerOverrides(...overrides) {
     },
     {},
   )
-}
-
-export function buildOrchestratorJudgeBackendOverrides(region) {
-  const secretArn = resolveSecretArn(region, DEFAULT_ORCHESTRATOR_SECRET_NAME)
-
-  const backend = readArg(
-    '--judge-backend',
-    process.env.ECS_JUDGE_BACKEND ?? process.env.JUDGE_BACKEND ?? 'fast-runner',
-  )
-
-  if (backend === 'fast-runner') {
-    return {
-      removeSecrets: ORCHESTRATOR_FAST_RUNNER_ENV_NAMES,
-      environment: [
-        { name: 'JUDGE_BACKEND', value: 'fast-runner' },
-        {
-          name: 'FAST_RUNNER_URL',
-          value:
-            readArg('--fast-runner-url', process.env.FAST_RUNNER_URL) ??
-            'http://fastrunner:4020',
-        },
-        {
-          name: 'FAST_RUNNER_URLS',
-          value:
-            readArg('--fast-runner-urls', process.env.FAST_RUNNER_URLS) ??
-            readArg('--fast-runner-url', process.env.FAST_RUNNER_URL) ??
-            'http://fastrunner:4020',
-        },
-        {
-          name: 'FAST_RUNNER_SHADOW_MODE',
-          value:
-            readArg('--fast-runner-shadow-mode', process.env.FAST_RUNNER_SHADOW_MODE) ??
-            'false',
-        },
-        {
-          name: 'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
-          value:
-            readArg(
-              '--fast-runner-default-checker-policy',
-              process.env.FAST_RUNNER_DEFAULT_CHECKER_POLICY,
-            ) ?? 'loj-default-v1',
-        },
-        {
-          name: 'FAST_RUNNER_REQUEST_TIMEOUT_MS',
-          value:
-            readArg(
-              '--fast-runner-request-timeout-ms',
-              process.env.FAST_RUNNER_REQUEST_TIMEOUT_MS,
-            ) ?? '300000',
-        },
-      ],
-    }
-  }
-
-  if (backend === 'domjudge') {
-    return {
-      removeSecrets: ORCHESTRATOR_FAST_RUNNER_ENV_NAMES,
-      addSecrets: secretEntries(secretArn, ORCHESTRATOR_DOMJUDGE_SECRET_NAMES),
-    }
-  }
-
-  if (backend === 'judge0') {
-    return {
-      removeSecrets: ORCHESTRATOR_FAST_RUNNER_ENV_NAMES,
-      environment: [{ name: 'JUDGE_BACKEND', value: 'judge0' }],
-    }
-  }
-
-  throw new Error(`Unsupported judge backend: ${backend}`)
 }
 
 function applyContainerOverrides(container, overrides = {}) {
@@ -1321,7 +1196,7 @@ export function buildApiClientServiceConnectConfiguration(namespace) {
   }
 }
 
-export function buildOrchestratorGreenServiceConnectConfiguration(namespace) {
+function buildOrchestratorServiceConnectConfiguration(namespace, alias) {
   const config = SERVICE_CONFIG.orchestrator.serviceConnect
 
   return {
@@ -1330,16 +1205,35 @@ export function buildOrchestratorGreenServiceConnectConfiguration(namespace) {
     services: [
       {
         portName: config.portName,
-        discoveryName: config.discoveryName,
+        discoveryName: alias,
         clientAliases: [
           {
             port: config.port,
-            dnsName: config.clientAliasDnsName,
+            dnsName: alias,
           },
         ],
       },
     ],
   }
+}
+
+export function buildOrchestratorPreviewServiceConnectConfiguration(
+  namespace,
+  slot,
+) {
+  const alias = SERVICE_CONFIG.orchestrator.serviceConnect.previewAliases[slot]
+  if (!alias) {
+    throw new Error(`Unknown orchestrator slot for Service Connect: ${slot}`)
+  }
+
+  return buildOrchestratorServiceConnectConfiguration(namespace, alias)
+}
+
+export function buildOrchestratorStableServiceConnectConfiguration(namespace) {
+  return buildOrchestratorServiceConnectConfiguration(
+    namespace,
+    SERVICE_CONFIG.orchestrator.serviceConnect.stableAlias,
+  )
 }
 
 export function scaleService(region, cluster, serviceName, desiredCount) {
@@ -1355,6 +1249,107 @@ export function scaleService(region, cluster, serviceName, desiredCount) {
     '--desired-count',
     String(desiredCount),
   ])
+}
+
+export function updateServiceConnectConfiguration(
+  region,
+  cluster,
+  serviceName,
+  serviceConnectConfiguration,
+) {
+  run(resolveAwsCli(), [
+    '--region',
+    region,
+    'ecs',
+    'update-service',
+    '--cluster',
+    cluster,
+    '--service',
+    serviceName,
+    '--service-connect-configuration',
+    JSON.stringify(serviceConnectConfiguration),
+  ])
+}
+
+function getPrimaryDeployment(service) {
+  return (
+    service?.deployments?.find((deployment) => deployment.status === 'PRIMARY') ??
+    service?.deployments?.[0] ??
+    null
+  )
+}
+
+function getServiceConnectAliases(service) {
+  const deployment = getPrimaryDeployment(service)
+  return (deployment?.serviceConnectConfiguration?.services ?? []).flatMap(
+    (item) => [
+      item.discoveryName,
+      ...(item.clientAliases ?? []).map((alias) => alias.dnsName),
+    ],
+  )
+}
+
+function serviceHasServiceConnectAlias(service, alias) {
+  return getServiceConnectAliases(service).includes(alias)
+}
+
+export function promoteOrchestratorServiceConnect(
+  region,
+  cluster,
+  context,
+  namespace,
+) {
+  const stableAlias = SERVICE_CONFIG.orchestrator.serviceConnect.stableAlias
+  console.log(
+    `Switching orchestrator Service Connect alias ${stableAlias} -> ${context.inactive.serviceName}.`,
+  )
+  try {
+    updateServiceConnectConfiguration(
+      region,
+      cluster,
+      context.inactive.serviceName,
+      buildOrchestratorStableServiceConnectConfiguration(namespace),
+    )
+    return
+  } catch (error) {
+    console.warn(
+      `Direct Service Connect alias promotion failed. Retrying after demoting ${context.active.serviceName} from ${stableAlias}.`,
+    )
+    demoteOrchestratorServiceConnect(
+      region,
+      cluster,
+      context.active.serviceName,
+      context.active.slot,
+      namespace,
+    )
+    waitForService(region, cluster, context.active.serviceName)
+    updateServiceConnectConfiguration(
+      region,
+      cluster,
+      context.inactive.serviceName,
+      buildOrchestratorStableServiceConnectConfiguration(namespace),
+    )
+  }
+}
+
+export function demoteOrchestratorServiceConnect(
+  region,
+  cluster,
+  serviceName,
+  slot,
+  namespace,
+) {
+  const previewAlias =
+    SERVICE_CONFIG.orchestrator.serviceConnect.previewAliases[slot]
+  console.log(
+    `Moving orchestrator slot ${slot} (${serviceName}) to preview alias ${previewAlias}.`,
+  )
+  updateServiceConnectConfiguration(
+    region,
+    cluster,
+    serviceName,
+    buildOrchestratorPreviewServiceConnectConfiguration(namespace, slot),
+  )
 }
 
 export function resolveSlotContext(region, cluster, service, albContext) {
@@ -1394,43 +1389,50 @@ export function resolveSlotContext(region, cluster, service, albContext) {
   }
 }
 
-export function resolveOrchestratorSlotContext(region, cluster, apiContext) {
+export function resolveOrchestratorSlotContext(region, cluster) {
   const blueServiceName = resolveBlueServiceName(region, cluster, 'orchestrator')
   const greenServiceName = resolveGreenServiceName('orchestrator')
-  const activeApiTaskDefinition = getActiveTaskDefinition(
-    region,
-    cluster,
-    apiContext.active.serviceName,
+  const blueService = describeService(region, cluster, blueServiceName)
+  const greenService = describeService(region, cluster, greenServiceName)
+  const stableAlias = SERVICE_CONFIG.orchestrator.serviceConnect.stableAlias
+  const blueHasStableAlias = serviceHasServiceConnectAlias(
+    blueService,
+    stableAlias,
   )
-  const described = awsJson(region, [
-    'ecs',
-    'describe-task-definition',
-    '--task-definition',
-    activeApiTaskDefinition,
-  ])
-  const apiContainer = described.taskDefinition?.containerDefinitions?.find(
-    (item) => item.name === SERVICE_CONFIG.api.container,
+  const greenHasStableAlias = serviceHasServiceConnectAlias(
+    greenService,
+    stableAlias,
   )
-  const activeOrchestratorBaseUrl =
-    apiContainer?.environment?.find(
-      (item) => item.name === 'ORCHESTRATOR_BASE_URL',
-    )?.value ?? null
-  const activeSlot =
-    activeOrchestratorBaseUrl ===
-    `http://${SERVICE_CONFIG.orchestrator.slotHostNames.green}:4010`
-      ? ACTIVE_SLOT.green
-      : ACTIVE_SLOT.blue
+  const blueRunning = Number(blueService?.runningCount ?? 0)
+  const greenRunning = Number(greenService?.runningCount ?? 0)
+  const blueDesired = Number(blueService?.desiredCount ?? 0)
+  const greenDesired = Number(greenService?.desiredCount ?? 0)
+
+  let activeSlot = ACTIVE_SLOT.blue
+  if (greenHasStableAlias && (greenRunning > 0 || greenDesired > 0)) {
+    activeSlot = ACTIVE_SLOT.green
+  } else if (blueHasStableAlias && (blueRunning > 0 || blueDesired > 0)) {
+    activeSlot = ACTIVE_SLOT.blue
+  } else if (greenRunning > blueRunning || greenDesired > blueDesired) {
+    activeSlot = ACTIVE_SLOT.green
+  }
 
   const slotByName = {
     blue: {
       slot: ACTIVE_SLOT.blue,
       serviceName: blueServiceName,
-      hostName: SERVICE_CONFIG.orchestrator.slotHostNames.blue,
+      hostName:
+        activeSlot === ACTIVE_SLOT.blue
+          ? stableAlias
+          : SERVICE_CONFIG.orchestrator.slotHostNames.blue,
     },
     green: {
       slot: ACTIVE_SLOT.green,
       serviceName: greenServiceName,
-      hostName: SERVICE_CONFIG.orchestrator.slotHostNames.green,
+      hostName:
+        activeSlot === ACTIVE_SLOT.green
+          ? stableAlias
+          : SERVICE_CONFIG.orchestrator.slotHostNames.green,
     },
   }
 

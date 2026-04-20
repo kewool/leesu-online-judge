@@ -12,7 +12,6 @@ const DEFAULT_SERVICE_CONNECT_NAMESPACE =
   process.env.ECS_SERVICE_CONNECT_NAMESPACE ?? 'loj-internal'
 const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
-const API_SECRET_NAME = process.env.API_SECRET_NAME ?? 'loj-prod-api-env'
 const DOMJUDGE_SECRET_NAME = process.env.DOMJUDGE_SECRET_NAME ?? 'loj-prod-domjudge-env'
 const DOMJUDGE_SERVER_BASE_URL =
   process.env.DOMJUDGE_SERVER_BASE_URL ?? 'http://domjudge-server/'
@@ -24,23 +23,6 @@ const DEFAULT_FASTRUNNER_MAX_PARALLEL_JOBS = '4'
 const DEFAULT_FASTRUNNER_MAX_QUEUE_SIZE = '64'
 const DEFAULT_FASTRUNNER_CACHE_MAX_MB = '8192'
 const DEFAULT_FASTRUNNER_CPU_AFFINITY = '0,1,2,3'
-const ORCHESTRATOR_FAST_RUNNER_ENV_NAMES = [
-  'JUDGE_BACKEND',
-  'FAST_RUNNER_URL',
-  'FAST_RUNNER_URLS',
-  'FAST_RUNNER_SHADOW_MODE',
-  'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
-  'FAST_RUNNER_REQUEST_TIMEOUT_MS',
-]
-const API_PASSWORD_RESET_SECRET_NAMES = [
-  'SMTP_HOST',
-  'SMTP_PORT',
-  'SMTP_SECURE',
-  'SMTP_USER',
-  'SMTP_PASSWORD',
-  'MAIL_FROM',
-  'PASSWORD_RESET_TOKEN_TTL_MINUTES',
-]
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
 const DEPLOY_ORDER = [
   'orchestrator',
@@ -701,129 +683,14 @@ function fastrunnerTaskDefinitionInput(region, image) {
   }
 }
 
-function applyEnvironmentOverrides(container, environment, removeSecrets = []) {
-  const blockedSecrets = new Set(removeSecrets)
-  const mergedEnv = new Map((container.environment ?? []).map((item) => [item.name, item.value]))
-
-  for (const item of environment) {
-    mergedEnv.set(item.name, item.value)
-  }
-
-  return {
-    ...container,
-    environment: Array.from(mergedEnv.entries()).map(([name, value]) => ({
-      name,
-      value,
-    })),
-    secrets: (container.secrets ?? []).filter((secret) => !blockedSecrets.has(secret.name)),
-  }
-}
-
-function applySecretOverrides(container, secrets) {
-  const secretNames = new Set(secrets.map((secret) => secret.name))
-  const mergedSecrets = new Map(
-    (container.secrets ?? [])
-      .filter((secret) => !secretNames.has(secret.name))
-      .map((secret) => [secret.name, secret]),
-  )
-
-  for (const secret of secrets) {
-    mergedSecrets.set(secret.name, secret)
-  }
-
-  return {
-    ...container,
-    secrets: Array.from(mergedSecrets.values()),
-    environment: (container.environment ?? []).filter((item) => !secretNames.has(item.name)),
-  }
-}
-
-function applyOrchestratorBackendOverrides(container) {
-  const backend = readArg(
-    '--judge-backend',
-    process.env.ECS_JUDGE_BACKEND ?? process.env.JUDGE_BACKEND ?? 'fast-runner',
-  )
-
-  if (backend === 'fast-runner') {
-    return applyEnvironmentOverrides(
-      container,
-      [
-        { name: 'JUDGE_BACKEND', value: 'fast-runner' },
-        {
-          name: 'FAST_RUNNER_URL',
-          value:
-            readArg('--fast-runner-url', process.env.FAST_RUNNER_URL) ??
-            'http://fastrunner:4020',
-        },
-        {
-          name: 'FAST_RUNNER_URLS',
-          value:
-            readArg('--fast-runner-urls', process.env.FAST_RUNNER_URLS) ??
-            readArg('--fast-runner-url', process.env.FAST_RUNNER_URL) ??
-            'http://fastrunner:4020',
-        },
-        {
-          name: 'FAST_RUNNER_SHADOW_MODE',
-          value:
-            readArg('--fast-runner-shadow-mode', process.env.FAST_RUNNER_SHADOW_MODE) ??
-            'false',
-        },
-        {
-          name: 'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
-          value:
-            readArg(
-              '--fast-runner-default-checker-policy',
-              process.env.FAST_RUNNER_DEFAULT_CHECKER_POLICY,
-            ) ?? 'loj-default-v1',
-        },
-        {
-          name: 'FAST_RUNNER_REQUEST_TIMEOUT_MS',
-          value:
-            readArg(
-              '--fast-runner-request-timeout-ms',
-              process.env.FAST_RUNNER_REQUEST_TIMEOUT_MS,
-            ) ?? '300000',
-        },
-      ],
-      ORCHESTRATOR_FAST_RUNNER_ENV_NAMES,
-    )
-  }
-
-  if (backend === 'judge0' || backend === 'domjudge') {
-    return applyEnvironmentOverrides(
-      container,
-      [{ name: 'JUDGE_BACKEND', value: backend }],
-      ORCHESTRATOR_FAST_RUNNER_ENV_NAMES,
-    )
-  }
-
-  throw new Error(`Unsupported judge backend: ${backend}`)
-}
-
 function applyServiceTaskOverrides(region, service, input, image) {
-  if (service === 'api') {
-    const secretArn = resolveSecretArn(region, API_SECRET_NAME)
+  if (service === 'api' || service === 'orchestrator') {
     input.containerDefinitions = input.containerDefinitions.map((container) =>
       container.name === SERVICE_CONFIG[service].container
-        ? applySecretOverrides(
-            {
-              ...container,
-              image,
-            },
-            secretEntries(secretArn, API_PASSWORD_RESET_SECRET_NAMES),
-          )
-        : container,
-    )
-    return input
-  }
-
-  if (service === 'orchestrator') {
-    input.containerDefinitions = input.containerDefinitions.map((container) =>
-      container.name === SERVICE_CONFIG[service].container
-        ? applyOrchestratorBackendOverrides({
+        ? {
             ...container,
             image,
-          })
+          }
         : container,
     )
     return input
@@ -1345,9 +1212,6 @@ Options:
   --domjudge-judgehost-daemons Number of judgedaemons in one judgehost task (default: 4)
   --domjudge-judgehost-cpu Task CPU units for domjudge-judgehost (default: daemons * 1024)
   --domjudge-judgehost-memory Task memory MiB for domjudge-judgehost (default: 7168)
-  --judge-backend       Backend injected into orchestrator task env (default: fast-runner)
-  --fast-runner-url     FastRunner URL injected when --judge-backend fast-runner (default: http://fastrunner:4020)
-  --fast-runner-urls    Comma-separated FastRunner URLs for orchestrator-side distribution
   --fastrunner-cpu      Task CPU units for fastrunner (default: 4096)
   --fastrunner-memory   Task memory MiB for fastrunner (default: 7168)
   --fastrunner-max-parallel-jobs Max parallel jobs inside one fastrunner task (default: 4)

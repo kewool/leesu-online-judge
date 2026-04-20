@@ -3,6 +3,7 @@ import {
   getRepoRoot,
   hasFlag,
   printBlueGreenPlan,
+  promoteOrchestratorServiceConnect,
   resolveConfig,
   resolveOrchestratorSlotContext,
   resolveSlotContext,
@@ -27,7 +28,8 @@ Usage:
 }
 
 const config = resolveConfig()
-const { region, cluster, albName, apiHost, shouldWait } = config
+const { region, cluster, albName, apiHost, serviceConnectNamespace, shouldWait } =
+  config
 const explicitlyRequestedServices = new Set(config.services)
 const services = [...config.services]
 if (explicitlyRequestedServices.has('orchestrator') && !services.includes('api')) {
@@ -47,7 +49,6 @@ if (services.includes('orchestrator')) {
   serviceContexts.orchestrator = resolveOrchestratorSlotContext(
     region,
     cluster,
-    serviceContexts.api,
   )
 }
 
@@ -65,6 +66,17 @@ if (services.includes('orchestrator')) {
     `Preparing orchestrator rollback: ${context.active.serviceName} -> ${context.inactive.serviceName}`,
   )
   scaleService(region, cluster, context.inactive.serviceName, currentDesiredCount)
+
+  if (shouldWait) {
+    waitForService(region, cluster, context.inactive.serviceName)
+  }
+
+  promoteOrchestratorServiceConnect(
+    region,
+    cluster,
+    context,
+    serviceConnectNamespace,
+  )
 
   if (shouldWait) {
     waitForService(region, cluster, context.inactive.serviceName)

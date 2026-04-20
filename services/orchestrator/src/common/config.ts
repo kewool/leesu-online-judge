@@ -72,6 +72,7 @@ const envSchema = z
       .min(1)
       .default('loj-default-v1'),
     FAST_RUNNER_REQUEST_TIMEOUT_MS: z.coerce.number().default(300000),
+    JUDGE_WORKER_CONCURRENCY: z.coerce.number().int().positive().default(4),
     DEFAULT_TIME_LIMIT_MS: z.coerce.number().default(2000),
     DEFAULT_MEMORY_LIMIT_KB: z.coerce.number().default(262144),
     SUBMISSION_POLL_INTERVAL_MS: z.coerce.number().default(500),
@@ -217,6 +218,9 @@ export const orchestratorConfig = {
     shadowMode: parsed.FAST_RUNNER_SHADOW_MODE,
     defaultCheckerPolicy: parsed.FAST_RUNNER_DEFAULT_CHECKER_POLICY,
     requestTimeoutMs: parsed.FAST_RUNNER_REQUEST_TIMEOUT_MS,
+  },
+  judgeWorker: {
+    concurrency: parsed.JUDGE_WORKER_CONCURRENCY,
   },
   defaults: {
     timeLimitMs: parsed.DEFAULT_TIME_LIMIT_MS,

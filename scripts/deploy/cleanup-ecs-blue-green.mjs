@@ -1,4 +1,5 @@
 import {
+  demoteOrchestratorServiceConnect,
   ensureAlbContext,
   getRepoRoot,
   hasFlag,
@@ -22,7 +23,7 @@ Usage:
 }
 
 const config = resolveConfig()
-const { region, cluster, albName, apiHost } = config
+const { region, cluster, albName, apiHost, serviceConnectNamespace } = config
 const explicitlyRequestedServices = new Set(config.services)
 const services = [...config.services]
 if (explicitlyRequestedServices.has('orchestrator') && !services.includes('api')) {
@@ -52,12 +53,18 @@ if (services.includes('orchestrator')) {
   const orchestratorContext = resolveOrchestratorSlotContext(
     region,
     cluster,
-    apiContext,
   )
   console.log(
     `Stopping inactive orchestrator slot ${orchestratorContext.inactive.slot} (${orchestratorContext.inactive.serviceName}).`,
   )
   scaleService(region, cluster, orchestratorContext.inactive.serviceName, 0)
+  demoteOrchestratorServiceConnect(
+    region,
+    cluster,
+    orchestratorContext.inactive.serviceName,
+    orchestratorContext.inactive.slot,
+    serviceConnectNamespace,
+  )
 }
 
 console.log('Blue/green cleanup completed.')
