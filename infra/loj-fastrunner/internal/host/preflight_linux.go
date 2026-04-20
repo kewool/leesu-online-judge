@@ -3,8 +3,10 @@
 package host
 
 import (
+	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,6 +25,7 @@ func runPreflightPlatform(cfg config.Config, report PreflightReport) PreflightRe
 	if cfg.SandboxdSocket != "" {
 		checkSandboxdSocket(&report, cfg)
 	} else {
+		checkExecutable(&report, "secure_exec_binary", "/usr/local/bin/loj-secure-exec")
 		checkCgroupV2(&report, cfg)
 		checkCgroupRoot(&report, cfg)
 	}
@@ -34,13 +37,44 @@ func runPreflightPlatform(cfg config.Config, report PreflightReport) PreflightRe
 }
 
 func checkSandboxdSocket(report *PreflightReport, cfg config.Config) {
-	conn, err := net.DialTimeout("unix", cfg.SandboxdSocket, 500*time.Millisecond)
+	dialer := &net.Dialer{Timeout: 500 * time.Millisecond}
+	client := &http.Client{
+		Timeout: 750 * time.Millisecond,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "unix", cfg.SandboxdSocket)
+			},
+			DisableCompression: true,
+		},
+	}
+	response, err := client.Get("http://sandboxd/healthz")
 	if err != nil {
-		report.add("sandboxd_socket", CheckFailed, fmt.Sprintf("cannot connect to %s: %v", cfg.SandboxdSocket, err))
+		report.add("sandboxd_socket", CheckFailed, fmt.Sprintf("cannot query %s health: %v", cfg.SandboxdSocket, err))
 		return
 	}
-	_ = conn.Close()
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		report.add("sandboxd_socket", CheckFailed, fmt.Sprintf("%s returned HTTP %d", cfg.SandboxdSocket, response.StatusCode))
+		return
+	}
 	report.add("sandboxd_socket", CheckOK, cfg.SandboxdSocket)
+}
+
+func checkExecutable(report *PreflightReport, name string, path string) {
+	info, err := os.Stat(path)
+	if err != nil {
+		report.add(name, CheckFailed, fmt.Sprintf("cannot stat %s: %v", path, err))
+		return
+	}
+	if info.IsDir() {
+		report.add(name, CheckFailed, fmt.Sprintf("%s is a directory", path))
+		return
+	}
+	if info.Mode()&0o111 == 0 {
+		report.add(name, CheckFailed, fmt.Sprintf("%s is not executable", path))
+		return
+	}
+	report.add(name, CheckOK, path)
 }
 
 func ensureDirectory(report *PreflightReport, name string, path string) {

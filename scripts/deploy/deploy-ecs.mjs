@@ -694,7 +694,7 @@ function fastrunnerSandboxdDefinition(region, image) {
     volumesFrom: [],
     privileged: true,
     healthCheck: {
-      command: ['CMD-SHELL', 'test -S /run/loj-fastrunner/sandboxd.sock'],
+      command: ['CMD-SHELL', '/usr/local/bin/loj-sandboxd health'],
       interval: 5,
       timeout: 3,
       retries: 10,

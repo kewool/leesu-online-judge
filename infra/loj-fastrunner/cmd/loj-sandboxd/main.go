@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -49,6 +50,8 @@ func main() {
 		serve(cfg)
 	case "preflight":
 		runPreflight(cfg)
+	case "health":
+		runHealth(cfg)
 	case "version":
 		fmt.Println(version)
 	default:
@@ -97,6 +100,31 @@ func runPreflight(cfg config.Config) {
 	if !report.Ready {
 		os.Exit(1)
 	}
+}
+
+func runHealth(cfg config.Config) {
+	response, err := sandboxdHealth(cfg.SandboxdSocket)
+	if err != nil {
+		log.Fatalf("sandboxd health failed: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		log.Fatalf("sandboxd health returned HTTP %d", response.StatusCode)
+	}
+}
+
+func sandboxdHealth(socket string) (*http.Response, error) {
+	dialer := &net.Dialer{Timeout: 500 * time.Millisecond}
+	client := &http.Client{
+		Timeout: 750 * time.Millisecond,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "unix", socket)
+			},
+			DisableCompression: true,
+		},
+	}
+	return client.Get("http://sandboxd/healthz")
 }
 
 func listenUnixSocket(cfg config.Config) (net.Listener, error) {
