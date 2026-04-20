@@ -198,6 +198,7 @@ func wrapWithPrlimit(spec ExecSpec) []string {
 		"--uid=" + strconv.FormatUint(uint64(spec.UID), 10),
 		"--gid=" + strconv.FormatUint(uint64(spec.GID), 10),
 		"--work-dir=" + spec.Dir,
+		"--seccomp-policy=" + seccompPolicy(spec),
 		"--",
 		"prlimit",
 		"--fsize=" + strconv.FormatInt(fileSizeLimitBytes, 10),
@@ -206,6 +207,16 @@ func wrapWithPrlimit(spec ExecSpec) []string {
 		"--",
 	}
 	return append(args, spec.Command...)
+}
+
+func seccompPolicy(spec ExecSpec) string {
+	if spec.SeccompPolicy != "" {
+		return spec.SeccompPolicy
+	}
+	if spec.SeccompEnabled {
+		return "runtime"
+	}
+	return "none"
 }
 
 func waitWithLimits(ctx context.Context, waitDone <-chan error, wallTimeout <-chan time.Time, resourceTicks <-chan time.Time, cg *linuxCgroup, cpuLimitMs int64, memoryLimitKb int, kill func(), result *ExecResult) error {

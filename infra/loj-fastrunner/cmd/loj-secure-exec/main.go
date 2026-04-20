@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -38,7 +39,25 @@ const (
 	seccompDataArchOffset = 4
 )
 
-var deniedSyscalls = []uint32{
+var networkDeniedSyscalls = []uint32{
+	41, // socket
+	42, // connect
+	43, // accept
+	44, // sendto
+	45, // recvfrom
+	46, // sendmsg
+	47, // recvmsg
+	48, // shutdown
+	49, // bind
+	50, // listen
+	51, // getsockname
+	52, // getpeername
+	53, // socketpair
+	54, // setsockopt
+	55, // getsockopt
+}
+
+var baseDeniedSyscalls = []uint32{
 	101, // ptrace
 	103, // syslog
 	155, // pivot_root
@@ -87,6 +106,7 @@ type options struct {
 	uid     uint32
 	gid     uint32
 	workDir string
+	policy  string
 	command []string
 }
 
@@ -109,7 +129,7 @@ func main() {
 		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
 		os.Exit(127)
 	}
-	if err := hardenProcess(); err != nil {
+	if err := hardenProcess(opts.policy); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
 		os.Exit(127)
 	}
@@ -178,6 +198,15 @@ func parseOptions(args []string) (options, error) {
 		case strings.HasPrefix(arg, "--work-dir="):
 			opts.workDir = strings.TrimPrefix(arg, "--work-dir=")
 			args = args[1:]
+		case arg == "--seccomp-policy":
+			if len(args) < 2 {
+				return options{}, fmt.Errorf("--seccomp-policy requires a value")
+			}
+			opts.policy = args[1]
+			args = args[2:]
+		case strings.HasPrefix(arg, "--seccomp-policy="):
+			opts.policy = strings.TrimPrefix(arg, "--seccomp-policy=")
+			args = args[1:]
 		default:
 			return options{}, fmt.Errorf("unknown option %s", arg)
 		}
@@ -187,6 +216,14 @@ func parseOptions(args []string) (options, error) {
 	}
 	if strings.TrimSpace(opts.workDir) == "" {
 		return options{}, fmt.Errorf("--work-dir is required")
+	}
+	if opts.policy == "" {
+		opts.policy = "runtime"
+	}
+	switch opts.policy {
+	case "none", "compile", "runtime":
+	default:
+		return options{}, fmt.Errorf("unsupported --seccomp-policy %q", opts.policy)
 	}
 	return opts, nil
 }
@@ -203,7 +240,11 @@ func prepareSandbox(opts options) error {
 	if os.Geteuid() != 0 {
 		return fmt.Errorf("sandbox setup must start as root")
 	}
-	if _, err := os.Stat(opts.workDir); err != nil {
+	workDir, err := filepath.Abs(opts.workDir)
+	if err != nil {
+		return fmt.Errorf("resolve work dir: %w", err)
+	}
+	if _, err := os.Stat(workDir); err != nil {
 		return fmt.Errorf("stat work dir: %w", err)
 	}
 	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetDumpable, 0, 0, 0, 0, 0); errno != 0 {
@@ -212,14 +253,77 @@ func prepareSandbox(opts options) error {
 	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
 		return fmt.Errorf("make mounts private: %w", err)
 	}
+	if err := bindMount(workDir, workDir); err != nil {
+		return err
+	}
+	if err := remountRootReadOnly(); err != nil {
+		return err
+	}
+	if err := remountWorkDirWritable(workDir); err != nil {
+		return err
+	}
+	if err := mountTmpfs("/tmp", "mode=1777,size=64m"); err != nil {
+		return err
+	}
+	if err := mountTmpfs("/dev/shm", "mode=1777,size=64m"); err != nil {
+		return err
+	}
 	if err := mountProc(); err != nil {
 		return err
 	}
 	if err := hidePath("/sys/fs/cgroup"); err != nil {
 		return err
 	}
-	if err := os.Chdir(opts.workDir); err != nil {
+	if err := hidePath("/var/lib/loj/testcase-cache"); err != nil {
+		return err
+	}
+	if err := hidePath("/run/secrets"); err != nil {
+		return err
+	}
+	if err := hidePath("/var/run/secrets"); err != nil {
+		return err
+	}
+	if err := os.Chdir(workDir); err != nil {
 		return fmt.Errorf("chdir work dir: %w", err)
+	}
+	return nil
+}
+
+func bindMount(source string, target string) error {
+	if err := syscall.Mount(source, target, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
+		return fmt.Errorf("bind mount %s on %s: %w", source, target, err)
+	}
+	return nil
+}
+
+func remountRootReadOnly() error {
+	if err := syscall.Mount("/", "/", "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
+		return fmt.Errorf("bind root before remount: %w", err)
+	}
+	flags := uintptr(syscall.MS_BIND | syscall.MS_REC | syscall.MS_REMOUNT | syscall.MS_RDONLY)
+	if err := syscall.Mount("", "/", "", flags, ""); err != nil {
+		return fmt.Errorf("remount root read-only: %w", err)
+	}
+	return nil
+}
+
+func remountWorkDirWritable(path string) error {
+	flags := uintptr(syscall.MS_BIND | syscall.MS_REMOUNT | syscall.MS_NOSUID | syscall.MS_NODEV)
+	if err := syscall.Mount("", path, "", flags, ""); err != nil {
+		return fmt.Errorf("remount work dir writable: %w", err)
+	}
+	return nil
+}
+
+func mountTmpfs(path string, options string) error {
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	if err := syscall.Mount("tmpfs", path, "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV, options); err != nil {
+		return fmt.Errorf("mount tmpfs on %s: %w", path, err)
 	}
 	return nil
 }
@@ -266,22 +370,26 @@ func dropPrivileges(uid uint32, gid uint32) error {
 	return nil
 }
 
-func hardenProcess() error {
+func hardenProcess(policy string) error {
 	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetDumpable, 0, 0, 0, 0, 0); errno != 0 {
 		return fmt.Errorf("set dumpable=0: %w", errno)
 	}
 	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); errno != 0 {
 		return fmt.Errorf("set no_new_privs: %w", errno)
 	}
-	if os.Getenv("LOJ_SECURE_EXEC_SECCOMP") == "0" {
+	if os.Getenv("LOJ_SECURE_EXEC_SECCOMP") == "0" || policy == "none" {
 		return nil
 	}
-	return installSeccompFilter()
+	return installSeccompFilter(policy)
 }
 
-func installSeccompFilter() error {
+func installSeccompFilter(policy string) error {
 	if runtime.GOARCH != "amd64" {
 		return fmt.Errorf("seccomp filter currently supports linux/amd64 only, got %s", runtime.GOARCH)
+	}
+	deniedSyscalls := append([]uint32(nil), baseDeniedSyscalls...)
+	if policy == "runtime" {
+		deniedSyscalls = append(deniedSyscalls, networkDeniedSyscalls...)
 	}
 	filters := []syscall.SockFilter{
 		stmt(bpfLd|bpfW|bpfAbs, seccompDataArchOffset),

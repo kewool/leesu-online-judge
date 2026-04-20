@@ -11,7 +11,9 @@ Current state:
 - default checker implementation
 - production preflight checks for Linux/cgroup v2/tmpfs/cpuset assumptions
 - cgroup-backed execution engine for all currently supported submission languages
-- per-execution `no_new_privs` and runtime seccomp blacklist wrapper for dangerous kernel syscalls
+- per-execution UID/GID slots, PID/network/mount namespaces, `no_new_privs`, and seccomp policy split for compile/runtime execution
+- read-only root filesystem remount with writable per-execution workdir plus private `/tmp` and `/dev/shm`
+- hidden testcase cache, cgroup filesystem, and common secret mount paths inside submitted-code namespaces
 - fail-closed job endpoint unless `FAST_RUNNER_EXECUTION_ENABLED=true` and preflight passes
 - async job API with in-memory queue and per-case progress snapshots
 - bounded testcase cache with age/LRU cleanup for cached input/output blobs
@@ -26,6 +28,7 @@ Load test:
 
 ```sh
 node scripts/smoke-fastrunner-verdicts.mjs
+node scripts/smoke-fastrunner-languages.mjs
 node scripts/loadtest-fastrunner.mjs --jobs=64 --concurrency=16 --cases=50 --language=cpp17
 node scripts/loadtest-fastrunner.mjs --jobs=24 --concurrency=8 --cases=50 --language=python3
 ```
@@ -36,7 +39,8 @@ Production execution requires a Linux host with delegated cgroup v2.
 Per-run cgroups set `memory.max`, disable cgroup swap through `memory.swap.max=0` when the kernel exposes it, and sample `memory.current` during execution so environments without `memory.peak` still report and enforce memory use.
 When `FAST_RUNNER_CPU_AFFINITY` is set, per-run cgroups also receive `cpuset.cpus` so submissions cannot escape the configured judge CPU set.
 Set `FAST_RUNNER_AUTH_TOKEN` on the runner and orchestrator to require `X-Fast-Runner-Token` for `/v1/*` execution and capacity endpoints. `GET /healthz` and `GET /readyz` remain unauthenticated for load balancer health checks.
-The seccomp wrapper is currently linux/amd64-only and uses a runtime denylist for privileged or namespace-modifying syscalls; compile steps keep `no_new_privs` but do not use the denylist because some compilers require broader runtime support. It is not a full syscall allowlist.
+The seccomp wrapper is currently linux/amd64-only. Compile steps use the privileged-syscall denylist, while runtime steps additionally deny network socket syscalls. It is still not a full syscall allowlist, so keep the runner on isolated EC2 capacity and do not colocate unrelated workloads.
+The local and ECS task definitions avoid `privileged=true`; they grant only the capabilities required for per-execution mount namespace setup, UID/GID switching, cgroup control, and process cleanup.
 
 On Docker Desktop with WSL2, `docker info` must report `CgroupVersion=2`.
 The local WSL config used for this is:

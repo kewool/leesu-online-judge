@@ -168,8 +168,21 @@ services:
       context: infra/loj-fastrunner
     image: local/loj/fastrunner:dev
     restart: unless-stopped
-    privileged: true
+    privileged: false
     cgroup: host
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
+      - SETGID
+      - SETUID
+      - SYS_ADMIN
+    security_opt:
+      - seccomp=unconfined
+      - apparmor=unconfined
     environment:
       FAST_RUNNER_LISTEN_ADDR: ":4020"
       FAST_RUNNER_EXECUTION_ENABLED: "true"

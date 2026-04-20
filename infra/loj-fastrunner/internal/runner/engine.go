@@ -113,7 +113,8 @@ func (engine *Engine) ExecuteWithSandbox(ctx context.Context, request JobRequest
 		MemoryLimitKb:  profile.CompileMemoryLimitKb,
 		OutputLimitKb:  profile.CompileOutputLimitKb,
 		ProcessLimit:   profile.CompileProcessLimit,
-		SeccompEnabled: false,
+		SeccompEnabled: true,
+		SeccompPolicy:  "compile",
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
@@ -253,6 +254,7 @@ func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, 
 		OutputLimitKb:  outputLimitKb,
 		ProcessLimit:   profile.RunProcessLimit,
 		SeccompEnabled: true,
+		SeccompPolicy:  "runtime",
 	})
 	if err != nil {
 		if errors.Is(err, context.Canceled) {

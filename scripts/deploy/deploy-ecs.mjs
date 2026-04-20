@@ -619,9 +619,13 @@ function fastrunnerDefinition(region, image) {
       },
     ],
     volumesFrom: [],
-    privileged: true,
-    dockerSecurityOptions: ['label:disable'],
+    privileged: false,
+    dockerSecurityOptions: ['label:disable', 'seccomp=unconfined'],
     linuxParameters: {
+      capabilities: {
+        drop: ['ALL'],
+        add: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'KILL', 'SETGID', 'SETUID', 'SYS_ADMIN'],
+      },
       tmpfs: [
         {
           containerPath: '/run/loj-fastrunner',

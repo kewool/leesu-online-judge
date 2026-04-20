@@ -16,6 +16,7 @@ func TestParseOptionsAcceptsIdentityAndCommand(t *testing.T) {
 		"--gid",
 		"50002",
 		"--work-dir=/tmp/job",
+		"--seccomp-policy=compile",
 		"--",
 		"echo",
 		"ok",
@@ -29,7 +30,24 @@ func TestParseOptionsAcceptsIdentityAndCommand(t *testing.T) {
 	if opts.workDir != "/tmp/job" {
 		t.Fatalf("unexpected workDir %q", opts.workDir)
 	}
+	if opts.policy != "compile" {
+		t.Fatalf("unexpected seccomp policy %q", opts.policy)
+	}
 	if len(opts.command) != 2 || opts.command[0] != "echo" || opts.command[1] != "ok" {
 		t.Fatalf("unexpected command %#v", opts.command)
+	}
+}
+
+func TestParseOptionsRejectsUnknownSeccompPolicy(t *testing.T) {
+	_, err := parseOptions([]string{
+		"--uid=50001",
+		"--gid=50002",
+		"--work-dir=/tmp/job",
+		"--seccomp-policy=wide-open",
+		"--",
+		"true",
+	})
+	if err == nil {
+		t.Fatal("expected invalid seccomp policy to fail")
 	}
 }
