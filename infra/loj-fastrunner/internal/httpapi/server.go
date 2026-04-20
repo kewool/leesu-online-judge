@@ -14,7 +14,6 @@ import (
 type Server struct {
 	cfg     config.Config
 	version string
-	engine  *runner.Engine
 	jobs    *JobManager
 	mux     *http.ServeMux
 }
@@ -27,7 +26,6 @@ func NewServer(cfg config.Config, version string) *Server {
 	server := &Server{
 		cfg:     cfg,
 		version: version,
-		engine:  runner.NewEngine(cfg, version),
 		jobs:    NewJobManager(cfg, version),
 		mux:     http.NewServeMux(),
 	}
@@ -161,7 +159,7 @@ func (server *Server) handleRunJob(w http.ResponseWriter, r *http.Request) {
 	if !server.requireReadyForExecution(w) {
 		return
 	}
-	response, err := server.engine.Execute(r.Context(), request)
+	response, err := server.jobs.RunSync(r.Context(), request)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{
 			"error":  "execution_failed",

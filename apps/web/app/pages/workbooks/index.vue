@@ -253,7 +253,7 @@ async function toggleLike(workbook: any) {
           <div class="ui-card-header">
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0 flex-1">
-                <NuxtLink :to="`/workbooks/${workbook.id}`" class="ui-card-title line-clamp-1 text-lg hover:underline">
+                <NuxtLink :to="`/workbooks/${workbook.id}`" class="ui-card-title line-clamp-2 break-keep text-lg leading-snug hover:underline [overflow-wrap:anywhere] sm:line-clamp-1">
                   {{ workbook.title }}
                 </NuxtLink>
                 <div class="ui-card-description mt-2 line-clamp-2">

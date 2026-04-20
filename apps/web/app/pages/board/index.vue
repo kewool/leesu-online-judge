@@ -128,7 +128,51 @@ const tabs = computed(() => [
         {{ text('게시글이 없습니다.', 'There are no posts.') }}
       </div>
 
-      <div v-else class="overflow-x-auto border border-border">
+      <template v-else>
+        <div class="space-y-3 md:hidden">
+          <NuxtLink
+            v-for="post in posts"
+            :key="post.id"
+            :to="`/board/${post.id}`"
+            class="block border border-border p-4 transition-colors hover:bg-muted/50"
+          >
+            <div class="mb-3 flex items-start justify-between gap-3">
+              <span class="ui-badge ui-badge-secondary text-xs">
+                {{ boardLabels[post.boardType] }}
+              </span>
+              <span class="shrink-0 text-xs text-muted-foreground">{{ formatRelativeDate(post.createdAt) }}</span>
+            </div>
+
+            <div class="break-keep font-medium leading-6 [overflow-wrap:anywhere]">
+              {{ post.title }}
+            </div>
+
+            <div class="mt-2 flex flex-wrap gap-2 text-xs text-muted-foreground">
+              <span>{{ post.board.title }}</span>
+              <span v-if="post.problem" class="break-keep [overflow-wrap:anywhere]">
+                #{{ post.problem.number }} {{ post.problem.title }}
+              </span>
+            </div>
+
+            <div class="mt-4 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+              <span>
+                {{ post.author.displayName }}
+              </span>
+              <div class="flex items-center gap-3">
+                <span class="flex items-center gap-1">
+                  <Eye class="h-3 w-3" />
+                  {{ post.viewCount }}
+                </span>
+                <span class="flex items-center gap-1">
+                  <MessageSquare class="h-3 w-3" />
+                  {{ post.commentCount }}
+                </span>
+              </div>
+            </div>
+          </NuxtLink>
+        </div>
+
+        <div class="hidden overflow-x-auto border border-border md:block">
         <table class="w-full caption-bottom text-sm">
           <thead>
             <tr class="border-b">
@@ -178,7 +222,8 @@ const tabs = computed(() => [
             </tr>
           </tbody>
         </table>
-      </div>
+        </div>
+      </template>
 
       <PaginationControls
         v-model:page="page"

@@ -197,7 +197,62 @@ function refreshCurrent() {
         {{ text('랭킹을 불러오는 중입니다.', 'Loading rankings...') }}
       </div>
 
-      <div v-else class="overflow-x-auto border border-border">
+      <template v-else>
+        <div class="space-y-3 md:hidden">
+          <div v-if="rankings.length === 0" class="border border-border py-8 text-center text-muted-foreground">
+            {{ text('표시할 랭킹이 없습니다.', 'No ranking entries to display.') }}
+          </div>
+
+          <NuxtLink
+            v-for="entry in rankings"
+            :key="entry.handle"
+            :to="`/profile/${entry.handle}`"
+            :class="['block border border-border p-4 transition-colors hover:bg-muted/50', entry.handle === user?.handle ? 'bg-muted/50' : '']"
+          >
+            <div class="mb-3 flex items-center justify-between gap-3">
+              <div class="flex min-w-0 items-center gap-3">
+                <div class="font-mono text-lg font-bold">#{{ entry.rank }}</div>
+                <UserAvatar
+                  :name="entry.displayName"
+                  :avatar-url="entry.avatarUrl"
+                  size-class="h-9 w-9"
+                  text-class="text-xs"
+                />
+                <div class="min-w-0 break-keep font-medium [overflow-wrap:anywhere]">{{ entry.displayName }}</div>
+              </div>
+              <span
+                :class="[
+                  'ui-badge ui-badge-outline',
+                  getTierClass(rankingMode === 'problem' ? entry.userTier : entry.duelTier),
+                ]"
+              >
+                <component :is="rankingMode === 'problem' ? Trophy : Swords" class="mr-1 h-3 w-3" />
+                {{ rankingMode === 'problem' ? entry.userTier : entry.duelTier }}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 text-xs text-muted-foreground">
+              <div>
+                <div>{{ rankingMode === 'problem' ? text('점수', 'Score') : text('레이팅', 'Rating') }}</div>
+                <div class="mt-1 font-mono font-bold text-foreground">
+                  {{ rankingMode === 'problem' ? entry.score : entry.duelRating }}
+                </div>
+              </div>
+              <div>
+                <div>{{ rankingMode === 'problem' ? text('해결', 'Solved') : text('승리', 'Wins') }}</div>
+                <div class="mt-1 font-mono font-medium text-foreground">
+                  {{ rankingMode === 'problem' ? entry.solvedCount : entry.duelWins }}
+                </div>
+              </div>
+              <div v-if="rankingMode === 'duel'">
+                <div>{{ text('패배', 'Losses') }}</div>
+                <div class="mt-1 font-mono font-medium text-foreground">{{ entry.duelLosses }}</div>
+              </div>
+            </div>
+          </NuxtLink>
+        </div>
+
+        <div class="hidden overflow-x-auto border border-border md:block">
         <table class="w-full caption-bottom text-sm">
           <thead>
             <tr class="border-b">
@@ -275,7 +330,8 @@ function refreshCurrent() {
             </tr>
           </tbody>
         </table>
-      </div>
+        </div>
+      </template>
 
       <PaginationControls
         v-model:page="page"

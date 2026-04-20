@@ -524,14 +524,16 @@ async function toggleBookmark() {
       </NuxtLink>
 
       <div class="mb-8">
-        <div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div>
+        <div class="mb-4 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div class="min-w-0">
             <div class="mb-2 flex flex-wrap items-center gap-3">
               <span class="font-mono text-muted-foreground">#{{ problem.number }}</span>
               <span class="ui-badge ui-badge-secondary">{{ getProblemVisibilityLabel(problem.visibility) }}</span>
             </div>
-            <div class="flex flex-wrap items-center gap-3">
-              <h1 class="text-2xl font-bold">{{ problem.title }}</h1>
+            <div class="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
+              <h1 class="min-w-0 break-keep text-2xl font-bold leading-tight [overflow-wrap:anywhere] sm:text-3xl">
+                {{ problem.title }}
+              </h1>
               <span
                 v-if="hasProblemTier(problem.problemTier)"
                 :class="['ui-badge ui-badge-outline shrink-0 self-center', getTierClass(problem.problemTier)]"
@@ -547,11 +549,11 @@ async function toggleBookmark() {
             </div>
           </div>
 
-          <div class="flex flex-col gap-2 sm:flex-row">
+          <div class="grid gap-2 sm:grid-cols-2 lg:flex lg:shrink-0 lg:flex-wrap lg:justify-end">
             <button
               v-if="user"
               type="button"
-              class="ui-button ui-button-outline ui-button-size-default"
+              class="ui-button ui-button-outline ui-button-size-default w-full lg:w-auto"
               :disabled="bookmarkBusy"
               @click="toggleBookmark"
             >
@@ -565,28 +567,28 @@ async function toggleBookmark() {
             <NuxtLink
               v-if="problem.canEdit"
               :to="`/problems/${problem.number}/judge-data`"
-              class="ui-button ui-button-outline ui-button-size-default"
+              class="ui-button ui-button-outline ui-button-size-default w-full lg:w-auto"
             >
               {{ text('채점 데이터', 'Judge data') }}
             </NuxtLink>
             <NuxtLink
               v-if="problem.canEdit"
               :to="`/problems/${problem.number}/edit`"
-              class="ui-button ui-button-outline ui-button-size-default"
+              class="ui-button ui-button-outline ui-button-size-default w-full lg:w-auto"
             >
               {{ text('문제 수정', 'Edit problem') }}
             </NuxtLink>
             <NuxtLink
               v-if="user && canSubmit"
               :to="`/problems/${problem.number}/submit`"
-              class="ui-button ui-button-default ui-button-size-default"
+              class="ui-button ui-button-default ui-button-size-default w-full lg:w-auto"
             >
               {{ submitButtonLabel }}
             </NuxtLink>
             <NuxtLink
               v-else-if="!user && canSubmit"
               :to="loginRedirectPath"
-              class="ui-button ui-button-default ui-button-size-default"
+              class="ui-button ui-button-default ui-button-size-default w-full lg:w-auto"
             >
               {{ text('로그인 후 제출', 'Log in to submit') }}
             </NuxtLink>
@@ -642,8 +644,8 @@ async function toggleBookmark() {
         />
       </div>
 
-      <div class="mb-6 flex flex-wrap gap-2">
-        <div class="ui-tabs-list">
+      <div class="mb-6">
+        <div class="ui-tabs-list w-full sm:w-auto">
           <button
             type="button"
             :class="['ui-tabs-trigger', activeTab === 'description' ? 'ui-tabs-trigger-active' : '']"

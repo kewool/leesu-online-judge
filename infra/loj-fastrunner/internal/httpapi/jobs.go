@@ -32,7 +32,7 @@ const (
 type JobManager struct {
 	mu        sync.Mutex
 	engine    *runner.Engine
-	slots     chan struct{}
+	slots     chan int
 	maxQueue  int
 	retention time.Duration
 	jobs      map[string]*managedJob
@@ -77,10 +77,13 @@ type JobStats struct {
 func NewJobManager(cfg config.Config, version string) *JobManager {
 	manager := &JobManager{
 		engine:    runner.NewEngine(cfg, version),
-		slots:     make(chan struct{}, cfg.MaxParallelJobs),
+		slots:     make(chan int, cfg.MaxParallelJobs),
 		maxQueue:  cfg.MaxQueueSize,
 		retention: time.Duration(cfg.JobRetentionSeconds) * time.Second,
 		jobs:      make(map[string]*managedJob),
+	}
+	for slot := 0; slot < cfg.MaxParallelJobs; slot++ {
+		manager.slots <- slot
 	}
 	go manager.cleanupLoop()
 	return manager
@@ -164,13 +167,14 @@ func (manager *JobManager) Stats() JobStats {
 }
 
 func (manager *JobManager) run(ctx context.Context, jobID string) {
+	var slot int
 	select {
-	case manager.slots <- struct{}{}:
+	case slot = <-manager.slots:
 	case <-ctx.Done():
 		return
 	}
 	defer func() {
-		<-manager.slots
+		manager.slots <- slot
 	}()
 
 	now := time.Now().UTC()
@@ -189,9 +193,14 @@ func (manager *JobManager) run(ctx context.Context, jobID string) {
 	request := job.Request
 	manager.mu.Unlock()
 
-	response, err := manager.engine.ExecuteWithEvents(ctx, request, func(event runner.Event) {
-		manager.recordEvent(jobID, event)
-	})
+	response, err := manager.engine.ExecuteWithSandbox(
+		ctx,
+		request,
+		manager.engine.SandboxIdentity(slot),
+		func(event runner.Event) {
+			manager.recordEvent(jobID, event)
+		},
+	)
 
 	completedAt := time.Now().UTC()
 	manager.mu.Lock()
@@ -212,6 +221,20 @@ func (manager *JobManager) run(ctx context.Context, jobID string) {
 	}
 	job.Status = JobCompleted
 	job.Response = &response
+}
+
+func (manager *JobManager) RunSync(ctx context.Context, request runner.JobRequest) (runner.JobResponse, error) {
+	var slot int
+	select {
+	case slot = <-manager.slots:
+	case <-ctx.Done():
+		return runner.JobResponse{}, ctx.Err()
+	}
+	defer func() {
+		manager.slots <- slot
+	}()
+
+	return manager.engine.ExecuteWithSandbox(ctx, request, manager.engine.SandboxIdentity(slot), nil)
 }
 
 func (manager *JobManager) recordEvent(jobID string, event runner.Event) {

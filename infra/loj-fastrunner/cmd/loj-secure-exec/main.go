@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -38,7 +40,9 @@ const (
 
 var deniedSyscalls = []uint32{
 	101, // ptrace
+	103, // syslog
 	155, // pivot_root
+	163, // acct
 	161, // chroot
 	165, // mount
 	166, // umount2
@@ -55,13 +59,20 @@ var deniedSyscalls = []uint32{
 	250, // keyctl
 	272, // unshare
 	298, // perf_event_open
+	303, // name_to_handle_at
 	304, // open_by_handle_at
 	308, // setns
+	310, // process_vm_readv
+	311, // process_vm_writev
+	312, // kcmp
 	313, // finit_module
 	317, // seccomp
 	320, // kexec_file_load
 	321, // bpf
 	323, // userfaultfd
+	425, // io_uring_setup
+	426, // io_uring_enter
+	427, // io_uring_register
 	428, // open_tree
 	429, // move_mount
 	430, // fsopen
@@ -72,36 +83,187 @@ var deniedSyscalls = []uint32{
 	442, // mount_setattr
 }
 
+type options struct {
+	uid     uint32
+	gid     uint32
+	workDir string
+	command []string
+}
+
 func main() {
-	if len(os.Args) < 2 {
+	opts, err := parseOptions(os.Args[1:])
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
+		os.Exit(127)
+	}
+	if len(opts.command) == 0 {
 		_, _ = fmt.Fprintln(os.Stderr, "usage: loj-secure-exec -- command [args...]")
 		os.Exit(127)
 	}
 
-	args := os.Args[1:]
-	if args[0] == "--" {
-		args = args[1:]
-	}
-	if len(args) == 0 {
-		_, _ = fmt.Fprintln(os.Stderr, "usage: loj-secure-exec -- command [args...]")
+	if err := prepareSandbox(opts); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
 		os.Exit(127)
 	}
-
+	if err := dropPrivileges(opts.uid, opts.gid); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
+		os.Exit(127)
+	}
 	if err := hardenProcess(); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
 		os.Exit(127)
 	}
 
-	binary, err := exec.LookPath(args[0])
+	binary, err := exec.LookPath(opts.command[0])
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: %v\n", err)
 		os.Exit(127)
 	}
 
-	if err := syscall.Exec(binary, args, os.Environ()); err != nil {
+	if err := syscall.Exec(binary, opts.command, os.Environ()); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "loj-secure-exec: exec %s: %v\n", binary, err)
 		os.Exit(127)
 	}
+}
+
+func parseOptions(args []string) (options, error) {
+	opts := options{}
+	for len(args) > 0 {
+		arg := args[0]
+		if arg == "--" {
+			opts.command = args[1:]
+			break
+		}
+		switch {
+		case arg == "--uid":
+			if len(args) < 2 {
+				return options{}, fmt.Errorf("--uid requires a value")
+			}
+			value, err := parseUint32(args[1])
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --uid: %w", err)
+			}
+			opts.uid = value
+			args = args[2:]
+		case strings.HasPrefix(arg, "--uid="):
+			value, err := parseUint32(strings.TrimPrefix(arg, "--uid="))
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --uid: %w", err)
+			}
+			opts.uid = value
+			args = args[1:]
+		case arg == "--gid":
+			if len(args) < 2 {
+				return options{}, fmt.Errorf("--gid requires a value")
+			}
+			value, err := parseUint32(args[1])
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --gid: %w", err)
+			}
+			opts.gid = value
+			args = args[2:]
+		case strings.HasPrefix(arg, "--gid="):
+			value, err := parseUint32(strings.TrimPrefix(arg, "--gid="))
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --gid: %w", err)
+			}
+			opts.gid = value
+			args = args[1:]
+		case arg == "--work-dir":
+			if len(args) < 2 {
+				return options{}, fmt.Errorf("--work-dir requires a value")
+			}
+			opts.workDir = args[1]
+			args = args[2:]
+		case strings.HasPrefix(arg, "--work-dir="):
+			opts.workDir = strings.TrimPrefix(arg, "--work-dir=")
+			args = args[1:]
+		default:
+			return options{}, fmt.Errorf("unknown option %s", arg)
+		}
+	}
+	if opts.uid == 0 || opts.gid == 0 {
+		return options{}, fmt.Errorf("non-zero --uid and --gid are required")
+	}
+	if strings.TrimSpace(opts.workDir) == "" {
+		return options{}, fmt.Errorf("--work-dir is required")
+	}
+	return opts, nil
+}
+
+func parseUint32(value string) (uint32, error) {
+	parsed, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return 0, err
+	}
+	return uint32(parsed), nil
+}
+
+func prepareSandbox(opts options) error {
+	if os.Geteuid() != 0 {
+		return fmt.Errorf("sandbox setup must start as root")
+	}
+	if _, err := os.Stat(opts.workDir); err != nil {
+		return fmt.Errorf("stat work dir: %w", err)
+	}
+	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetDumpable, 0, 0, 0, 0, 0); errno != 0 {
+		return fmt.Errorf("set dumpable=0 before sandbox setup: %w", errno)
+	}
+	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
+		return fmt.Errorf("make mounts private: %w", err)
+	}
+	if err := mountProc(); err != nil {
+		return err
+	}
+	if err := hidePath("/sys/fs/cgroup"); err != nil {
+		return err
+	}
+	if err := os.Chdir(opts.workDir); err != nil {
+		return fmt.Errorf("chdir work dir: %w", err)
+	}
+	return nil
+}
+
+func mountProc() error {
+	if _, err := os.Stat("/proc"); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat /proc: %w", err)
+	}
+	if err := syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "hidepid=2"); err != nil {
+		return fmt.Errorf("mount sandbox /proc: %w", err)
+	}
+	return nil
+}
+
+func hidePath(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	if err := syscall.Mount("tmpfs", path, "tmpfs", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, "mode=0555,size=4k"); err != nil {
+		return fmt.Errorf("hide %s: %w", path, err)
+	}
+	return nil
+}
+
+func dropPrivileges(uid uint32, gid uint32) error {
+	if err := syscall.Setgroups([]int{}); err != nil {
+		return fmt.Errorf("clear supplementary groups: %w", err)
+	}
+	if err := syscall.Setgid(int(gid)); err != nil {
+		return fmt.Errorf("setgid %d: %w", gid, err)
+	}
+	if err := syscall.Setuid(int(uid)); err != nil {
+		return fmt.Errorf("setuid %d: %w", uid, err)
+	}
+	if os.Geteuid() != int(uid) || os.Getegid() != int(gid) {
+		return fmt.Errorf("failed to drop privileges to %d:%d", uid, gid)
+	}
+	return nil
 }
 
 func hardenProcess() error {

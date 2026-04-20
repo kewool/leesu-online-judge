@@ -92,7 +92,60 @@ const languages = computed(() => languagesData.value?.items ?? [])
         </select>
       </div>
 
-      <div class="overflow-x-auto border border-border">
+      <div class="space-y-3 md:hidden">
+        <div v-if="submissions.length === 0" class="border border-border py-8 text-center text-muted-foreground">
+          {{ text('제출 기록이 없습니다.', 'No submissions found.') }}
+        </div>
+
+        <NuxtLink
+          v-for="submission in submissions"
+          :key="submission.id"
+          :to="`/submissions/${submission.id}`"
+          class="block border border-border p-4 transition-colors hover:bg-muted/50"
+        >
+          <div class="mb-3 flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="break-keep font-medium leading-6 [overflow-wrap:anywhere]">
+                {{ submission.problem.title }}
+              </div>
+              <div class="mt-1 text-xs text-muted-foreground">#{{ submission.problem.number }}</div>
+            </div>
+            <span
+              :class="[
+                'ui-badge ui-badge-outline',
+                getVerdictClass(submission.status, submission.verdict),
+              ]"
+            >
+              {{ getVerdictLabel(submission.status, submission.verdict) }}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3 text-xs text-muted-foreground">
+            <div>
+              <div>{{ text('사용자', 'User') }}</div>
+              <div class="mt-1 font-medium text-foreground">{{ submission.user.displayName }}</div>
+            </div>
+            <div>
+              <div>{{ text('언어', 'Language') }}</div>
+              <div class="mt-1 font-mono font-medium text-foreground">{{ getLanguageLabel(submission.languageKey) }}</div>
+            </div>
+            <div>
+              <div>{{ text('실행 시간', 'Runtime') }}</div>
+              <div class="mt-1 font-mono text-foreground">{{ formatRuntimeMs(submission.runtimeMs, submission.verdict) }}</div>
+            </div>
+            <div>
+              <div>{{ text('메모리', 'Memory') }}</div>
+              <div class="mt-1 font-mono text-foreground">{{ formatMemoryKb(submission.memoryKb, submission.verdict) }}</div>
+            </div>
+            <div class="col-span-2">
+              <div>{{ text('제출 시각', 'Submitted at') }}</div>
+              <div class="mt-1 font-mono text-foreground">{{ formatDateTime(submission.submittedAt) }}</div>
+            </div>
+          </div>
+        </NuxtLink>
+      </div>
+
+      <div class="hidden overflow-x-auto border border-border md:block">
         <table class="w-full caption-bottom text-sm">
           <thead>
             <tr class="border-b">

@@ -32,6 +32,9 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	if len(spec.Command) == 0 {
 		return ExecResult{}, fmt.Errorf("command is required")
 	}
+	if spec.UID == 0 || spec.GID == 0 {
+		return ExecResult{}, fmt.Errorf("sandbox uid/gid must be non-zero")
+	}
 
 	cg, err := createLinuxCgroup(executor.cfg, spec)
 	if err != nil {
@@ -40,12 +43,19 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	defer cg.Close()
 	defer cg.Remove()
 
+	tmpDir := filepath.Join(spec.Dir, ".tmp")
+	if err := recreateDir(tmpDir, spec.UID, spec.GID); err != nil {
+		return ExecResult{}, fmt.Errorf("prepare sandbox tmpdir: %w", err)
+	}
+
 	command := wrapWithPrlimit(spec)
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Dir = spec.Dir
 	cmd.Env = []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"HOME=/tmp",
+		"HOME=" + spec.Dir,
+		"TMPDIR=" + tmpDir,
+		"XDG_CACHE_HOME=" + filepath.Join(tmpDir, "xdg-cache"),
 		"LANG=C.UTF-8",
 		"LC_ALL=C.UTF-8",
 		"ONLINE_JUDGE=1",
@@ -82,8 +92,7 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		Setpgid:     true,
 		Pdeathsig:   syscall.SIGKILL,
-		Cloneflags:  syscall.CLONE_NEWNET | syscall.CLONE_NEWNS | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS,
-		Credential:  &syscall.Credential{Uid: executor.cfg.RunUID, Gid: executor.cfg.RunGID, NoSetGroups: true},
+		Cloneflags:  syscall.CLONE_NEWNET | syscall.CLONE_NEWNS | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS | syscall.CLONE_NEWPID,
 		UseCgroupFD: true,
 		CgroupFD:    cg.FD(),
 	}
@@ -186,6 +195,9 @@ func wrapWithPrlimit(spec ExecSpec) []string {
 
 	args := []string{
 		"/usr/local/bin/loj-secure-exec",
+		"--uid=" + strconv.FormatUint(uint64(spec.UID), 10),
+		"--gid=" + strconv.FormatUint(uint64(spec.GID), 10),
+		"--work-dir=" + spec.Dir,
 		"--",
 		"prlimit",
 		"--fsize=" + strconv.FormatInt(fileSizeLimitBytes, 10),

@@ -36,6 +36,12 @@ type Event struct {
 
 type EventHandler func(Event)
 
+type SandboxIdentity struct {
+	Slot int
+	UID  uint32
+	GID  uint32
+}
+
 func NewEngine(cfg config.Config, version string) *Engine {
 	return &Engine{
 		cfg:     cfg,
@@ -46,18 +52,12 @@ func NewEngine(cfg config.Config, version string) *Engine {
 }
 
 func ResetWorkDirs(cfg config.Config) error {
+	if err := ensureSandboxRootDir(cfg.WorkDir); err != nil {
+		return err
+	}
 	for _, name := range []string{"build", "run"} {
 		path := filepath.Join(cfg.WorkDir, name)
-		if err := os.RemoveAll(path); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(path, 0o700); err != nil {
-			return err
-		}
-		if err := os.Chown(path, int(cfg.RunUID), int(cfg.RunGID)); err != nil {
-			return err
-		}
-		if err := os.Chmod(path, 0o700); err != nil {
+		if err := recreateSandboxRootDir(path); err != nil {
 			return err
 		}
 	}
@@ -69,6 +69,10 @@ func (engine *Engine) Execute(ctx context.Context, request JobRequest) (JobRespo
 }
 
 func (engine *Engine) ExecuteWithEvents(ctx context.Context, request JobRequest, onEvent EventHandler) (JobResponse, error) {
+	return engine.ExecuteWithSandbox(ctx, request, engine.SandboxIdentity(0), onEvent)
+}
+
+func (engine *Engine) ExecuteWithSandbox(ctx context.Context, request JobRequest, sandbox SandboxIdentity, onEvent EventHandler) (JobResponse, error) {
 	profile := LanguageProfiles[request.LanguageKey]
 	jobID := safePathComponent(request.SubmissionID)
 	if jobID == "" {
@@ -76,11 +80,11 @@ func (engine *Engine) ExecuteWithEvents(ctx context.Context, request JobRequest,
 	}
 
 	buildRoot := filepath.Join(engine.cfg.WorkDir, "build")
-	if err := ensureOwnedDir(buildRoot, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
+	if err := ensureSandboxRootDir(buildRoot); err != nil {
 		return systemError(engine.version, err), nil
 	}
 	buildDir := filepath.Join(buildRoot, jobID)
-	if err := recreateDir(buildDir, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
+	if err := recreateDir(buildDir, sandbox.UID, sandbox.GID); err != nil {
 		return systemError(engine.version, err), nil
 	}
 	defer os.RemoveAll(buildDir)
@@ -95,13 +99,15 @@ func (engine *Engine) ExecuteWithEvents(ctx context.Context, request JobRequest,
 	if err := engine.assets.fetchSource(ctx, sourceRef, sourcePath); err != nil {
 		return systemError(engine.version, fmt.Errorf("fetch source: %w", err)), nil
 	}
-	_ = os.Chown(sourcePath, int(engine.cfg.RunUID), int(engine.cfg.RunGID))
+	_ = os.Chown(sourcePath, int(sandbox.UID), int(sandbox.GID))
 
 	emit(onEvent, Event{Type: EventCompileStarted})
 	compileResult, err := engine.exec.Run(ctx, ExecSpec{
 		Name:           jobID + "-compile",
 		Dir:            buildDir,
 		Command:        profile.CompileCommand,
+		UID:            sandbox.UID,
+		GID:            sandbox.GID,
 		WallTimeLimit:  time.Duration(profile.CompileTimeoutS) * time.Second,
 		CPUTimeLimitMs: int64(profile.CompileTimeoutS * 1000),
 		MemoryLimitKb:  profile.CompileMemoryLimitKb,
@@ -146,7 +152,7 @@ func (engine *Engine) ExecuteWithEvents(ctx context.Context, request JobRequest,
 
 	for _, testcase := range cases {
 		emit(onEvent, Event{Type: EventCaseStarted, CaseIndex: testcase.Index})
-		caseResult := engine.executeCase(ctx, jobID, profile, buildDir, testcase, request.Limits)
+		caseResult := engine.executeCase(ctx, sandbox, jobID, profile, buildDir, testcase, request.Limits)
 		emit(onEvent, Event{Type: EventCaseFinished, CaseIndex: testcase.Index, Result: &caseResult})
 		response.Cases = append(response.Cases, caseResult)
 		if caseResult.RuntimeMs > response.RuntimeMs {
@@ -164,13 +170,24 @@ func (engine *Engine) ExecuteWithEvents(ctx context.Context, request JobRequest,
 	return response, nil
 }
 
+func (engine *Engine) SandboxIdentity(slot int) SandboxIdentity {
+	if slot < 0 {
+		slot = 0
+	}
+	return SandboxIdentity{
+		Slot: slot,
+		UID:  engine.cfg.RunUID + uint32(slot),
+		GID:  engine.cfg.RunGID + uint32(slot),
+	}
+}
+
 func emit(handler EventHandler, event Event) {
 	if handler != nil {
 		handler(event)
 	}
 }
 
-func (engine *Engine) executeCase(ctx context.Context, jobID string, profile LanguageProfile, buildDir string, testcase CaseSpec, limits Limits) CaseResult {
+func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, jobID string, profile LanguageProfile, buildDir string, testcase CaseSpec, limits Limits) CaseResult {
 	inputPath, err := engine.assets.ensureCached(ctx, assetRef{
 		Key:           testcase.InputKey,
 		DownloadURL:   testcase.InputDownloadURL,
@@ -197,20 +214,20 @@ func (engine *Engine) executeCase(ctx context.Context, jobID string, profile Lan
 	}
 
 	runRoot := filepath.Join(engine.cfg.WorkDir, "run")
-	if err := ensureOwnedDir(runRoot, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
+	if err := ensureSandboxRootDir(runRoot); err != nil {
 		return infrastructureCaseResult(testcase.Index, err)
 	}
 	jobRunRoot := filepath.Join(runRoot, jobID)
-	if err := ensureOwnedDir(jobRunRoot, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
+	if err := ensureSandboxRootDir(jobRunRoot); err != nil {
 		return infrastructureCaseResult(testcase.Index, err)
 	}
 	runDir := filepath.Join(jobRunRoot, fmt.Sprintf("%06d", testcase.Index))
-	if err := recreateDir(runDir, engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
+	if err := recreateDir(runDir, sandbox.UID, sandbox.GID); err != nil {
 		return infrastructureCaseResult(testcase.Index, err)
 	}
 	defer os.RemoveAll(runDir)
 
-	if err := copyRunArtifacts(buildDir, runDir, profile.ArtifactGlobs(), engine.cfg.RunUID, engine.cfg.RunGID); err != nil {
+	if err := copyRunArtifacts(buildDir, runDir, profile.ArtifactGlobs(), sandbox.UID, sandbox.GID); err != nil {
 		return infrastructureCaseResult(testcase.Index, err)
 	}
 
@@ -228,6 +245,8 @@ func (engine *Engine) executeCase(ctx context.Context, jobID string, profile Lan
 		Dir:            runDir,
 		Command:        profile.RunCommand,
 		StdinPath:      inputPath,
+		UID:            sandbox.UID,
+		GID:            sandbox.GID,
 		WallTimeLimit:  time.Duration(testcase.TimeLimitMs*wallMultiplier) * time.Millisecond,
 		CPUTimeLimitMs: int64(testcase.TimeLimitMs),
 		MemoryLimitKb:  testcase.MemoryLimitKb,
@@ -289,6 +308,23 @@ func ensureOwnedDir(path string, uid uint32, gid uint32) error {
 	return os.Chmod(path, 0o700)
 }
 
+func ensureSandboxRootDir(path string) error {
+	if err := os.MkdirAll(path, 0o711); err != nil {
+		return err
+	}
+	if err := os.Chown(path, 0, 0); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o711)
+}
+
+func recreateSandboxRootDir(path string) error {
+	if err := os.RemoveAll(path); err != nil {
+		return err
+	}
+	return ensureSandboxRootDir(path)
+}
+
 func recreateDir(path string, uid uint32, gid uint32) error {
 	if err := os.RemoveAll(path); err != nil {
 		return err
@@ -296,7 +332,10 @@ func recreateDir(path string, uid uint32, gid uint32) error {
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		return err
 	}
-	return os.Chown(path, int(uid), int(gid))
+	if err := os.Chown(path, int(uid), int(gid)); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o700)
 }
 
 func copyRunArtifacts(buildDir string, runDir string, patterns []string, uid uint32, gid uint32) error {

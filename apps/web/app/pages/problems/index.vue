@@ -326,66 +326,124 @@ function getTierLabel(index: string) {
         {{ text('문제를 불러오는 중입니다.', 'Loading problems...') }}
       </div>
 
-      <div v-else class="overflow-x-auto border border-border">
-        <table class="w-full caption-bottom text-sm">
-          <thead>
-            <tr class="border-b">
-              <th v-if="user" class="h-12 w-16 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('상태', 'Status') }}</th>
-              <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('번호', 'No.') }}</th>
-              <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('제목', 'Title') }}</th>
-              <th class="h-12 w-24 px-4 text-center align-middle font-medium text-muted-foreground">{{ text('제출', 'Submissions') }}</th>
-              <th class="h-12 w-28 px-4 text-center align-middle font-medium text-muted-foreground">{{ text('정답 수', 'Accepted') }}</th>
-              <th class="h-12 w-24 px-4 text-center align-middle font-medium text-muted-foreground">{{ text('정답률', 'Rate') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="problems.length === 0">
-              <td :colspan="user ? 6 : 5" class="py-8 text-center text-muted-foreground">
-                {{ text('조건에 맞는 문제가 없습니다.', 'No problems match these filters.') }}
-              </td>
-            </tr>
-            <tr v-for="problem in problems" :key="problem.id" class="border-b transition-colors hover:bg-muted/50">
-              <td v-if="user" class="p-4 align-middle">
+      <template v-else>
+        <div class="space-y-3 md:hidden">
+          <div v-if="problems.length === 0" class="border border-border py-8 text-center text-muted-foreground">
+            {{ text('조건에 맞는 문제가 없습니다.', 'No problems match these filters.') }}
+          </div>
+
+          <NuxtLink
+            v-for="problem in problems"
+            :key="problem.id"
+            :to="`/problems/${problem.number}`"
+            class="block border border-border p-4 transition-colors hover:bg-muted/50"
+          >
+            <div class="mb-3 flex items-start justify-between gap-3">
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <span class="font-mono text-sm text-muted-foreground">#{{ problem.number }}</span>
                 <span
                   v-if="problem.isSolvedByMe"
                   class="ui-badge ui-badge-outline border-green-500/20 bg-green-500/10 text-green-600"
                 >
                   {{ text('해결', 'Solved') }}
                 </span>
-              </td>
-              <td class="p-4 align-middle font-mono text-sm">{{ problem.number }}</td>
-              <td class="p-4 align-middle">
-                <div class="flex items-center justify-between gap-3">
-                  <div class="min-w-0 flex-1">
-                    <NuxtLink :to="`/problems/${problem.number}`" class="font-medium hover:underline">
-                      {{ problem.title }}
-                    </NuxtLink>
-                  </div>
-                  <span
-                    v-if="hasProblemTier(problem.problemTier)"
-                    :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
-                  >
-                    {{ problem.problemTier }}
-                  </span>
+              </div>
+              <span
+                v-if="hasProblemTier(problem.problemTier)"
+                :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
+              >
+                {{ problem.problemTier }}
+              </span>
+            </div>
+
+            <div class="break-keep text-base font-semibold leading-6 [overflow-wrap:anywhere]">
+              {{ problem.title }}
+            </div>
+
+            <div class="mt-4 grid grid-cols-3 gap-2 text-xs text-muted-foreground">
+              <div>
+                <div>{{ text('제출', 'Submissions') }}</div>
+                <div class="mt-1 font-medium text-foreground">{{ problem.submissionCount.toLocaleString() }}</div>
+              </div>
+              <div>
+                <div>{{ text('정답', 'Accepted') }}</div>
+                <div class="mt-1 font-medium text-foreground">{{ problem.acceptedCount.toLocaleString() }}</div>
+              </div>
+              <div>
+                <div>{{ text('정답률', 'Rate') }}</div>
+                <div class="mt-1 font-medium text-foreground">
+                  {{
+                    problem.submissionCount > 0
+                      ? `${((problem.acceptedCount / problem.submissionCount) * 100).toFixed(1)}%`
+                      : '0.0%'
+                  }}
                 </div>
-              </td>
-              <td class="p-4 text-center align-middle text-sm text-muted-foreground">
-                {{ problem.submissionCount.toLocaleString() }}
-              </td>
-              <td class="p-4 text-center align-middle text-sm text-muted-foreground">
-                {{ problem.acceptedCount.toLocaleString() }}
-              </td>
-              <td class="p-4 text-center align-middle text-sm text-muted-foreground">
-                {{
-                  problem.submissionCount > 0
-                    ? `${((problem.acceptedCount / problem.submissionCount) * 100).toFixed(1)}%`
-                    : '0.0%'
-                }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+              </div>
+            </div>
+          </NuxtLink>
+        </div>
+
+        <div class="hidden overflow-x-auto border border-border md:block">
+          <table class="w-full caption-bottom text-sm">
+            <thead>
+              <tr class="border-b">
+                <th v-if="user" class="h-12 w-16 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('상태', 'Status') }}</th>
+                <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('번호', 'No.') }}</th>
+                <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('제목', 'Title') }}</th>
+                <th class="h-12 w-24 px-4 text-center align-middle font-medium text-muted-foreground">{{ text('제출', 'Submissions') }}</th>
+                <th class="h-12 w-28 px-4 text-center align-middle font-medium text-muted-foreground">{{ text('정답 수', 'Accepted') }}</th>
+                <th class="h-12 w-24 px-4 text-center align-middle font-medium text-muted-foreground">{{ text('정답률', 'Rate') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="problems.length === 0">
+                <td :colspan="user ? 6 : 5" class="py-8 text-center text-muted-foreground">
+                  {{ text('조건에 맞는 문제가 없습니다.', 'No problems match these filters.') }}
+                </td>
+              </tr>
+              <tr v-for="problem in problems" :key="problem.id" class="border-b transition-colors hover:bg-muted/50">
+                <td v-if="user" class="p-4 align-middle">
+                  <span
+                    v-if="problem.isSolvedByMe"
+                    class="ui-badge ui-badge-outline border-green-500/20 bg-green-500/10 text-green-600"
+                  >
+                    {{ text('해결', 'Solved') }}
+                  </span>
+                </td>
+                <td class="p-4 align-middle font-mono text-sm">{{ problem.number }}</td>
+                <td class="p-4 align-middle">
+                  <div class="flex items-center justify-between gap-3">
+                    <div class="min-w-0 flex-1">
+                      <NuxtLink :to="`/problems/${problem.number}`" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                        {{ problem.title }}
+                      </NuxtLink>
+                    </div>
+                    <span
+                      v-if="hasProblemTier(problem.problemTier)"
+                      :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
+                    >
+                      {{ problem.problemTier }}
+                    </span>
+                  </div>
+                </td>
+                <td class="p-4 text-center align-middle text-sm text-muted-foreground">
+                  {{ problem.submissionCount.toLocaleString() }}
+                </td>
+                <td class="p-4 text-center align-middle text-sm text-muted-foreground">
+                  {{ problem.acceptedCount.toLocaleString() }}
+                </td>
+                <td class="p-4 text-center align-middle text-sm text-muted-foreground">
+                  {{
+                    problem.submissionCount > 0
+                      ? `${((problem.acceptedCount / problem.submissionCount) * 100).toFixed(1)}%`
+                      : '0.0%'
+                  }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
 
       <PaginationControls
         v-model:page="page"

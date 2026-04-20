@@ -12,6 +12,8 @@ type ExecSpec struct {
 	Dir            string
 	Command        []string
 	StdinPath      string
+	UID            uint32
+	GID            uint32
 	WallTimeLimit  time.Duration
 	CPUTimeLimitMs int64
 	MemoryLimitKb  int

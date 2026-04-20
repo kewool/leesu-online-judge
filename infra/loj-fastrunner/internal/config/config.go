@@ -62,6 +62,15 @@ func Load() (Config, error) {
 	if cfg.MaxParallelJobs < 1 {
 		return Config{}, fmt.Errorf("FAST_RUNNER_MAX_PARALLEL_JOBS must be >= 1")
 	}
+	if cfg.RunUID == 0 || cfg.RunGID == 0 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_RUN_UID and FAST_RUNNER_RUN_GID must be non-zero")
+	}
+	if uint64(cfg.RunUID)+uint64(cfg.MaxParallelJobs)-1 > uint64(^uint32(0)) {
+		return Config{}, fmt.Errorf("FAST_RUNNER_RUN_UID plus FAST_RUNNER_MAX_PARALLEL_JOBS overflows uint32")
+	}
+	if uint64(cfg.RunGID)+uint64(cfg.MaxParallelJobs)-1 > uint64(^uint32(0)) {
+		return Config{}, fmt.Errorf("FAST_RUNNER_RUN_GID plus FAST_RUNNER_MAX_PARALLEL_JOBS overflows uint32")
+	}
 	if cfg.MaxQueueSize < 0 {
 		return Config{}, fmt.Errorf("FAST_RUNNER_MAX_QUEUE_SIZE must be >= 0")
 	}
