@@ -21,6 +21,7 @@ type Config struct {
 	CacheCleanupEverySec int    `json:"cacheCleanupIntervalSeconds"`
 	WorkDir              string `json:"workDir"`
 	CgroupRoot           string `json:"cgroupRoot"`
+	SandboxdSocket       string `json:"sandboxdSocket,omitempty"`
 	RunUID               uint32 `json:"runUid"`
 	RunGID               uint32 `json:"runGid"`
 	MinFreeDiskMB        int    `json:"minFreeDiskMb"`
@@ -45,6 +46,7 @@ func Load() (Config, error) {
 		CacheCleanupEverySec: envInt("FAST_RUNNER_CACHE_CLEANUP_INTERVAL_SECONDS", 5*60),
 		WorkDir:              envString("FAST_RUNNER_WORK_DIR", "/run/loj-fastrunner"),
 		CgroupRoot:           envString("FAST_RUNNER_CGROUP_ROOT", "/sys/fs/cgroup/loj-fastrunner"),
+		SandboxdSocket:       envString("FAST_RUNNER_SANDBOXD_SOCKET", ""),
 		RunUID:               uint32(envInt("FAST_RUNNER_RUN_UID", 50000)),
 		RunGID:               uint32(envInt("FAST_RUNNER_RUN_GID", 50000)),
 		MinFreeDiskMB:        envInt("FAST_RUNNER_MIN_FREE_DISK_MB", 4096),

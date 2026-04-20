@@ -4,11 +4,13 @@ package host
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/ohxorud-dev/puri/infra/loj-fastrunner/internal/config"
 )
@@ -18,13 +20,27 @@ const tmpfsMagic = 0x01021994
 func runPreflightPlatform(cfg config.Config, report PreflightReport) PreflightReport {
 	ensureDirectory(&report, "work_dir", cfg.WorkDir)
 	ensureDirectory(&report, "cache_dir", cfg.CacheDir)
-	checkCgroupV2(&report, cfg)
-	checkCgroupRoot(&report, cfg)
+	if cfg.SandboxdSocket != "" {
+		checkSandboxdSocket(&report, cfg)
+	} else {
+		checkCgroupV2(&report, cfg)
+		checkCgroupRoot(&report, cfg)
+	}
 	checkTmpfsWorkdir(&report, cfg)
 	checkDiskSpace(&report, "cache_dir_disk", cfg.CacheDir, cfg.MinFreeDiskMB)
 	checkCPUCapacity(&report, cfg)
 	checkNetworkPolicy(&report, cfg)
 	return report
+}
+
+func checkSandboxdSocket(report *PreflightReport, cfg config.Config) {
+	conn, err := net.DialTimeout("unix", cfg.SandboxdSocket, 500*time.Millisecond)
+	if err != nil {
+		report.add("sandboxd_socket", CheckFailed, fmt.Sprintf("cannot connect to %s: %v", cfg.SandboxdSocket, err))
+		return
+	}
+	_ = conn.Close()
+	report.add("sandboxd_socket", CheckOK, cfg.SandboxdSocket)
 }
 
 func ensureDirectory(report *PreflightReport, name string, path string) {

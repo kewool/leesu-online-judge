@@ -163,23 +163,50 @@ services:
       <<: *domjudge-judgehost-env
       DAEMON_ID: 3
 
+  loj-sandboxd:
+    build:
+      context: infra/loj-fastrunner
+    image: local/loj/fastrunner:dev
+    restart: unless-stopped
+    entrypoint: ["/usr/local/bin/loj-sandboxd"]
+    privileged: true
+    cgroup: host
+    environment:
+      FAST_RUNNER_MAX_PARALLEL_JOBS: 4
+      FAST_RUNNER_WORK_DIR: /run/loj-fastrunner
+      FAST_RUNNER_CGROUP_ROOT: /sys/fs/cgroup/loj-fastrunner
+      FAST_RUNNER_SANDBOXD_SOCKET: /run/loj-fastrunner/sandboxd.sock
+      FAST_RUNNER_RUN_UID: 50000
+      FAST_RUNNER_RUN_GID: 50000
+      FAST_RUNNER_MIN_FREE_DISK_MB: 4096
+      FAST_RUNNER_NETWORK_DISABLED: "true"
+      FAST_RUNNER_REQUIRE_CGROUP_V2: "true"
+      FAST_RUNNER_REQUIRE_TMPFS_WORKDIR: "true"
+      FAST_RUNNER_CPU_AFFINITY: "0,1,2,3"
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - /run/loj/fastrunner-work:/run/loj-fastrunner
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /run/loj-fastrunner/sandboxd.sock"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   loj-fastrunner:
     build:
       context: infra/loj-fastrunner
     image: local/loj/fastrunner:dev
     restart: unless-stopped
     privileged: false
-    cgroup: host
     cap_drop:
       - ALL
     cap_add:
       - CHOWN
       - DAC_OVERRIDE
       - FOWNER
-      - KILL
-      - SETGID
-      - SETUID
-      - SYS_ADMIN
+    depends_on:
+      loj-sandboxd:
+        condition: service_healthy
     environment:
       FAST_RUNNER_LISTEN_ADDR: ":4020"
       FAST_RUNNER_EXECUTION_ENABLED: "true"
@@ -193,6 +220,7 @@ services:
       FAST_RUNNER_CACHE_CLEANUP_INTERVAL_SECONDS: 300
       FAST_RUNNER_WORK_DIR: /run/loj-fastrunner
       FAST_RUNNER_CGROUP_ROOT: /sys/fs/cgroup/loj-fastrunner
+      FAST_RUNNER_SANDBOXD_SOCKET: /run/loj-fastrunner/sandboxd.sock
       FAST_RUNNER_RUN_UID: 50000
       FAST_RUNNER_RUN_GID: 50000
       FAST_RUNNER_MIN_FREE_DISK_MB: 4096
@@ -202,10 +230,8 @@ services:
       FAST_RUNNER_CPU_AFFINITY: "0,1,2,3"
     ports:
       - "4020:4020"
-    tmpfs:
-      - /run/loj-fastrunner:size=512m,rw,exec,nosuid,nodev,uid=50000,gid=50000,mode=700
     volumes:
-      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - /run/loj/fastrunner-work:/run/loj-fastrunner
       - loj-fastrunner-cache:/var/lib/loj/testcase-cache
     healthcheck:
       test:

@@ -547,6 +547,12 @@ function fastrunnerDefinition(region, image) {
     name: SERVICE_CONFIG.fastrunner.container,
     image,
     cpu: 0,
+    dependsOn: [
+      {
+        containerName: 'fastrunner-sandboxd',
+        condition: 'HEALTHY',
+      },
+    ],
     portMappings: [
       {
         containerPort: 4020,
@@ -591,6 +597,73 @@ function fastrunnerDefinition(region, image) {
       { name: 'FAST_RUNNER_CACHE_CLEANUP_INTERVAL_SECONDS', value: '300' },
       { name: 'FAST_RUNNER_WORK_DIR', value: '/run/loj-fastrunner' },
       { name: 'FAST_RUNNER_CGROUP_ROOT', value: '/sys/fs/cgroup/loj-fastrunner' },
+      { name: 'FAST_RUNNER_SANDBOXD_SOCKET', value: '/run/loj-fastrunner/sandboxd.sock' },
+      { name: 'FAST_RUNNER_RUN_UID', value: '50000' },
+      { name: 'FAST_RUNNER_RUN_GID', value: '50000' },
+      { name: 'FAST_RUNNER_MIN_FREE_DISK_MB', value: '4096' },
+      { name: 'FAST_RUNNER_NETWORK_DISABLED', value: 'true' },
+      { name: 'FAST_RUNNER_REQUIRE_CGROUP_V2', value: 'true' },
+      { name: 'FAST_RUNNER_REQUIRE_TMPFS_WORKDIR', value: 'true' },
+      {
+        name: 'FAST_RUNNER_CPU_AFFINITY',
+        value: fastrunnerEnvValue(
+          '--fastrunner-cpu-affinity',
+          'FAST_RUNNER_CPU_AFFINITY',
+          DEFAULT_FASTRUNNER_CPU_AFFINITY,
+        ),
+      },
+    ],
+    mountPoints: [
+      {
+        sourceVolume: 'fastrunner-work',
+        containerPath: '/run/loj-fastrunner',
+        readOnly: false,
+      },
+      {
+        sourceVolume: 'fastrunner-cache',
+        containerPath: '/var/lib/loj/testcase-cache',
+        readOnly: false,
+      },
+    ],
+    volumesFrom: [],
+    privileged: false,
+    linuxParameters: {
+      capabilities: {
+        drop: ['ALL'],
+        add: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER'],
+      },
+    },
+    healthCheck: {
+      command: ['CMD-SHELL', 'curl -fsS http://localhost:4020/readyz >/dev/null || exit 1'],
+      interval: 15,
+      timeout: 5,
+      retries: 10,
+      startPeriod: 120,
+    },
+    logConfiguration: fastrunnerLogConfiguration(region),
+    systemControls: [],
+  }
+}
+
+function fastrunnerSandboxdDefinition(region, image) {
+  return {
+    name: 'fastrunner-sandboxd',
+    image,
+    cpu: 0,
+    essential: true,
+    entryPoint: ['/usr/local/bin/loj-sandboxd'],
+    environment: [
+      {
+        name: 'FAST_RUNNER_MAX_PARALLEL_JOBS',
+        value: fastrunnerEnvValue(
+          '--fastrunner-max-parallel-jobs',
+          'FAST_RUNNER_MAX_PARALLEL_JOBS',
+          DEFAULT_FASTRUNNER_MAX_PARALLEL_JOBS,
+        ),
+      },
+      { name: 'FAST_RUNNER_WORK_DIR', value: '/run/loj-fastrunner' },
+      { name: 'FAST_RUNNER_CGROUP_ROOT', value: '/sys/fs/cgroup/loj-fastrunner' },
+      { name: 'FAST_RUNNER_SANDBOXD_SOCKET', value: '/run/loj-fastrunner/sandboxd.sock' },
       { name: 'FAST_RUNNER_RUN_UID', value: '50000' },
       { name: 'FAST_RUNNER_RUN_GID', value: '50000' },
       { name: 'FAST_RUNNER_MIN_FREE_DISK_MB', value: '4096' },
@@ -613,28 +686,19 @@ function fastrunnerDefinition(region, image) {
         readOnly: false,
       },
       {
-        sourceVolume: 'fastrunner-cache',
-        containerPath: '/var/lib/loj/testcase-cache',
+        sourceVolume: 'fastrunner-work',
+        containerPath: '/run/loj-fastrunner',
         readOnly: false,
       },
     ],
     volumesFrom: [],
     privileged: true,
-    linuxParameters: {
-      tmpfs: [
-        {
-          containerPath: '/run/loj-fastrunner',
-          size: 512,
-          mountOptions: ['rw', 'exec', 'nosuid', 'nodev', 'uid=50000', 'gid=50000', 'mode=700'],
-        },
-      ],
-    },
     healthCheck: {
-      command: ['CMD-SHELL', 'curl -fsS http://localhost:4020/readyz >/dev/null || exit 1'],
-      interval: 15,
-      timeout: 5,
+      command: ['CMD-SHELL', 'test -S /run/loj-fastrunner/sandboxd.sock'],
+      interval: 5,
+      timeout: 3,
       retries: 10,
-      startPeriod: 120,
+      startPeriod: 10,
     },
     logConfiguration: fastrunnerLogConfiguration(region),
     systemControls: [],
@@ -655,12 +719,18 @@ function fastrunnerTaskDefinitionInput(region, image) {
     family: SERVICE_CONFIG.fastrunner.taskDefinition,
     executionRoleArn: `arn:aws:iam::${accountId}:role/loj-prod-ecs-task-execution-role`,
     networkMode: 'awsvpc',
-    containerDefinitions: [fastrunnerDefinition(region, image)],
+    containerDefinitions: [fastrunnerSandboxdDefinition(region, image), fastrunnerDefinition(region, image)],
     volumes: [
       {
         name: 'fastrunner-cgroup',
         host: {
           sourcePath: '/sys/fs/cgroup',
+        },
+      },
+      {
+        name: 'fastrunner-work',
+        host: {
+          sourcePath: '/run/loj/fastrunner-work',
         },
       },
       {
@@ -696,7 +766,7 @@ function applyServiceTaskOverrides(region, service, input, image) {
   }
 
   if (service === 'fastrunner') {
-    input.containerDefinitions = [fastrunnerDefinition(region, image)]
+    input.containerDefinitions = [fastrunnerSandboxdDefinition(region, image), fastrunnerDefinition(region, image)]
     input.volumes = fastrunnerTaskDefinitionInput(region, image).volumes
     input.requiresCompatibilities = ['EC2']
     input.cpu = fastrunnerTaskCpu()

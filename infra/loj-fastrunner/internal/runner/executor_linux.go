@@ -24,7 +24,7 @@ type linuxExecutor struct {
 	cfg config.Config
 }
 
-func newPlatformExecutor(cfg config.Config) executor {
+func newPlatformExecutor(cfg config.Config) Executor {
 	return linuxExecutor{cfg: cfg}
 }
 

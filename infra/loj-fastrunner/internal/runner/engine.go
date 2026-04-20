@@ -17,7 +17,7 @@ type Engine struct {
 	cfg     config.Config
 	version string
 	assets  assetStore
-	exec    executor
+	exec    Executor
 }
 
 type EventType string
@@ -231,6 +231,10 @@ func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, 
 	if err := copyRunArtifacts(buildDir, runDir, profile.ArtifactGlobs(), sandbox.UID, sandbox.GID); err != nil {
 		return infrastructureCaseResult(testcase.Index, err)
 	}
+	runInputPath := filepath.Join(runDir, "input.txt")
+	if err := copyRegularFile(inputPath, runInputPath, sandbox.UID, sandbox.GID, 0o400); err != nil {
+		return infrastructureCaseResult(testcase.Index, fmt.Errorf("prepare input: %w", err))
+	}
 
 	wallMultiplier := limits.WallTimeMultiplier
 	if wallMultiplier < 1 {
@@ -245,7 +249,7 @@ func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, 
 		Name:           fmt.Sprintf("%s-case-%06d", jobID, testcase.Index),
 		Dir:            runDir,
 		Command:        profile.RunCommand,
-		StdinPath:      inputPath,
+		StdinPath:      runInputPath,
 		UID:            sandbox.UID,
 		GID:            sandbox.GID,
 		WallTimeLimit:  time.Duration(testcase.TimeLimitMs*wallMultiplier) * time.Millisecond,
@@ -377,13 +381,17 @@ func copyRunArtifacts(buildDir string, runDir string, patterns []string, uid uin
 }
 
 func copyExecutable(sourcePath string, destPath string, uid uint32, gid uint32) error {
+	return copyRegularFile(sourcePath, destPath, uid, gid, 0o500)
+}
+
+func copyRegularFile(sourcePath string, destPath string, uid uint32, gid uint32, mode os.FileMode) error {
 	source, err := os.Open(sourcePath)
 	if err != nil {
 		return err
 	}
 	defer source.Close()
 
-	dest, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o500)
+	dest, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
@@ -397,7 +405,7 @@ func copyExecutable(sourcePath string, destPath string, uid uint32, gid uint32) 
 	if err := os.Chown(destPath, int(uid), int(gid)); err != nil {
 		return err
 	}
-	return os.Chmod(destPath, 0o500)
+	return os.Chmod(destPath, mode)
 }
 
 func systemError(version string, err error) JobResponse {

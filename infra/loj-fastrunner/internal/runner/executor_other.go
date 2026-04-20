@@ -11,7 +11,7 @@ import (
 
 type unsupportedExecutor struct{}
 
-func newPlatformExecutor(_ config.Config) executor {
+func newPlatformExecutor(_ config.Config) Executor {
 	return unsupportedExecutor{}
 }
 

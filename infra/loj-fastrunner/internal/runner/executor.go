@@ -38,10 +38,17 @@ type ExecResult struct {
 	Canceled         bool
 }
 
-type executor interface {
+type Executor interface {
 	Run(ctx context.Context, spec ExecSpec) (ExecResult, error)
 }
 
-func newExecutor(cfg config.Config) executor {
+func newExecutor(cfg config.Config) Executor {
+	if cfg.SandboxdSocket != "" {
+		return newSandboxdExecutor(cfg.SandboxdSocket)
+	}
+	return newPlatformExecutor(cfg)
+}
+
+func NewDirectExecutor(cfg config.Config) Executor {
 	return newPlatformExecutor(cfg)
 }
