@@ -573,12 +573,14 @@ export class ProblemsService {
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
     const languageKey = parseProblemLanguageKey(query.languageKey);
+    const sort = parseProblemSolvedSort(query.sort);
 
     return this.getProblemSolvedUsersState(
       problem.id,
       page,
       pageSize,
       languageKey,
+      sort,
     );
   }
 
@@ -2211,6 +2213,7 @@ export class ProblemsService {
     page = 1,
     pageSize = 20,
     languageKey?: string,
+    sort: ProblemSolvedSort = 'time',
   ) {
     type ProblemSolvedUserRow = {
       id: string;
@@ -2229,6 +2232,8 @@ export class ProblemsService {
     const languageFilter = languageKey
       ? Prisma.sql`AND submissions."languageKey" = ${languageKey}`
       : Prisma.empty;
+    const distinctOrder = getProblemSolvedDistinctOrder(sort);
+    const rankingOrder = getProblemSolvedRankingOrder(sort);
 
     const [countRows, rows] = await Promise.all([
       this.prisma.$queryRaw<Array<{ count: number }>>(Prisma.sql`
@@ -2248,10 +2253,7 @@ export class ProblemsService {
             ${languageFilter}
           ORDER BY
             submissions."userId",
-            submissions."runtimeMs" ASC NULLS LAST,
-            submissions."memoryKb" ASC NULLS LAST,
-            submissions."submittedAt" ASC,
-            submissions."id" ASC
+            ${distinctOrder}
         ) solved
         INNER JOIN "User" users
           ON users."id" = solved."userId"
@@ -2288,19 +2290,13 @@ export class ProblemsService {
             ${languageFilter}
           ORDER BY
             submissions."userId",
-            submissions."runtimeMs" ASC NULLS LAST,
-            submissions."memoryKb" ASC NULLS LAST,
-            submissions."submittedAt" ASC,
-            submissions."id" ASC
+            ${distinctOrder}
         ) ranked
         INNER JOIN "User" users
           ON users."id" = ranked."userId"
         WHERE users."role" = CAST(${UserRole.USER} AS "UserRole")
         ORDER BY
-          ranked."runtimeMs" ASC NULLS LAST,
-          ranked."memoryKb" ASC NULLS LAST,
-          ranked."submittedAt" ASC,
-          ranked."id" ASC
+          ${rankingOrder}
         LIMIT ${safePageSize}
         OFFSET ${offset}
       `),
@@ -3307,6 +3303,76 @@ function parseProblemLanguageKey(value: string | undefined) {
   }
 
   return normalized;
+}
+
+type ProblemSolvedSort = 'time' | 'memory' | 'submitted_at';
+
+function parseProblemSolvedSort(value: string | undefined): ProblemSolvedSort {
+  switch (value?.trim()) {
+    case 'memory':
+      return 'memory';
+    case 'submitted_at':
+    case 'solved_at':
+      return 'submitted_at';
+    case 'runtime':
+    case 'time':
+    default:
+      return 'time';
+  }
+}
+
+function getProblemSolvedDistinctOrder(sort: ProblemSolvedSort) {
+  switch (sort) {
+    case 'memory':
+      return Prisma.sql`
+        submissions."memoryKb" ASC NULLS LAST,
+        submissions."runtimeMs" ASC NULLS LAST,
+        submissions."submittedAt" ASC,
+        submissions."id" ASC
+      `;
+    case 'submitted_at':
+      return Prisma.sql`
+        submissions."submittedAt" ASC,
+        submissions."runtimeMs" ASC NULLS LAST,
+        submissions."memoryKb" ASC NULLS LAST,
+        submissions."id" ASC
+      `;
+    case 'time':
+    default:
+      return Prisma.sql`
+        submissions."runtimeMs" ASC NULLS LAST,
+        submissions."memoryKb" ASC NULLS LAST,
+        submissions."submittedAt" ASC,
+        submissions."id" ASC
+      `;
+  }
+}
+
+function getProblemSolvedRankingOrder(sort: ProblemSolvedSort) {
+  switch (sort) {
+    case 'memory':
+      return Prisma.sql`
+        ranked."memoryKb" ASC NULLS LAST,
+        ranked."runtimeMs" ASC NULLS LAST,
+        ranked."submittedAt" ASC,
+        ranked."id" ASC
+      `;
+    case 'submitted_at':
+      return Prisma.sql`
+        ranked."submittedAt" ASC,
+        ranked."runtimeMs" ASC NULLS LAST,
+        ranked."memoryKb" ASC NULLS LAST,
+        ranked."id" ASC
+      `;
+    case 'time':
+    default:
+      return Prisma.sql`
+        ranked."runtimeMs" ASC NULLS LAST,
+        ranked."memoryKb" ASC NULLS LAST,
+        ranked."submittedAt" ASC,
+        ranked."id" ASC
+      `;
+  }
 }
 
 function normalizeExamples(

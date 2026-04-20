@@ -974,6 +974,8 @@ function parseWorkbookSort(
   switch (sort) {
     case 'newest':
       return [{ createdAt: 'desc' }, { updatedAt: 'desc' }];
+    case 'oldest':
+      return [{ createdAt: 'asc' }, { id: 'asc' }];
     case 'likes_desc':
       return [{ likeCount: 'desc' }, { updatedAt: 'desc' }];
     case 'problems_desc':

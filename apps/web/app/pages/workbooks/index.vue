@@ -12,6 +12,7 @@ const { formatDate } = useUi()
 const sortOptions = computed(() => [
   { value: 'updated', label: text('최근 수정순', 'Recently updated') },
   { value: 'newest', label: text('최근 생성순', 'Newest first') },
+  { value: 'oldest', label: text('먼저 생성된 순', 'Oldest first') },
   { value: 'likes_desc', label: text('좋아요 많은순', 'Most liked') },
   { value: 'problems_desc', label: text('문제 많은순', 'Most problems') },
   { value: 'title_asc', label: text('제목 가나다순', 'Title A-Z') },

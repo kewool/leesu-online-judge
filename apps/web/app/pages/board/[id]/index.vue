@@ -221,19 +221,14 @@ async function toggleLike() {
             {{ text('조회 {count}', 'Views {count}', { count: post.viewCount }) }}
           </div>
           <button
-            v-if="user"
             type="button"
-            class="inline-flex items-center gap-1 transition-colors hover:text-foreground disabled:opacity-60"
+            class="ui-button ui-button-outline ui-button-size-sm"
             :disabled="isLikeSaving"
             @click="toggleLike"
           >
             <Heart :class="['h-4 w-4', post.likedByMe ? 'fill-rose-500 text-rose-500' : '']" />
             {{ text('좋아요 {count}', 'Likes {count}', { count: post.likeCount }) }}
           </button>
-          <div v-else class="flex items-center gap-1">
-            <Heart class="h-4 w-4" />
-            {{ text('좋아요 {count}', 'Likes {count}', { count: post.likeCount }) }}
-          </div>
           <span
             v-if="reportStatus"
             :class="['ui-badge ui-badge-outline', getReportStatusClass(reportStatus)]"

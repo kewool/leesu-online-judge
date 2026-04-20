@@ -31,6 +31,7 @@ const solvedPage = ref(1)
 const discussionPage = ref(1)
 const shortCodeLanguageKey = ref('all')
 const solvedLanguageKey = ref('all')
+const solvedSort = ref('time')
 const bookmarkBusy = ref(false)
 const refreshingProblemPermissions = ref(false)
 const recoveringProblem = ref(false)
@@ -44,6 +45,7 @@ watch(problemNumber, () => {
   discussionPage.value = 1
   shortCodeLanguageKey.value = 'all'
   solvedLanguageKey.value = 'all'
+  solvedSort.value = 'time'
   recoveringProblem.value = false
   problemRecoveryAttempted.value = false
 })
@@ -53,6 +55,10 @@ watch(shortCodeLanguageKey, () => {
 })
 
 watch(solvedLanguageKey, () => {
+  solvedPage.value = 1
+})
+
+watch(solvedSort, () => {
   solvedPage.value = 1
 })
 
@@ -96,6 +102,10 @@ const solvedQuery = computed(() => {
 
   if (solvedLanguageKey.value !== 'all') {
     params.set('languageKey', solvedLanguageKey.value)
+  }
+
+  if (solvedSort.value !== 'time') {
+    params.set('sort', solvedSort.value)
   }
 
   return params.toString()
@@ -174,6 +184,11 @@ const languageOptions = computed(() => [
     label: language.label,
   }))),
 ])
+const solvedSortOptions = computed(() => [
+  { value: 'time', label: text('실행 시간순', 'Runtime') },
+  { value: 'memory', label: text('메모리순', 'Memory') },
+  { value: 'submitted_at', label: text('정답 시각순', 'Solved time') },
+] as const)
 const showDifficultyVote = computed(() => !!problem.value)
 const isOwnPublishedProblem = computed(
   () =>
@@ -438,7 +453,7 @@ watch([problemNumber, shortCodePage, shortCodeLanguageKey], async () => {
   }
 })
 
-watch([problemNumber, solvedPage, solvedLanguageKey], async () => {
+watch([problemNumber, solvedPage, solvedLanguageKey, solvedSort], async () => {
   if (activeTab.value === 'solved' || solvedUsersData.value) {
     await loadSolvedUsers()
   }
@@ -910,14 +925,24 @@ async function toggleBookmark() {
           <div>
             <h3 class="text-lg font-semibold">{{ text('맞힌 사람', 'Solved users') }}</h3>
           </div>
-          <label class="flex flex-col gap-2 text-sm text-muted-foreground sm:min-w-52">
-            <span>{{ text('언어', 'Language') }}</span>
-            <select v-model="solvedLanguageKey" class="ui-select">
-              <option v-for="language in languageOptions" :key="language.key" :value="language.key">
-                {{ language.label }}
-              </option>
-            </select>
-          </label>
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class="flex flex-col gap-2 text-sm text-muted-foreground sm:min-w-48">
+              <span>{{ text('정렬', 'Sort') }}</span>
+              <select v-model="solvedSort" class="ui-select">
+                <option v-for="option in solvedSortOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-2 text-sm text-muted-foreground sm:min-w-48">
+              <span>{{ text('언어', 'Language') }}</span>
+              <select v-model="solvedLanguageKey" class="ui-select">
+                <option v-for="language in languageOptions" :key="language.key" :value="language.key">
+                  {{ language.label }}
+                </option>
+              </select>
+            </label>
+          </div>
         </div>
 
         <div v-if="solvedUsers.length === 0" class="ui-empty">
