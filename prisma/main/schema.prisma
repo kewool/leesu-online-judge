@@ -135,6 +135,17 @@ enum RejudgeTaskItemStatus {
   FAILED
 }
 
+enum JudgeAttemptKind {
+  INITIAL
+  REJUDGE
+}
+
+enum JudgeAttemptStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
 enum JudgeStrategy {
   STANDARD
   SPECIAL
@@ -222,6 +233,7 @@ model User {
   participations               ContestParticipant[]
   auditLogs                    AuditLog[]
   rejudgeTasks                 RejudgeTask[]
+  triggeredJudgeAttempts       JudgeAttempt[]               @relation("JudgeAttemptsTriggered")
   duelQueueEntry               DuelQueueEntry?
   duelMatchesAsPlayerA         DuelMatch[]                  @relation("DuelPlayerA")
   duelMatchesAsPlayerB         DuelMatch[]                  @relation("DuelPlayerB")
@@ -637,6 +649,7 @@ model Submission {
   stdoutPreview                String?                      @db.Text
   stderrPreview                String?                      @db.Text
   judgeBatchId                 String?
+  currentJudgeAttemptId        String?                      @unique
   problemNumberSnapshot        Int?
   problemTitleSnapshot         String?
   submittedAt                  DateTime                     @default(now())
@@ -645,6 +658,8 @@ model Submission {
   user                         User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
   problem                      Problem                      @relation(fields: [problemId], references: [id], onDelete: Cascade)
   contest                      Contest?                     @relation(fields: [contestId], references: [id])
+  currentJudgeAttempt          JudgeAttempt?                @relation("SubmissionCurrentJudgeAttempt", fields: [currentJudgeAttemptId], references: [id], onDelete: SetNull)
+  judgeAttempts                JudgeAttempt[]               @relation("SubmissionJudgeAttempts")
   testcaseResults              SubmissionCaseResult[]
   rejudgeTaskItems             RejudgeTaskItem[]
   similarityProfile            SubmissionSimilarityProfile?
@@ -675,6 +690,66 @@ model SubmissionCaseResult {
   submission     Submission        @relation(fields: [submissionId], references: [id], onDelete: Cascade)
 
   @@unique([submissionId, caseIndex])
+}
+
+model JudgeAttempt {
+  id                   String                   @id @default(cuid())
+  submissionId         String
+  attemptNumber        Int
+  kind                 JudgeAttemptKind
+  status               JudgeAttemptStatus       @default(RUNNING)
+  verdict              SubmissionVerdict?
+  score                Int?
+  runtimeMs            Float?
+  memoryKb             Int?
+  compilerOutput       String?                  @db.Text
+  stdoutPreview        String?                  @db.Text
+  stderrPreview        String?                  @db.Text
+  judgeBackend         String?                  @db.VarChar(64)
+  judgeBatchId         String?
+  rejudgeTaskId        String?
+  triggeredById        String?
+  reason               String?                  @db.Text
+  problemNumber        Int?
+  languageKey          String                   @db.VarChar(32)
+  sourceHash           String?                  @db.VarChar(64)
+  judgeFingerprint     String?                  @db.VarChar(64)
+  manifestSnapshot     Json?
+  errorMessage         String?                  @db.Text
+  startedAt            DateTime                 @default(now())
+  finishedAt           DateTime?
+  appliedAt            DateTime?
+  createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @updatedAt
+  submission           Submission               @relation("SubmissionJudgeAttempts", fields: [submissionId], references: [id], onDelete: Cascade)
+  currentForSubmission Submission?              @relation("SubmissionCurrentJudgeAttempt")
+  rejudgeTask          RejudgeTask?             @relation(fields: [rejudgeTaskId], references: [id], onDelete: SetNull)
+  triggeredBy          User?                    @relation("JudgeAttemptsTriggered", fields: [triggeredById], references: [id], onDelete: SetNull)
+  cases                JudgeAttemptCaseResult[]
+
+  @@unique([submissionId, attemptNumber])
+  @@index([submissionId, createdAt])
+  @@index([rejudgeTaskId, createdAt])
+  @@index([status, createdAt])
+  @@index([judgeBatchId])
+}
+
+model JudgeAttemptCaseResult {
+  id             String            @id @default(cuid())
+  attemptId      String
+  caseIndex      Int
+  verdict        SubmissionVerdict
+  runtimeMs      Float?
+  memoryKb       Int?
+  score          Int               @default(0)
+  stdoutPreview  String?           @db.Text
+  stderrPreview  String?           @db.Text
+  checkerMessage String?           @db.Text
+  compilerOutput String?           @db.Text
+  attempt        JudgeAttempt      @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@unique([attemptId, caseIndex])
+  @@index([attemptId, caseIndex])
 }
 
 model SubmissionSimilarityProfile {
@@ -786,6 +861,7 @@ model RejudgeTask {
   finishedAt     DateTime?
   createdBy      User              @relation(fields: [createdById], references: [id])
   items          RejudgeTaskItem[]
+  judgeAttempts  JudgeAttempt[]
 
   @@index([status, createdAt])
 }

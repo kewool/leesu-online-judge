@@ -287,7 +287,7 @@ async function updateReview(status: 'PENDING' | 'CONFIRMED' | 'DISMISSED') {
 
               <div class="grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
                 <div>{{ text('점수', 'Score') }} {{ item.suspicionScore }}</div>
-                <div>{{ text('肄붾뱶 湲몄씠', 'Source length') }} {{ formatSourceLength(item.sourceLength) }}</div>
+                <div>{{ text('코드 길이', 'Source length') }} {{ formatSourceLength(item.sourceLength) }}</div>
               </div>
             </button>
           </div>

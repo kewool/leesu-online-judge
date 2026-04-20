@@ -16,6 +16,7 @@ const navLinks = computed(() => [
   { href: '/workbooks', label: text('문제집', 'Workbooks') },
   { href: '/board', label: text('게시판', 'Board') },
   { href: '/duels', label: '1vs1' },
+  { href: '/ai-ml', label: 'AI/ML' },
 ])
 
 const currentHandle = computed(() => user.value?.handle ?? '')

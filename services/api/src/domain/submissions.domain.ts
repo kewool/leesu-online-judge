@@ -117,6 +117,30 @@ type PublicSubmissionJudgingProgress = Omit<
   'currentStatusDescription'
 >;
 
+type JudgeAttemptDebugRecord = Prisma.JudgeAttemptGetPayload<{
+  include: {
+    cases: true;
+    triggeredBy: {
+      select: {
+        id: true;
+        handle: true;
+        displayName: true;
+        role: true;
+      };
+    };
+    rejudgeTask: {
+      select: {
+        id: true;
+        status: true;
+        reason: true;
+        createdAt: true;
+        startedAt: true;
+        finishedAt: true;
+      };
+    };
+  };
+}>;
+
 @Injectable()
 export class SubmissionsService {
   private readonly logger = new Logger(SubmissionsService.name);
@@ -247,13 +271,15 @@ export class SubmissionsService {
         }
       }
 
-      const automationRisk = await this.assessSubmissionAutomationRisk(
-        user.sub,
-        {
-          difficulty: problem.difficulty,
-        },
-        sourceLength,
-      );
+      const automationRisk = isStaffUser(user)
+        ? createEmptySubmissionAutomationRisk(sourceLength)
+        : await this.assessSubmissionAutomationRisk(
+            user.sub,
+            {
+              difficulty: problem.difficulty,
+            },
+            sourceLength,
+          );
 
       await this.ensureCaptchaIfNeeded(
         user,
@@ -764,6 +790,67 @@ export class SubmissionsService {
     return { task: updatedTask ?? task, dispatch };
   }
 
+  async listJudgeAttempts(id: string, actor: AuthenticatedUser | undefined) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+    if (actor.role !== UserRole.ADMIN && actor.role !== UserRole.MODERATOR) {
+      throw new ForbiddenException(
+        'Admin or moderator permission is required.',
+      );
+    }
+
+    const submission = await this.prisma.submission.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        currentJudgeAttemptId: true,
+      },
+    });
+    if (!submission) {
+      throw new NotFoundException('Submission does not exist.');
+    }
+
+    const attempts = await this.prisma.judgeAttempt.findMany({
+      where: { submissionId: id },
+      include: {
+        cases: {
+          orderBy: { caseIndex: 'asc' },
+        },
+        triggeredBy: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+            role: true,
+          },
+        },
+        rejudgeTask: {
+          select: {
+            id: true,
+            status: true,
+            reason: true,
+            createdAt: true,
+            startedAt: true,
+            finishedAt: true,
+          },
+        },
+      },
+      orderBy: { attemptNumber: 'desc' },
+    });
+
+    return {
+      submissionId: submission.id,
+      currentJudgeAttemptId: submission.currentJudgeAttemptId,
+      items: attempts.map((attempt) =>
+        serializeJudgeAttempt(
+          attempt,
+          attempt.id === submission.currentJudgeAttemptId,
+        ),
+      ),
+    };
+  }
+
   private async ensureCaptchaIfNeeded(
     user: AuthenticatedUser,
     dto: CreateSubmissionDto,
@@ -1272,6 +1359,15 @@ export class SubmissionsController {
   }
 
   @Roles('ADMIN', 'MODERATOR')
+  @Get('admin/submissions/:id/judge-attempts')
+  async judgeAttempts(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.submissionsService.listJudgeAttempts(id, user);
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
   @Post('admin/submissions/:id/rejudge')
   async rejudge(
     @Param('id') id: string,
@@ -1351,6 +1447,56 @@ function serializeSubmission(
       ...item,
       runtimeMs: serializeSubmissionRuntimeMs(item.runtimeMs, item.verdict),
       memoryKb: serializeSubmissionMemoryKb(item.memoryKb, item.verdict),
+    })),
+  };
+}
+
+function serializeJudgeAttempt(
+  attempt: JudgeAttemptDebugRecord,
+  isCurrent: boolean,
+) {
+  const verdict = attempt.verdict ?? SubmissionVerdict.PENDING;
+
+  return {
+    id: attempt.id,
+    attemptNumber: attempt.attemptNumber,
+    kind: attempt.kind,
+    status: attempt.status,
+    verdict: attempt.verdict,
+    score: attempt.score,
+    runtimeMs: serializeSubmissionRuntimeMs(attempt.runtimeMs, verdict),
+    memoryKb: serializeSubmissionMemoryKb(attempt.memoryKb, verdict),
+    compilerOutput: attempt.compilerOutput,
+    stdoutPreview: attempt.stdoutPreview,
+    stderrPreview: attempt.stderrPreview,
+    judgeBackend: attempt.judgeBackend,
+    judgeBatchId: attempt.judgeBatchId,
+    rejudgeTaskId: attempt.rejudgeTaskId,
+    triggeredBy: attempt.triggeredBy,
+    reason: attempt.reason,
+    problemNumber: attempt.problemNumber,
+    languageKey: attempt.languageKey,
+    sourceHash: attempt.sourceHash,
+    judgeFingerprint: attempt.judgeFingerprint,
+    errorMessage: attempt.errorMessage,
+    startedAt: attempt.startedAt,
+    finishedAt: attempt.finishedAt,
+    appliedAt: attempt.appliedAt,
+    createdAt: attempt.createdAt,
+    updatedAt: attempt.updatedAt,
+    isCurrent,
+    rejudgeTask: attempt.rejudgeTask,
+    cases: attempt.cases.map((item) => ({
+      id: item.id,
+      caseIndex: item.caseIndex,
+      verdict: item.verdict,
+      runtimeMs: serializeSubmissionRuntimeMs(item.runtimeMs, item.verdict),
+      memoryKb: serializeSubmissionMemoryKb(item.memoryKb, item.verdict),
+      score: item.score,
+      stdoutPreview: item.stdoutPreview,
+      stderrPreview: item.stderrPreview,
+      checkerMessage: item.checkerMessage,
+      compilerOutput: item.compilerOutput,
     })),
   };
 }
@@ -1519,6 +1665,31 @@ function getSubmissionSourceLength(sourceCode: string) {
 }
 
 const JUDGE_RESULT_METRIC_VERSION = 'max-rss-v1';
+
+function isStaffUser(user: AuthenticatedUser) {
+  return user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR;
+}
+
+function createEmptySubmissionAutomationRisk(
+  sourceLength: number,
+): SubmissionAutomationRiskAssessment {
+  return {
+    suspicious: false,
+    reviewNeeded: false,
+    riskLevel: SubmissionAutomationRiskLevel.LOW,
+    suspicionScore: 0,
+    captchaRequired: false,
+    factors: [],
+    signals: {
+      shortBurstCount: 0,
+      mediumBurstCount: 0,
+      uniqueProblemCount: 0,
+      uniqueLanguageCount: 0,
+      recentSubmissionCount: 0,
+      sourceLength,
+    },
+  };
+}
 
 function buildJudgeFingerprint(problem: {
   id: string;

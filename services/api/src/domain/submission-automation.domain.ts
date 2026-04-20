@@ -13,6 +13,7 @@ import {
   Prisma,
   SubmissionAutomationRiskLevel,
   SubmissionAutomationReviewStatus,
+  UserRole,
 } from '@prisma/client';
 import { IsEnum, IsOptional, IsString, MaxLength } from 'class-validator';
 import { CurrentUser, Roles, type AuthenticatedUser } from '../common/auth';
@@ -57,6 +58,15 @@ export class SubmissionAutomationReviewService {
 
     const baseWhere: Prisma.SubmissionAutomationReviewWhereInput = {
       AND: [
+        {
+          user: {
+            is: {
+              role: {
+                notIn: [UserRole.ADMIN, UserRole.MODERATOR],
+              },
+            },
+          },
+        },
         problemNumber
           ? {
               problem: {
@@ -231,6 +241,13 @@ export class SubmissionAutomationReviewService {
       throw new NotFoundException('Automation review does not exist.');
     }
 
+    if (
+      review.user.role === UserRole.ADMIN ||
+      review.user.role === UserRole.MODERATOR
+    ) {
+      throw new NotFoundException('Automation review does not exist.');
+    }
+
     const sourceCode = await this.storage.getSubmissionText(
       review.submission.sourceStorageKey,
     );
@@ -253,10 +270,19 @@ export class SubmissionAutomationReviewService {
       where: { id },
       select: {
         id: true,
+        user: {
+          select: {
+            role: true,
+          },
+        },
       },
     });
 
-    if (!existing) {
+    if (
+      !existing ||
+      existing.user.role === UserRole.ADMIN ||
+      existing.user.role === UserRole.MODERATOR
+    ) {
       throw new NotFoundException('Automation review does not exist.');
     }
 

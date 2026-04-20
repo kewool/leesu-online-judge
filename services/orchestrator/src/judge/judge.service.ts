@@ -9,6 +9,8 @@ import {
 import { createHash, randomUUID } from 'crypto';
 import {
   DuelMatchStatus,
+  JudgeAttemptKind,
+  JudgeAttemptStatus,
   Prisma,
   ProblemJudgeDataStatus,
   ProblemVerificationStatus,
@@ -129,6 +131,7 @@ type FinalizedCase = {
 
 type FinalizeSubmissionOptions = {
   startedAt: Date;
+  judgeAttemptId: string;
   preserveExistingOnSystemError?: boolean;
   notifyUser?: boolean;
 };
@@ -165,11 +168,22 @@ type LoadedSubmission = {
   problemId: string;
   contestId: string | null;
   kind: SubmissionKind;
+  status: SubmissionStatus;
+  verdict: SubmissionVerdict;
+  score: number;
+  runtimeMs: number | null;
+  memoryKb: number | null;
+  compilerOutput: string | null;
+  stdoutPreview: string | null;
+  stderrPreview: string | null;
+  judgeBatchId: string | null;
   sourceHash: string | null;
   judgeFingerprint: string | null;
   sourceStorageKey: string;
   languageKey: string;
   submittedAt: Date;
+  startedAt: Date | null;
+  finishedAt: Date | null;
   user: {
     id: string;
     role: UserRole;
@@ -868,7 +882,23 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         );
       }
 
+      const rejudgeTaskContext = rejudgeTaskId
+        ? await this.mainPrisma.rejudgeTask.findUnique({
+            where: { id: rejudgeTaskId },
+            select: {
+              createdById: true,
+              reason: true,
+            },
+          })
+        : null;
+      if (rejudgeTaskId && !rejudgeTaskContext) {
+        throw new InternalServerErrorException(
+          `Rejudge task ${rejudgeTaskId} does not exist.`,
+        );
+      }
+
       const judgedStartedAt = new Date();
+      const activeBackend = orchestratorConfig.judgeBackend;
       if (!rejudgeTaskId) {
         await this.mainPrisma.submission.update({
           where: { id: submission.id },
@@ -900,8 +930,22 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         },
       });
 
+      const judgeAttempt = await this.createJudgeAttempt({
+        submission,
+        manifest,
+        kind: rejudgeTaskId
+          ? JudgeAttemptKind.REJUDGE
+          : JudgeAttemptKind.INITIAL,
+        rejudgeTaskId,
+        triggeredById: rejudgeTaskContext?.createdById ?? null,
+        reason: rejudgeTaskContext?.reason ?? null,
+        judgeBackend: activeBackend,
+        judgeBatchId: judgeBatch.id,
+        startedAt: judgedStartedAt,
+      });
+      let attemptFinalized = false;
+
       try {
-        const activeBackend = orchestratorConfig.judgeBackend;
         const finalizedCases =
           activeBackend === 'fast-runner'
             ? await this.runFastRunnerSubmission(
@@ -922,10 +966,12 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           finalizedCases,
           {
             startedAt: judgedStartedAt,
+            judgeAttemptId: judgeAttempt.id,
             preserveExistingOnSystemError: !!rejudgeTaskId,
             notifyUser: !rejudgeTaskId,
           },
         );
+        attemptFinalized = true;
         await this.judgePrisma.judgeBatch.update({
           where: { id: judgeBatch.id },
           data: {
@@ -959,6 +1005,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           throw error;
         }
 
+        if (!attemptFinalized) {
+          await this.markJudgeAttemptFailed(judgeAttempt.id, error);
+        }
+
         if (this.shouldDelayFastRunnerTransientRetry(job, error)) {
           await this.delayFastRunnerTransientRetry(
             job,
@@ -974,7 +1024,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           data: {
             state: JudgeBatchState.FAILED,
             errorMessage:
-            error instanceof Error ? error.message : 'Unknown judge failure',
+              error instanceof Error ? error.message : 'Unknown judge failure',
           },
         });
         if (willRetry) {
@@ -995,18 +1045,29 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
               error,
             );
           } else {
-            await this.mainPrisma.submission.update({
-              where: { id: submission.id },
-              data: {
-                status: SubmissionStatus.FAILED,
-                verdict: SubmissionVerdict.SYSTEM_ERROR,
-                compilerOutput:
-                  error instanceof Error
-                    ? error.message
-                    : 'Unknown judge failure',
-                finishedAt: new Date(),
-              },
-            });
+            const failedAt = new Date();
+            await this.mainPrisma.$transaction([
+              this.mainPrisma.submission.update({
+                where: { id: submission.id },
+                data: {
+                  status: SubmissionStatus.FAILED,
+                  verdict: SubmissionVerdict.SYSTEM_ERROR,
+                  compilerOutput:
+                    error instanceof Error
+                      ? error.message
+                      : 'Unknown judge failure',
+                  finishedAt: failedAt,
+                  currentJudgeAttemptId: judgeAttempt.id,
+                },
+              }),
+              this.mainPrisma.judgeAttempt.update({
+                where: { id: judgeAttempt.id },
+                data: {
+                  finishedAt: failedAt,
+                  appliedAt: failedAt,
+                },
+              }),
+            ]);
           }
         }
         throw error;
@@ -1043,10 +1104,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             error,
           );
         } else {
-          await this.markSubmissionAsSystemError(
-            job.data.submissionId,
-            error,
-          );
+          await this.markSubmissionAsSystemError(job.data.submissionId, error);
         }
       }
       throw error;
@@ -1111,6 +1169,175 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         compilerOutput: `Judge retry scheduled after transient failure: ${message}`,
         startedAt: null,
         finishedAt: null,
+      },
+    });
+  }
+
+  private async createJudgeAttempt(input: {
+    submission: LoadedSubmission;
+    manifest: ProblemManifest;
+    kind: JudgeAttemptKind;
+    rejudgeTaskId?: string;
+    triggeredById?: string | null;
+    reason?: string | null;
+    judgeBackend: string;
+    judgeBatchId: string;
+    startedAt: Date;
+  }) {
+    if (input.kind === JudgeAttemptKind.REJUDGE) {
+      await this.ensureLegacyJudgeAttemptSnapshot(
+        input.submission,
+        input.manifest,
+      );
+    }
+
+    const latestAttempt = await this.mainPrisma.judgeAttempt.findFirst({
+      where: { submissionId: input.submission.id },
+      select: { attemptNumber: true },
+      orderBy: { attemptNumber: 'desc' },
+    });
+    const attemptNumber = (latestAttempt?.attemptNumber ?? 0) + 1;
+
+    return this.mainPrisma.judgeAttempt.create({
+      data: {
+        submissionId: input.submission.id,
+        attemptNumber,
+        kind: input.kind,
+        status: JudgeAttemptStatus.RUNNING,
+        verdict: SubmissionVerdict.RUNNING,
+        judgeBackend: input.judgeBackend,
+        judgeBatchId: input.judgeBatchId,
+        rejudgeTaskId: input.rejudgeTaskId,
+        triggeredById:
+          input.triggeredById ??
+          (input.kind === JudgeAttemptKind.INITIAL
+            ? input.submission.userId
+            : undefined),
+        reason:
+          input.reason ??
+          (input.kind === JudgeAttemptKind.INITIAL
+            ? 'Initial submission judge.'
+            : undefined),
+        problemNumber: input.submission.problem.number,
+        languageKey: input.submission.languageKey,
+        sourceHash: input.submission.sourceHash,
+        judgeFingerprint: input.submission.judgeFingerprint,
+        manifestSnapshot: input.manifest as Prisma.JsonObject,
+        startedAt: input.startedAt,
+      },
+    });
+  }
+
+  private async ensureLegacyJudgeAttemptSnapshot(
+    submission: LoadedSubmission,
+    manifest: ProblemManifest,
+  ) {
+    const existing = await this.mainPrisma.submission.findUnique({
+      where: { id: submission.id },
+      select: {
+        currentJudgeAttemptId: true,
+        _count: {
+          select: { judgeAttempts: true },
+        },
+      },
+    });
+    if (
+      !existing ||
+      existing.currentJudgeAttemptId ||
+      existing._count.judgeAttempts > 0
+    ) {
+      return;
+    }
+
+    const visibleCases = await this.mainPrisma.submissionCaseResult.findMany({
+      where: { submissionId: submission.id },
+      orderBy: { caseIndex: 'asc' },
+    });
+    const finishedAt = submission.finishedAt ?? new Date();
+
+    await this.mainPrisma.$transaction(async (tx) => {
+      const current = await tx.submission.findUnique({
+        where: { id: submission.id },
+        select: {
+          currentJudgeAttemptId: true,
+          _count: {
+            select: { judgeAttempts: true },
+          },
+        },
+      });
+      if (
+        !current ||
+        current.currentJudgeAttemptId ||
+        current._count.judgeAttempts > 0
+      ) {
+        return;
+      }
+
+      const attempt = await tx.judgeAttempt.create({
+        data: {
+          submissionId: submission.id,
+          attemptNumber: 1,
+          kind: JudgeAttemptKind.INITIAL,
+          status: mapVisibleSubmissionAttemptStatus(
+            submission.status,
+            submission.verdict,
+          ),
+          verdict: submission.verdict,
+          score: submission.score,
+          runtimeMs: submission.runtimeMs,
+          memoryKb: submission.memoryKb,
+          compilerOutput: trimPreview(submission.compilerOutput ?? undefined),
+          stdoutPreview: trimPreview(submission.stdoutPreview ?? undefined),
+          stderrPreview: trimPreview(submission.stderrPreview ?? undefined),
+          judgeBackend: 'legacy',
+          judgeBatchId: submission.judgeBatchId,
+          triggeredById: submission.userId,
+          reason: 'Legacy visible result snapshot before rejudge.',
+          problemNumber: submission.problem.number,
+          languageKey: submission.languageKey,
+          sourceHash: submission.sourceHash,
+          judgeFingerprint: submission.judgeFingerprint,
+          manifestSnapshot: manifest as Prisma.JsonObject,
+          startedAt: submission.startedAt ?? submission.submittedAt,
+          finishedAt,
+          appliedAt: finishedAt,
+        },
+      });
+
+      if (visibleCases.length > 0) {
+        await tx.judgeAttemptCaseResult.createMany({
+          data: visibleCases.map((item) => ({
+            attemptId: attempt.id,
+            caseIndex: item.caseIndex,
+            verdict: item.verdict,
+            runtimeMs: item.runtimeMs,
+            memoryKb: item.memoryKb,
+            score: item.score,
+            stdoutPreview: trimPreview(item.stdoutPreview ?? undefined),
+            stderrPreview: trimPreview(item.stderrPreview ?? undefined),
+            checkerMessage: trimPreview(item.checkerMessage ?? undefined),
+          })),
+        });
+      }
+
+      await tx.submission.update({
+        where: { id: submission.id },
+        data: { currentJudgeAttemptId: attempt.id },
+      });
+    });
+  }
+
+  private async markJudgeAttemptFailed(attemptId: string, error: unknown) {
+    const message = buildJudgeFailureMessage(error);
+
+    await this.mainPrisma.judgeAttempt.update({
+      where: { id: attemptId },
+      data: {
+        status: JudgeAttemptStatus.FAILED,
+        verdict: SubmissionVerdict.SYSTEM_ERROR,
+        compilerOutput: trimPreview(message),
+        errorMessage: message,
+        finishedAt: new Date(),
       },
     });
   }
@@ -1702,8 +1929,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             checkerMessage: result?.checkerMessage,
             timeSeconds:
               result?.runtimeMs === undefined ? null : result.runtimeMs / 1000,
-            memoryKb:
-              result?.memoryKb === undefined ? null : result.memoryKb,
+            memoryKb: result?.memoryKb === undefined ? null : result.memoryKb,
             exitCode: result?.exitCode,
             exitSignal: result?.signal,
           },
@@ -1864,7 +2090,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
 
     return (reportedCaseIndex: number) => {
       if (looksOneBasedByPosition) {
-        return manifest.cases[reportedCaseIndex - 1]?.index ?? reportedCaseIndex - 1;
+        return (
+          manifest.cases[reportedCaseIndex - 1]?.index ?? reportedCaseIndex - 1
+        );
       }
       return reportedCaseIndex;
     };
@@ -3113,6 +3341,59 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  private async writeJudgeAttemptResult(
+    tx: Prisma.TransactionClient,
+    attemptId: string,
+    cases: FinalizedCase[],
+    aggregate: ReturnType<typeof aggregateVerdict>,
+    finishedAt: Date,
+    appliedAt: Date | null,
+  ) {
+    await tx.judgeAttemptCaseResult.deleteMany({
+      where: { attemptId },
+    });
+
+    if (cases.length > 0) {
+      await tx.judgeAttemptCaseResult.createMany({
+        data: cases.map((item) => ({
+          attemptId,
+          caseIndex: item.caseIndex,
+          verdict: item.verdict,
+          runtimeMs: item.runtimeMs,
+          memoryKb: item.memoryKb,
+          score: item.score,
+          stdoutPreview: trimPreview(item.stdoutPreview),
+          stderrPreview: trimPreview(item.stderrPreview),
+          checkerMessage: trimPreview(item.checkerMessage),
+          compilerOutput: trimPreview(item.compilerOutput),
+        })),
+      });
+    }
+
+    await tx.judgeAttempt.update({
+      where: { id: attemptId },
+      data: {
+        status:
+          aggregate.verdict === SubmissionVerdict.SYSTEM_ERROR
+            ? JudgeAttemptStatus.FAILED
+            : JudgeAttemptStatus.COMPLETED,
+        verdict: aggregate.verdict,
+        score: aggregate.score,
+        runtimeMs: aggregate.runtimeMs,
+        memoryKb: aggregate.memoryKb,
+        compilerOutput: trimPreview(aggregate.compilerOutput),
+        stdoutPreview: trimPreview(aggregate.stdoutPreview),
+        stderrPreview: trimPreview(aggregate.stderrPreview),
+        errorMessage:
+          aggregate.verdict === SubmissionVerdict.SYSTEM_ERROR
+            ? (trimPreview(aggregate.compilerOutput) ?? 'Judge system error')
+            : null,
+        finishedAt,
+        appliedAt,
+      },
+    });
+  }
+
   private async finalizeSubmission(
     submission: {
       id: string;
@@ -3139,6 +3420,17 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       options.preserveExistingOnSystemError &&
       aggregate.verdict === SubmissionVerdict.SYSTEM_ERROR
     ) {
+      await this.mainPrisma.$transaction(async (tx) => {
+        await this.writeJudgeAttemptResult(
+          tx,
+          options.judgeAttemptId,
+          cases,
+          aggregate,
+          finishedAt,
+          null,
+        );
+      });
+
       return {
         applied: false,
         aggregate,
@@ -3146,6 +3438,15 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.mainPrisma.$transaction(async (tx) => {
+      await this.writeJudgeAttemptResult(
+        tx,
+        options.judgeAttemptId,
+        cases,
+        aggregate,
+        finishedAt,
+        finishedAt,
+      );
+
       await tx.submissionCaseResult.deleteMany({
         where: { submissionId: submission.id },
       });
@@ -3184,6 +3485,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           stderrPreview: trimPreview(aggregate.stderrPreview),
           startedAt: options.startedAt,
           finishedAt,
+          currentJudgeAttemptId: options.judgeAttemptId,
         },
       });
 
@@ -4079,14 +4381,14 @@ function totalManifestScore(manifest: ProblemManifest) {
 
 function getCaseDisplayOffset(judgeBatch: JudgeProgressBatch) {
   const manifestCases = (
-    judgeBatch?.manifestSnapshot as { cases?: Array<{ index?: unknown }> } | null
+    judgeBatch?.manifestSnapshot as {
+      cases?: Array<{ index?: unknown }>;
+    } | null
   )?.cases;
   const manifestIndexes = Array.isArray(manifestCases)
     ? manifestCases
         .map((testcase) => testcase?.index)
-        .filter((caseIndex): caseIndex is number =>
-          Number.isInteger(caseIndex),
-        )
+        .filter((caseIndex): caseIndex is number => Number.isInteger(caseIndex))
     : [];
 
   if (manifestIndexes.length > 0) {
@@ -4130,6 +4432,25 @@ function aggregateVerdict(cases: FinalizedCase[]) {
     stdoutPreview: undefined,
     stderrPreview: undefined,
   };
+}
+
+function mapVisibleSubmissionAttemptStatus(
+  status: SubmissionStatus,
+  verdict: SubmissionVerdict,
+) {
+  if (
+    status === SubmissionStatus.RUNNING ||
+    status === SubmissionStatus.QUEUED
+  ) {
+    return JudgeAttemptStatus.RUNNING;
+  }
+  if (
+    status === SubmissionStatus.FAILED ||
+    verdict === SubmissionVerdict.SYSTEM_ERROR
+  ) {
+    return JudgeAttemptStatus.FAILED;
+  }
+  return JudgeAttemptStatus.COMPLETED;
 }
 
 function haveSameCaseVerdicts(
