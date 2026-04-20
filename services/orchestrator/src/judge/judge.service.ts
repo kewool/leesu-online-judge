@@ -12,6 +12,7 @@ import {
   Prisma,
   ProblemJudgeDataStatus,
   ProblemVerificationStatus,
+  RejudgeTaskItemStatus,
   RejudgeTaskStatus,
   SubmissionStatus,
   SubmissionKind,
@@ -114,6 +115,17 @@ type FinalizedCase = {
   stderrPreview?: string;
   checkerMessage?: string;
   compilerOutput?: string;
+};
+
+type FinalizeSubmissionOptions = {
+  startedAt: Date;
+  preserveExistingOnSystemError?: boolean;
+  notifyUser?: boolean;
+};
+
+type FinalizeSubmissionResult = {
+  applied: boolean;
+  aggregate: ReturnType<typeof aggregateVerdict>;
 };
 
 type LoadedProgramCase = {
@@ -290,18 +302,30 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     if (!task) {
       throw new NotFoundException('Rejudge task does not exist.');
     }
+    if (task.status !== RejudgeTaskStatus.PENDING) {
+      return {
+        queued: task.targetCount,
+        taskId,
+        status: task.status,
+      };
+    }
 
     const submissionWhere = buildRejudgeSubmissionWhere(task);
     const submissions = await this.mainPrisma.submission.findMany({
       where: submissionWhere,
       select: { id: true },
     });
+    const submissionIds = submissions.map((submission) => submission.id);
 
     if (submissions.length === 0) {
       await this.mainPrisma.rejudgeTask.update({
         where: { id: task.id },
         data: {
           status: RejudgeTaskStatus.COMPLETED,
+          targetCount: 0,
+          completedCount: 0,
+          failedCount: 0,
+          errorMessage: null,
           startedAt: new Date(),
           finishedAt: new Date(),
         },
@@ -318,41 +342,36 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         where: { id: task.id },
         data: {
           status: RejudgeTaskStatus.RUNNING,
+          targetCount: submissionIds.length,
+          completedCount: 0,
+          failedCount: 0,
+          errorMessage: null,
           startedAt: new Date(),
           finishedAt: null,
         },
       });
-      await tx.submission.updateMany({
-        where: {
-          id: {
-            in: submissions.map((submission) => submission.id),
-          },
-        },
-        data: {
-          status: SubmissionStatus.QUEUED,
-          verdict: SubmissionVerdict.PENDING,
-          cacheHit: false,
-          score: 0,
-          runtimeMs: null,
-          memoryKb: null,
-          compilerOutput: null,
-          stdoutPreview: null,
-          stderrPreview: null,
-          startedAt: null,
-          finishedAt: null,
-        },
+      await tx.rejudgeTaskItem.createMany({
+        data: submissionIds.map((submissionId) => ({
+          taskId: task.id,
+          submissionId,
+          status: RejudgeTaskItemStatus.PENDING,
+        })),
+        skipDuplicates: true,
       });
     });
 
     try {
-      for (const submission of submissions) {
-        await this.enqueueSubmission(submission.id, task.id);
+      for (const submissionId of submissionIds) {
+        await this.enqueueSubmissionJob(submissionId, task.id);
       }
+      await this.updateQueueMetrics();
     } catch (error) {
       await this.mainPrisma.rejudgeTask.update({
         where: { id: task.id },
         data: {
           status: RejudgeTaskStatus.FAILED,
+          errorMessage:
+            error instanceof Error ? error.message : 'Unknown enqueue failure',
           finishedAt: new Date(),
         },
       });
@@ -388,27 +407,27 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         where: { status: RejudgeTaskStatus.RUNNING },
         select: {
           id: true,
-          submissionId: true,
-          problemId: true,
-          createdAt: true,
+          items: {
+            where: {
+              status: {
+                in: [
+                  RejudgeTaskItemStatus.PENDING,
+                  RejudgeTaskItemStatus.RUNNING,
+                ],
+              },
+            },
+            select: {
+              submissionId: true,
+            },
+          },
         },
       });
       const rejudgeSubmissionIds = new Set<string>();
 
       for (const task of runningRejudgeTasks) {
-        const submissions = await this.mainPrisma.submission.findMany({
-          where: {
-            ...buildRejudgeSubmissionWhere(task),
-            status: {
-              in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
-            },
-          },
-          select: { id: true },
-        });
-
-        for (const submission of submissions) {
-          rejudgeSubmissionIds.add(submission.id);
-          await this.enqueueSubmissionJob(submission.id, task.id);
+        for (const item of task.items) {
+          rejudgeSubmissionIds.add(item.submissionId);
+          await this.enqueueSubmissionJob(item.submissionId, task.id);
           recovered++;
         }
         await this.syncRejudgeTaskStatus(task.id);
@@ -758,6 +777,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   private async processSubmissionJob(job: Job<SubmissionJobData>) {
     const lockKey = buildSubmissionProcessingLockKey(job.data.submissionId);
     const lockToken = randomUUID();
+    const rejudgeTaskId = job.data.rejudgeTaskId;
     const lockAcquired = await this.acquireSubmissionProcessingLock(
       lockKey,
       lockToken,
@@ -777,6 +797,19 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     );
 
     try {
+      if (rejudgeTaskId) {
+        const itemMarkedRunning = await this.markRejudgeTaskItemRunning(
+          rejudgeTaskId,
+          job.data.submissionId,
+        );
+        if (!itemMarkedRunning) {
+          this.logger.warn(
+            `Skipping stale rejudge job for submission ${job.data.submissionId} in task ${rejudgeTaskId}.`,
+          );
+          return;
+        }
+      }
+
       const storedSubmission = await this.mainPrisma.submission.findUnique({
         where: { id: job.data.submissionId },
         include: {
@@ -796,6 +829,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       }
 
       if (
+        !rejudgeTaskId &&
         storedSubmission.status !== SubmissionStatus.QUEUED &&
         storedSubmission.status !== SubmissionStatus.RUNNING
       ) {
@@ -824,14 +858,17 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         );
       }
 
-      await this.mainPrisma.submission.update({
-        where: { id: submission.id },
-        data: {
-          status: SubmissionStatus.RUNNING,
-          verdict: SubmissionVerdict.RUNNING,
-          startedAt: new Date(),
-        },
-      });
+      const judgedStartedAt = new Date();
+      if (!rejudgeTaskId) {
+        await this.mainPrisma.submission.update({
+          where: { id: submission.id },
+          data: {
+            status: SubmissionStatus.RUNNING,
+            verdict: SubmissionVerdict.RUNNING,
+            startedAt: judgedStartedAt,
+          },
+        });
+      }
 
       const judgeBatch = await this.judgePrisma.judgeBatch.upsert({
         where: { submissionId: submission.id },
@@ -869,18 +906,42 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
                   judgeBatch.id,
                 )
               : await this.runCases(submission, manifest, judgeBatch.id);
-        await this.finalizeSubmission(
+        const finalizeResult = await this.finalizeSubmission(
           submission,
           judgeBatch.id,
           finalizedCases,
+          {
+            startedAt: judgedStartedAt,
+            preserveExistingOnSystemError: !!rejudgeTaskId,
+            notifyUser: !rejudgeTaskId,
+          },
         );
         await this.judgePrisma.judgeBatch.update({
           where: { id: judgeBatch.id },
           data: {
-            state: JudgeBatchState.COMPLETED,
+            state: finalizeResult.applied
+              ? JudgeBatchState.COMPLETED
+              : JudgeBatchState.FAILED,
+            errorMessage: finalizeResult.applied
+              ? null
+              : 'Rejudge produced SYSTEM_ERROR; previous submission result was preserved.',
           },
         });
-        if (activeBackend !== 'fast-runner') {
+        if (rejudgeTaskId) {
+          if (finalizeResult.applied) {
+            await this.markRejudgeTaskItemCompleted(
+              rejudgeTaskId,
+              submission.id,
+            );
+          } else {
+            await this.markRejudgeTaskItemFailed(
+              rejudgeTaskId,
+              submission.id,
+              'Rejudge produced SYSTEM_ERROR; previous submission result was preserved.',
+            );
+          }
+        }
+        if (finalizeResult.applied && activeBackend !== 'fast-runner') {
           this.launchFastRunnerShadow(submission, manifest, finalizedCases);
         }
       } catch (error) {
@@ -890,32 +951,67 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           data: {
             state: JudgeBatchState.FAILED,
             errorMessage:
-              error instanceof Error ? error.message : 'Unknown judge failure',
+            error instanceof Error ? error.message : 'Unknown judge failure',
           },
         });
         if (willRetry) {
-          await this.markSubmissionForJudgeRetry(submission.id, error);
+          if (rejudgeTaskId) {
+            await this.markRejudgeTaskItemPending(
+              rejudgeTaskId,
+              submission.id,
+              error,
+            );
+          } else {
+            await this.markSubmissionForJudgeRetry(submission.id, error);
+          }
         } else {
-          await this.mainPrisma.submission.update({
-            where: { id: submission.id },
-            data: {
-              status: SubmissionStatus.FAILED,
-              verdict: SubmissionVerdict.SYSTEM_ERROR,
-              compilerOutput:
-                error instanceof Error
-                  ? error.message
-                  : 'Unknown judge failure',
-              finishedAt: new Date(),
-            },
-          });
+          if (rejudgeTaskId) {
+            await this.markRejudgeTaskItemFailed(
+              rejudgeTaskId,
+              submission.id,
+              error,
+            );
+          } else {
+            await this.mainPrisma.submission.update({
+              where: { id: submission.id },
+              data: {
+                status: SubmissionStatus.FAILED,
+                verdict: SubmissionVerdict.SYSTEM_ERROR,
+                compilerOutput:
+                  error instanceof Error
+                    ? error.message
+                    : 'Unknown judge failure',
+                finishedAt: new Date(),
+              },
+            });
+          }
         }
         throw error;
       }
     } catch (error) {
       if (hasRemainingAttempts(job)) {
-        await this.markSubmissionForJudgeRetry(job.data.submissionId, error);
+        if (rejudgeTaskId) {
+          await this.markRejudgeTaskItemPending(
+            rejudgeTaskId,
+            job.data.submissionId,
+            error,
+          );
+        } else {
+          await this.markSubmissionForJudgeRetry(job.data.submissionId, error);
+        }
       } else {
-        await this.markSubmissionAsSystemError(job.data.submissionId, error);
+        if (rejudgeTaskId) {
+          await this.markRejudgeTaskItemFailed(
+            rejudgeTaskId,
+            job.data.submissionId,
+            error,
+          );
+        } else {
+          await this.markSubmissionAsSystemError(
+            job.data.submissionId,
+            error,
+          );
+        }
       }
       throw error;
     } finally {
@@ -924,16 +1020,14 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         this.releaseSubmissionProcessingLock(lockKey, lockToken),
         this.updateQueueMetrics(),
       ]);
-      if (job.data.rejudgeTaskId) {
-        await this.syncRejudgeTaskStatus(job.data.rejudgeTaskId).catch(
-          (error) => {
-            this.logger.warn(
-              `Failed to sync rejudge task ${job.data.rejudgeTaskId}: ${
-                error instanceof Error ? error.message : String(error)
-              }`,
-            );
-          },
-        );
+      if (rejudgeTaskId) {
+        await this.syncRejudgeTaskStatus(rejudgeTaskId).catch((error) => {
+          this.logger.warn(
+            `Failed to sync rejudge task ${rejudgeTaskId}: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        });
       }
     }
   }
@@ -985,33 +1079,130 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  private async markRejudgeTaskItemRunning(
+    taskId: string,
+    submissionId: string,
+  ) {
+    const result = await this.mainPrisma.rejudgeTaskItem.updateMany({
+      where: {
+        taskId,
+        submissionId,
+        status: {
+          in: [RejudgeTaskItemStatus.PENDING, RejudgeTaskItemStatus.RUNNING],
+        },
+        task: {
+          status: RejudgeTaskStatus.RUNNING,
+        },
+      },
+      data: {
+        status: RejudgeTaskItemStatus.RUNNING,
+        startedAt: new Date(),
+        finishedAt: null,
+        errorMessage: null,
+      },
+    });
+    return result.count > 0;
+  }
+
+  private async markRejudgeTaskItemPending(
+    taskId: string,
+    submissionId: string,
+    error: unknown,
+  ) {
+    await this.mainPrisma.rejudgeTaskItem.updateMany({
+      where: {
+        taskId,
+        submissionId,
+        status: RejudgeTaskItemStatus.RUNNING,
+      },
+      data: {
+        status: RejudgeTaskItemStatus.PENDING,
+        errorMessage: buildJudgeFailureMessage(error),
+        finishedAt: null,
+      },
+    });
+  }
+
+  private async markRejudgeTaskItemCompleted(
+    taskId: string,
+    submissionId: string,
+  ) {
+    await this.mainPrisma.rejudgeTaskItem.updateMany({
+      where: {
+        taskId,
+        submissionId,
+        status: {
+          in: [RejudgeTaskItemStatus.PENDING, RejudgeTaskItemStatus.RUNNING],
+        },
+      },
+      data: {
+        status: RejudgeTaskItemStatus.COMPLETED,
+        errorMessage: null,
+        finishedAt: new Date(),
+      },
+    });
+  }
+
+  private async markRejudgeTaskItemFailed(
+    taskId: string,
+    submissionId: string,
+    error: unknown,
+  ) {
+    await this.mainPrisma.rejudgeTaskItem.updateMany({
+      where: {
+        taskId,
+        submissionId,
+        status: {
+          in: [RejudgeTaskItemStatus.PENDING, RejudgeTaskItemStatus.RUNNING],
+        },
+      },
+      data: {
+        status: RejudgeTaskItemStatus.FAILED,
+        errorMessage: buildJudgeFailureMessage(error),
+        finishedAt: new Date(),
+      },
+    });
+  }
+
   private async syncRejudgeTaskStatus(taskId: string) {
     const task = await this.mainPrisma.rejudgeTask.findUnique({
       where: { id: taskId },
+      include: {
+        items: {
+          select: {
+            status: true,
+            errorMessage: true,
+          },
+        },
+      },
     });
     if (!task || task.status !== RejudgeTaskStatus.RUNNING) {
       return;
     }
 
-    const where = buildRejudgeSubmissionWhere(task);
-    const [inFlight, systemErrors] = await Promise.all([
-      this.mainPrisma.submission.count({
-        where: {
-          ...where,
-          status: {
-            in: [SubmissionStatus.QUEUED, SubmissionStatus.RUNNING],
-          },
-        },
-      }),
-      this.mainPrisma.submission.count({
-        where: {
-          ...where,
-          verdict: SubmissionVerdict.SYSTEM_ERROR,
-        },
-      }),
-    ]);
+    const targetCount = task.items.length;
+    const completedCount = task.items.filter(
+      (item) => item.status === RejudgeTaskItemStatus.COMPLETED,
+    ).length;
+    const failedItems = task.items.filter(
+      (item) => item.status === RejudgeTaskItemStatus.FAILED,
+    );
+    const failedCount = failedItems.length;
+    const inFlight = task.items.some(
+      (item) =>
+        item.status === RejudgeTaskItemStatus.PENDING ||
+        item.status === RejudgeTaskItemStatus.RUNNING,
+    );
 
-    if (inFlight > 0) {
+    if (inFlight) {
+      await this.mainPrisma.rejudgeTask.update({
+        where: { id: task.id },
+        data: {
+          targetCount,
+          completedCount,
+          failedCount,
+        },
+      });
       return;
     }
 
@@ -1019,9 +1210,17 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       where: { id: task.id },
       data: {
         status:
-          systemErrors > 0
+          failedCount > 0
             ? RejudgeTaskStatus.FAILED
             : RejudgeTaskStatus.COMPLETED,
+        targetCount,
+        completedCount,
+        failedCount,
+        errorMessage:
+          failedCount > 0
+            ? (failedItems.find((item) => item.errorMessage)?.errorMessage ??
+              `${failedCount} rejudge item(s) failed.`)
+            : null,
         finishedAt: new Date(),
       },
     });
@@ -2856,9 +3055,20 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     },
     judgeBatchId: string,
     cases: FinalizedCase[],
-  ) {
+    options: FinalizeSubmissionOptions,
+  ): Promise<FinalizeSubmissionResult> {
     const aggregate = aggregateVerdict(cases);
     const finishedAt = new Date();
+
+    if (
+      options.preserveExistingOnSystemError &&
+      aggregate.verdict === SubmissionVerdict.SYSTEM_ERROR
+    ) {
+      return {
+        applied: false,
+        aggregate,
+      };
+    }
 
     await this.mainPrisma.$transaction(async (tx) => {
       await tx.submissionCaseResult.deleteMany({
@@ -2893,9 +3103,11 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           score: aggregate.score,
           runtimeMs: aggregate.runtimeMs,
           memoryKb: aggregate.memoryKb,
+          cacheHit: false,
           compilerOutput: trimPreview(aggregate.compilerOutput),
           stdoutPreview: trimPreview(aggregate.stdoutPreview),
           stderrPreview: trimPreview(aggregate.stderrPreview),
+          startedAt: options.startedAt,
           finishedAt,
         },
       });
@@ -2961,6 +3173,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         },
       });
       if (
+        options.notifyUser !== false &&
         submission.kind === SubmissionKind.NORMAL &&
         aggregate.verdict !== SubmissionVerdict.SYSTEM_ERROR
       ) {
@@ -2983,6 +3196,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     });
 
     await this.refreshSubmissionSimilarityBestEffort(submission.id);
+    return {
+      applied: true,
+      aggregate,
+    };
   }
 
   private async resolveDomjudgeProblemId(problemNumber: number) {
@@ -4240,6 +4457,10 @@ function buildSubmissionProcessingLockKey(submissionId: string) {
   return `oj:judge:submission-lock:${submissionId}`;
 }
 
+function buildJudgeFailureMessage(error: unknown) {
+  return error instanceof Error ? error.message : 'Unknown judge failure';
+}
+
 function hasRemainingAttempts(job: Job<SubmissionJobData>) {
   const attempts =
     typeof job.opts.attempts === 'number' && job.opts.attempts > 0
@@ -4253,11 +4474,21 @@ function buildRejudgeSubmissionWhere(task: {
   problemId: string | null;
   createdAt: Date;
 }): Prisma.SubmissionWhereInput {
+  const terminalStatusFilter = {
+    status: {
+      in: [SubmissionStatus.COMPLETED, SubmissionStatus.FAILED],
+    },
+  };
+
   if (task.submissionId) {
-    return { id: task.submissionId };
+    return {
+      id: task.submissionId,
+      ...terminalStatusFilter,
+    };
   }
 
   return {
+    ...terminalStatusFilter,
     ...(task.problemId ? { problemId: task.problemId } : {}),
     submittedAt: {
       lte: task.createdAt,

@@ -704,10 +704,18 @@ export class SubmissionsService {
 
     const submission = await this.prisma.submission.findUnique({
       where: { id },
-      select: { id: true, problemId: true },
+      select: { id: true, problemId: true, status: true },
     });
     if (!submission) {
       throw new NotFoundException('Submission does not exist.');
+    }
+    if (
+      submission.status !== SubmissionStatus.COMPLETED &&
+      submission.status !== SubmissionStatus.FAILED
+    ) {
+      throw new BadRequestException(
+        'Only completed or failed submissions can be rejudged.',
+      );
     }
 
     const task = await this.prisma.rejudgeTask.create({

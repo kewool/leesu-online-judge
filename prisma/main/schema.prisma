@@ -128,6 +128,13 @@ enum RejudgeTaskStatus {
   FAILED
 }
 
+enum RejudgeTaskItemStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
 enum JudgeStrategy {
   STANDARD
   SPECIAL
@@ -639,6 +646,7 @@ model Submission {
   problem                      Problem                      @relation(fields: [problemId], references: [id], onDelete: Cascade)
   contest                      Contest?                     @relation(fields: [contestId], references: [id])
   testcaseResults              SubmissionCaseResult[]
+  rejudgeTaskItems             RejudgeTaskItem[]
   similarityProfile            SubmissionSimilarityProfile?
   similarityReviewsAsBaseline  SubmissionSimilarityReview[] @relation("SimilarityBaselineSubmission")
   similarityReviewsAsCandidate SubmissionSimilarityReview[] @relation("SimilarityCandidateSubmission")
@@ -763,18 +771,40 @@ model Notification {
 }
 
 model RejudgeTask {
-  id           String            @id @default(cuid())
-  createdById  String
-  problemId    String?
-  submissionId String?
-  reason       String            @db.Text
-  status       RejudgeTaskStatus @default(PENDING)
-  createdAt    DateTime          @default(now())
-  startedAt    DateTime?
-  finishedAt   DateTime?
-  createdBy    User              @relation(fields: [createdById], references: [id])
+  id             String            @id @default(cuid())
+  createdById    String
+  problemId      String?
+  submissionId   String?
+  reason         String            @db.Text
+  status         RejudgeTaskStatus @default(PENDING)
+  targetCount    Int               @default(0)
+  completedCount Int               @default(0)
+  failedCount    Int               @default(0)
+  errorMessage   String?           @db.Text
+  createdAt      DateTime          @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdBy      User              @relation(fields: [createdById], references: [id])
+  items          RejudgeTaskItem[]
 
   @@index([status, createdAt])
+}
+
+model RejudgeTaskItem {
+  id           String                @id @default(cuid())
+  taskId       String
+  submissionId String
+  status       RejudgeTaskItemStatus @default(PENDING)
+  errorMessage String?               @db.Text
+  createdAt    DateTime              @default(now())
+  startedAt    DateTime?
+  finishedAt   DateTime?
+  task         RejudgeTask           @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  submission   Submission            @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, submissionId])
+  @@index([status, createdAt])
+  @@index([submissionId, createdAt])
 }
 
 model AuditLog {
