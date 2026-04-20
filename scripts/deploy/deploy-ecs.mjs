@@ -619,12 +619,8 @@ function fastrunnerDefinition(region, image) {
       },
     ],
     volumesFrom: [],
-    privileged: false,
+    privileged: true,
     linuxParameters: {
-      capabilities: {
-        drop: ['ALL'],
-        add: ['CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'KILL', 'SETGID', 'SETUID', 'SYS_ADMIN'],
-      },
       tmpfs: [
         {
           containerPath: '/run/loj-fastrunner',
