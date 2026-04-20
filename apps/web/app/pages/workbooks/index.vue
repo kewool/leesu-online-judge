@@ -124,6 +124,23 @@ const activeFilterCount = computed(() => {
   return count
 })
 
+function getWorkbookProblemCount(workbook: any) {
+  return Math.max(0, Number(workbook.problemCount ?? 0))
+}
+
+function getWorkbookSolvedCount(workbook: any) {
+  return Math.min(
+    getWorkbookProblemCount(workbook),
+    Math.max(0, Number(workbook.solvedCountByMe ?? 0)),
+  )
+}
+
+function getWorkbookProgressPercentage(workbook: any) {
+  const total = getWorkbookProblemCount(workbook)
+  if (total === 0) return 0
+  return (getWorkbookSolvedCount(workbook) / total) * 100
+}
+
 function clearFilters() {
   search.value = ''
   sort.value = 'updated'
@@ -265,6 +282,21 @@ async function toggleLike(workbook: any) {
               <div class="flex items-center gap-1">
                 <Clock3 class="h-4 w-4" />
                 {{ formatDate(workbook.updatedAt) }}
+              </div>
+            </div>
+
+            <div v-if="user" class="mb-4">
+              <div class="mb-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                <span>{{ text('진행률', 'Progress') }}</span>
+                <span>
+                  {{ text('{solved} / {total}', '{solved} / {total}', { solved: getWorkbookSolvedCount(workbook), total: getWorkbookProblemCount(workbook) }) }}
+                </span>
+              </div>
+              <div class="h-1.5 overflow-hidden bg-muted">
+                <div
+                  class="h-full bg-green-500 transition-all"
+                  :style="{ width: `${getWorkbookProgressPercentage(workbook)}%` }"
+                />
               </div>
             </div>
 

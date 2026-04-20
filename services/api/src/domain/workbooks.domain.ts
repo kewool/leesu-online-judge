@@ -15,6 +15,7 @@ import {
 import {
   ProblemVisibility,
   Prisma,
+  SubmissionKind,
   SubmissionVerdict,
   UserRole,
   WorkbookVisibility,
@@ -76,6 +77,25 @@ class UpdateWorkbookDto {
 @Injectable()
 export class WorkbooksService {
   constructor(private readonly prisma: MainPrismaService) {}
+
+  private async nextWorkbookId(tx: Prisma.TransactionClient) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(42424201)`;
+    const workbooks = await tx.workbook.findMany({
+      select: { id: true },
+      orderBy: { id: 'asc' },
+    });
+
+    let nextId = 1;
+    for (const workbook of workbooks) {
+      if (workbook.id === nextId) {
+        nextId += 1;
+      } else if (workbook.id > nextId) {
+        break;
+      }
+    }
+
+    return nextId;
+  }
 
   async list(
     query: Record<string, string | undefined>,
@@ -195,9 +215,46 @@ export class WorkbooksService {
       }),
       this.prisma.workbook.count({ where }),
     ]);
+    const solvedCountByWorkbookId = new Map<number, number>();
+
+    if (user && items.length > 0) {
+      const solvedCounts = await this.prisma.workbookProblem.groupBy({
+        by: ['workbookId'],
+        where: {
+          workbookId: {
+            in: items.map((workbook) => workbook.id),
+          },
+          problem: {
+            AND: [
+              visibleProblemWhere,
+              {
+                submissions: {
+                  some: {
+                    userId: user.sub,
+                    kind: SubmissionKind.NORMAL,
+                    verdict: SubmissionVerdict.ACCEPTED,
+                  },
+                },
+              },
+            ],
+          },
+        },
+        _count: {
+          _all: true,
+        },
+      });
+
+      for (const entry of solvedCounts) {
+        solvedCountByWorkbookId.set(entry.workbookId, entry._count._all);
+      }
+    }
 
     return {
-      items: items.map((workbook) => serializeWorkbook(workbook)),
+      items: items.map((workbook) =>
+        serializeWorkbook(workbook, {
+          solvedCountByMe: solvedCountByWorkbookId.get(workbook.id) ?? 0,
+        }),
+      ),
       pagination: {
         page,
         pageSize,
@@ -207,7 +264,7 @@ export class WorkbooksService {
   }
 
   async detail(
-    publicId: number,
+    id: number,
     query: Record<string, string | undefined>,
     user?: AuthenticatedUser,
   ) {
@@ -216,7 +273,7 @@ export class WorkbooksService {
     const visibleProblemWhere = buildWorkbookProblemReadWhere(user);
     const workbook = await this.prisma.workbook.findFirst({
       where: {
-        publicId,
+        id,
         AND: buildWorkbookReadWhere(user) ? [buildWorkbookReadWhere(user)!] : undefined,
       },
       include: {
@@ -253,6 +310,7 @@ export class WorkbooksService {
                       submissions: {
                         where: {
                           userId: user.sub,
+                          kind: SubmissionKind.NORMAL,
                           verdict: SubmissionVerdict.ACCEPTED,
                         },
                         select: {
@@ -306,6 +364,7 @@ export class WorkbooksService {
                   submissions: {
                     some: {
                       userId: user.sub,
+                      kind: SubmissionKind.NORMAL,
                       verdict: SubmissionVerdict.ACCEPTED,
                     },
                   },
@@ -318,7 +377,7 @@ export class WorkbooksService {
 
     return {
       workbook: {
-        ...serializeWorkbook(workbook),
+        ...serializeWorkbook(workbook, { solvedCountByMe: solvedCountByMe }),
         problemCount: visibleProblemTotal,
       },
       pagination: {
@@ -349,28 +408,33 @@ export class WorkbooksService {
       ? await this.resolveGroupForWorkbook(dto.groupSlug.trim(), actor)
       : null;
 
-    const workbook = await this.prisma.workbook.create({
-      data: {
-        title: dto.title,
-        description: dto.description,
-        visibility: dto.visibility,
-        ownerId: actor.sub,
-        groupId: group?.id,
-        problems: {
-          create: dto.problems.map((problem) => ({
-            order: problem.order,
-            problemId: requireProblemId(problemMap, problem.problemNumber),
-          })),
+    const workbook = await this.prisma.$transaction(async (tx) => {
+      const id = await this.nextWorkbookId(tx);
+
+      return tx.workbook.create({
+        data: {
+          id,
+          title: dto.title,
+          description: dto.description,
+          visibility: dto.visibility,
+          ownerId: actor.sub,
+          groupId: group?.id,
+          problems: {
+            create: dto.problems.map((problem) => ({
+              order: problem.order,
+              problemId: requireProblemId(problemMap, problem.problemNumber),
+            })),
+          },
         },
-      },
-      include: workbookDetailInclude,
+        include: workbookDetailInclude,
+      });
     });
 
     return { workbook: serializeWorkbook(workbook) };
   }
 
   async update(
-    publicId: number,
+    id: number,
     actor: AuthenticatedUser | undefined,
     dto: UpdateWorkbookDto,
   ) {
@@ -379,10 +443,9 @@ export class WorkbooksService {
     }
 
     const workbook = await this.prisma.workbook.findUnique({
-      where: { publicId },
+      where: { id },
       select: {
         id: true,
-        publicId: true,
         ownerId: true,
         visibility: true,
         groupId: true,
@@ -455,16 +518,15 @@ export class WorkbooksService {
     return { workbook: serializeWorkbook(updated) };
   }
 
-  async delete(publicId: number, actor: AuthenticatedUser | undefined) {
+  async delete(id: number, actor: AuthenticatedUser | undefined) {
     if (!actor) {
       throw new UnauthorizedException('Authentication is required.');
     }
 
     const workbook = await this.prisma.workbook.findUnique({
-      where: { publicId },
+      where: { id },
       select: {
         id: true,
-        publicId: true,
         ownerId: true,
       },
     });
@@ -489,19 +551,18 @@ export class WorkbooksService {
     return { deleted: true };
   }
 
-  async like(publicId: number, actor: AuthenticatedUser | undefined) {
+  async like(id: number, actor: AuthenticatedUser | undefined) {
     if (!actor) {
       throw new UnauthorizedException('Authentication is required.');
     }
 
     const workbook = await this.prisma.workbook.findFirst({
       where: {
-        publicId,
+        id,
         AND: buildWorkbookReadWhere(actor) ? [buildWorkbookReadWhere(actor)!] : undefined,
       },
       select: {
         id: true,
-        publicId: true,
         ownerId: true,
         visibility: true,
         likeCount: true,
@@ -554,19 +615,18 @@ export class WorkbooksService {
     return result;
   }
 
-  async unlike(publicId: number, actor: AuthenticatedUser | undefined) {
+  async unlike(id: number, actor: AuthenticatedUser | undefined) {
     if (!actor) {
       throw new UnauthorizedException('Authentication is required.');
     }
 
     const workbook = await this.prisma.workbook.findFirst({
       where: {
-        publicId,
+        id,
         AND: buildWorkbookReadWhere(actor) ? [buildWorkbookReadWhere(actor)!] : undefined,
       },
       select: {
         id: true,
-        publicId: true,
         likeCount: true,
       },
     });
@@ -734,7 +794,7 @@ export class WorkbooksController {
     @Query() query: Record<string, string | undefined>,
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
-    return this.workbooksService.detail(parseWorkbookPublicId(id), query, user);
+    return this.workbooksService.detail(parseWorkbookId(id), query, user);
   }
 
   @Post()
@@ -750,7 +810,7 @@ export class WorkbooksController {
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
-    return this.workbooksService.like(parseWorkbookPublicId(id), user);
+    return this.workbooksService.like(parseWorkbookId(id), user);
   }
 
   @Delete(':id/like')
@@ -758,7 +818,7 @@ export class WorkbooksController {
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
-    return this.workbooksService.unlike(parseWorkbookPublicId(id), user);
+    return this.workbooksService.unlike(parseWorkbookId(id), user);
   }
 
   @Patch(':id')
@@ -767,7 +827,7 @@ export class WorkbooksController {
     @CurrentUser() user: AuthenticatedUser | undefined,
     @Body() dto: UpdateWorkbookDto,
   ) {
-    return this.workbooksService.update(parseWorkbookPublicId(id), user, dto);
+    return this.workbooksService.update(parseWorkbookId(id), user, dto);
   }
 
   @Delete(':id')
@@ -775,7 +835,7 @@ export class WorkbooksController {
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
-    return this.workbooksService.delete(parseWorkbookPublicId(id), user);
+    return this.workbooksService.delete(parseWorkbookId(id), user);
   }
 }
 
@@ -814,43 +874,47 @@ const workbookDetailInclude = {
   },
 };
 
-function serializeWorkbook(workbook: {
-  id: string;
-  publicId: number;
-  title: string;
-  description: string | null;
-  visibility: WorkbookVisibility;
-  likeCount: number;
-  createdAt: Date;
-  updatedAt: Date;
-  owner: {
-    id: string;
-    handle: string;
-    displayName: string;
-  };
-  group?: {
-    name: string;
-  } | null;
-  problems?: Array<{
-    order: number;
-    problem: {
-      number: number;
-      title: string;
-      difficulty: number | null;
-      acceptedCount: number;
-      submissionCount: number;
-      submissions?: Array<{ id: string }>;
+function serializeWorkbook(
+  workbook: {
+    id: number;
+    title: string;
+    description: string | null;
+    visibility: WorkbookVisibility;
+    likeCount: number;
+    createdAt: Date;
+    updatedAt: Date;
+    owner: {
+      id: string;
+      handle: string;
+      displayName: string;
     };
-  }>;
-  likes?: Array<{
-    userId: string;
-  }>;
-  _count?: {
-    problems: number;
-  };
-}) {
+    group?: {
+      name: string;
+    } | null;
+    problems?: Array<{
+      order: number;
+      problem: {
+        number: number;
+        title: string;
+        difficulty: number | null;
+        acceptedCount: number;
+        submissionCount: number;
+        submissions?: Array<{ id: string }>;
+      };
+    }>;
+    likes?: Array<{
+      userId: string;
+    }>;
+    _count?: {
+      problems: number;
+    };
+  },
+  options: {
+    solvedCountByMe?: number;
+  } = {},
+) {
   return {
-    id: workbook.publicId,
+    id: workbook.id,
     title: workbook.title,
     description: workbook.description,
     visibility: workbook.visibility,
@@ -861,6 +925,7 @@ function serializeWorkbook(workbook: {
     owner: workbook.owner,
     group: workbook.group ?? null,
     likedByMe: !!workbook.likes?.length,
+    solvedCountByMe: options.solvedCountByMe ?? 0,
     problems:
       workbook.problems?.map((item) => ({
         order: item.order,
@@ -873,14 +938,14 @@ function serializeWorkbook(workbook: {
   };
 }
 
-function parseWorkbookPublicId(value: string) {
-  const publicId = Number(value);
+function parseWorkbookId(value: string) {
+  const id = Number(value);
 
-  if (!Number.isInteger(publicId) || publicId <= 0) {
+  if (!Number.isInteger(id) || id <= 0) {
     throw new NotFoundException('Workbook does not exist.');
   }
 
-  return publicId;
+  return id;
 }
 
 function parseWorkbookSort(

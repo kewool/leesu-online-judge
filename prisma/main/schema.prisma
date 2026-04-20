@@ -478,8 +478,7 @@ model GroupMember {
 }
 
 model Workbook {
-  id          String             @id @default(cuid())
-  publicId    Int                @unique @default(autoincrement())
+  id          Int                @id @default(autoincrement())
   title       String
   description String?            @db.Text
   visibility  WorkbookVisibility @default(PUBLIC)
@@ -495,7 +494,7 @@ model Workbook {
 }
 
 model WorkbookProblem {
-  workbookId String
+  workbookId Int
   problemId  String
   order      Int
   workbook   Workbook @relation(fields: [workbookId], references: [id], onDelete: Cascade)
@@ -505,7 +504,7 @@ model WorkbookProblem {
 }
 
 model WorkbookLike {
-  workbookId String
+  workbookId Int
   userId     String
   createdAt  DateTime @default(now())
   workbook   Workbook @relation(fields: [workbookId], references: [id], onDelete: Cascade)

@@ -1293,6 +1293,115 @@ function serviceHasServiceConnectAlias(service, alias) {
   return getServiceConnectAliases(service).includes(alias)
 }
 
+function getAllServiceConnectAliases(service) {
+  return (service?.deployments ?? []).flatMap((deployment) =>
+    (deployment?.serviceConnectConfiguration?.services ?? []).flatMap(
+      (item) => [
+        item.discoveryName,
+        ...(item.clientAliases ?? []).map((alias) => alias.dnsName),
+      ],
+    ),
+  )
+}
+
+function waitForServiceConnectAliasRelease(
+  region,
+  cluster,
+  serviceName,
+  expectedAlias,
+  releasedAlias,
+) {
+  console.log(
+    `Waiting for ${serviceName} to release Service Connect alias ${releasedAlias}...`,
+  )
+  const startedAt = Date.now()
+  const timeoutMs = 5 * 60 * 1000
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const service = describeService(region, cluster, serviceName)
+    if (!service) {
+      throw new Error(`Service ${serviceName} was not found.`)
+    }
+
+    const primary = getPrimaryDeployment(service)
+    if (!primary) {
+      throw new Error(`Service ${serviceName} has no PRIMARY deployment.`)
+    }
+
+    const runningCount = Number(service.runningCount ?? 0)
+    const desiredCount = Number(service.desiredCount ?? 0)
+    const pendingCount = Number(service.pendingCount ?? 0)
+    const primaryRunningCount = Number(primary.runningCount ?? 0)
+    const primaryDesiredCount = Number(primary.desiredCount ?? 0)
+    const rolloutState = primary.rolloutState ?? 'UNKNOWN'
+    const primaryAliases = getServiceConnectAliases(service)
+    const allAliases = getAllServiceConnectAliases(service)
+    const hasExpectedAlias = primaryAliases.includes(expectedAlias)
+    const hasReleasedAlias = allAliases.includes(releasedAlias)
+
+    console.log(
+      `  ${serviceName}: rollout=${rolloutState} primaryRunning=${primaryRunningCount}/${primaryDesiredCount} serviceRunning=${runningCount}/${desiredCount} pending=${pendingCount} aliases=${allAliases.join(',') || '-'}`,
+    )
+
+    if (rolloutState === 'FAILED') {
+      throw new Error(
+        `Service ${serviceName} Service Connect update failed: ${
+          primary.rolloutStateReason ?? 'unknown reason'
+        }`,
+      )
+    }
+
+    if (
+      hasExpectedAlias &&
+      !hasReleasedAlias &&
+      primaryDesiredCount >= desiredCount &&
+      primaryRunningCount >= desiredCount &&
+      runningCount >= desiredCount &&
+      pendingCount === 0
+    ) {
+      return
+    }
+
+    sleep(5000)
+  }
+
+  throw new Error(
+    `Timed out waiting for ${serviceName} to release Service Connect alias ${releasedAlias}.`,
+  )
+}
+
+function retryStableOrchestratorServiceConnectPromotion(
+  region,
+  cluster,
+  serviceName,
+  namespace,
+) {
+  const stableAlias = SERVICE_CONFIG.orchestrator.serviceConnect.stableAlias
+  const startedAt = Date.now()
+  const timeoutMs = 5 * 60 * 1000
+  let lastError = null
+
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      updateServiceConnectConfiguration(
+        region,
+        cluster,
+        serviceName,
+        buildOrchestratorStableServiceConnectConfiguration(namespace),
+      )
+      return
+    } catch (error) {
+      lastError = error
+      console.warn(
+        `Service Connect alias ${stableAlias} is not available yet. Retrying in 5 seconds...`,
+      )
+      sleep(5000)
+    }
+  }
+
+  throw lastError
+}
+
 export function promoteOrchestratorServiceConnect(
   region,
   cluster,
@@ -1323,11 +1432,20 @@ export function promoteOrchestratorServiceConnect(
       namespace,
     )
     waitForService(region, cluster, context.active.serviceName)
-    updateServiceConnectConfiguration(
+    waitForServiceConnectAliasRelease(
+      region,
+      cluster,
+      context.active.serviceName,
+      SERVICE_CONFIG.orchestrator.serviceConnect.previewAliases[
+        context.active.slot
+      ],
+      stableAlias,
+    )
+    retryStableOrchestratorServiceConnectPromotion(
       region,
       cluster,
       context.inactive.serviceName,
-      buildOrchestratorStableServiceConnectConfiguration(namespace),
+      namespace,
     )
   }
 }

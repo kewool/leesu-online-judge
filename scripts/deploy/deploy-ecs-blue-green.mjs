@@ -48,8 +48,7 @@ if (hasFlag('--help')) {
 
 Behavior:
   - api/web use ALB target-group switching
-  - orchestrator uses a paired blue/green flow with api
-  - if orchestrator is requested, api is implicitly refreshed in the inactive slot
+  - orchestrator uses Service Connect alias switching and does not require api redeploy
 
 Usage:
   npm run deploy:ecs:blue-green -- -- --services api,web --tag 20260418-8
@@ -102,16 +101,6 @@ const {
 
 const explicitlyRequestedServices = new Set(config.services)
 const services = [...config.services]
-if (explicitlyRequestedServices.has('orchestrator') && !services.includes('api')) {
-  services.splice(
-    Math.max(services.indexOf('orchestrator') + 1, 0),
-    0,
-    'api',
-  )
-  console.log(
-    'orchestrator deploy requires api slot refresh. Added api to the blue/green plan.',
-  )
-}
 
 const albContext = ensureAlbContext(region, albName, apiHost)
 const serviceContexts = {}
@@ -187,8 +176,7 @@ if (services.includes('api')) {
     )
 
   taskDefinitions.api =
-    explicitlyRequestedServices.has('api') ||
-    explicitlyRequestedServices.has('orchestrator')
+    explicitlyRequestedServices.has('api')
       ? registerTaskDefinitionRevisionWithOverrides(
           region,
           'api',
@@ -320,6 +308,21 @@ if (services.includes('orchestrator')) {
   console.log(
     `Prepared orchestrator ${context.inactive.slot} slot (${context.inactive.serviceName} -> ${context.inactive.hostName}).`,
   )
+
+  if (!services.includes('api')) {
+    promoteOrchestratorServiceConnect(
+      region,
+      cluster,
+      serviceContexts.orchestrator,
+      serviceConnectNamespace,
+    )
+    if (shouldWait) {
+      waitForService(region, cluster, context.inactive.serviceName)
+    }
+
+    waitPostSwitchBeforeCleanup('orchestrator', context, desiredCount)
+    cleanupServiceSlot('orchestrator', context)
+  }
 }
 
 if (services.includes('api')) {
