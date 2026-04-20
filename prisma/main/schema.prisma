@@ -200,6 +200,7 @@ model User {
   problemNotes                 ProblemNote[]
   notifications                Notification[]
   refreshTokens                RefreshToken[]
+  passwordResetTokens          PasswordResetToken[]
   posts                        Post[]
   comments                     Comment[]
   postReports                  PostReport[]                 @relation("PostReporter")
@@ -235,6 +236,21 @@ model RefreshToken {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+}
+
+model PasswordResetToken {
+  id             String    @id @default(cuid())
+  userId         String
+  tokenHash      String    @unique
+  requesterIp    String?
+  requesterAgent String?
+  expiresAt      DateTime
+  usedAt         DateTime?
+  createdAt      DateTime  @default(now())
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
 }
 
 model Problem {

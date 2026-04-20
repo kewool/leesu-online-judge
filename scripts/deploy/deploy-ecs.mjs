@@ -12,6 +12,7 @@ const DEFAULT_SERVICE_CONNECT_NAMESPACE =
   process.env.ECS_SERVICE_CONNECT_NAMESPACE ?? 'loj-internal'
 const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
+const API_SECRET_NAME = process.env.API_SECRET_NAME ?? 'loj-prod-api-env'
 const DOMJUDGE_SECRET_NAME = process.env.DOMJUDGE_SECRET_NAME ?? 'loj-prod-domjudge-env'
 const DOMJUDGE_SERVER_BASE_URL =
   process.env.DOMJUDGE_SERVER_BASE_URL ?? 'http://domjudge-server/'
@@ -30,6 +31,15 @@ const ORCHESTRATOR_FAST_RUNNER_ENV_NAMES = [
   'FAST_RUNNER_SHADOW_MODE',
   'FAST_RUNNER_DEFAULT_CHECKER_POLICY',
   'FAST_RUNNER_REQUEST_TIMEOUT_MS',
+]
+const API_PASSWORD_RESET_SECRET_NAMES = [
+  'SMTP_HOST',
+  'SMTP_PORT',
+  'SMTP_SECURE',
+  'SMTP_USER',
+  'SMTP_PASSWORD',
+  'MAIL_FROM',
+  'PASSWORD_RESET_TOKEN_TTL_MINUTES',
 ]
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
 const DEPLOY_ORDER = [
@@ -709,6 +719,25 @@ function applyEnvironmentOverrides(container, environment, removeSecrets = []) {
   }
 }
 
+function applySecretOverrides(container, secrets) {
+  const secretNames = new Set(secrets.map((secret) => secret.name))
+  const mergedSecrets = new Map(
+    (container.secrets ?? [])
+      .filter((secret) => !secretNames.has(secret.name))
+      .map((secret) => [secret.name, secret]),
+  )
+
+  for (const secret of secrets) {
+    mergedSecrets.set(secret.name, secret)
+  }
+
+  return {
+    ...container,
+    secrets: Array.from(mergedSecrets.values()),
+    environment: (container.environment ?? []).filter((item) => !secretNames.has(item.name)),
+  }
+}
+
 function applyOrchestratorBackendOverrides(container) {
   const backend = readArg(
     '--judge-backend',
@@ -772,6 +801,22 @@ function applyOrchestratorBackendOverrides(container) {
 }
 
 function applyServiceTaskOverrides(region, service, input, image) {
+  if (service === 'api') {
+    const secretArn = resolveSecretArn(region, API_SECRET_NAME)
+    input.containerDefinitions = input.containerDefinitions.map((container) =>
+      container.name === SERVICE_CONFIG[service].container
+        ? applySecretOverrides(
+            {
+              ...container,
+              image,
+            },
+            secretEntries(secretArn, API_PASSWORD_RESET_SECRET_NAMES),
+          )
+        : container,
+    )
+    return input
+  }
+
   if (service === 'orchestrator') {
     input.containerDefinitions = input.containerDefinitions.map((container) =>
       container.name === SERVICE_CONFIG[service].container

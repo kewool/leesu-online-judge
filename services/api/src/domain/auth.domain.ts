@@ -9,12 +9,13 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   Post,
   Req,
   Res,
   UnauthorizedException,
 } from '@nestjs/common';
-import { createHash } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma, UserRole } from '@prisma/client';
 import { compare, hash } from 'bcrypt';
@@ -32,6 +33,7 @@ import type { Request, Response } from 'express';
 import { CurrentUser, Public, type AuthenticatedUser } from '../common/auth';
 import { apiConfig } from '../common/config';
 import { SUPPORTED_LOCALES, normalizeLocale } from '../common/locales';
+import { MailService } from '../common/mail.service';
 import { MainPrismaService } from '../common/prisma.service';
 import { AppRedisService } from '../common/redis.service';
 import {
@@ -75,6 +77,25 @@ class LoginDto {
   rememberMe?: boolean;
 }
 
+class PasswordResetRequestDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(255)
+  handleOrEmail!: string;
+}
+
+class PasswordResetConfirmDto {
+  @IsString()
+  @MinLength(32)
+  @MaxLength(512)
+  token!: string;
+
+  @IsString()
+  @MinLength(8)
+  @MaxLength(128)
+  password!: string;
+}
+
 type AuthResponse = {
   user: {
     id: string;
@@ -105,10 +126,13 @@ type RefreshedAuthResponse = {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: MainPrismaService,
     private readonly jwtService: JwtService,
     private readonly redis: AppRedisService,
+    private readonly mailService: MailService,
   ) {}
 
   async register(
@@ -349,6 +373,132 @@ export class AuthService {
     }
   }
 
+  async requestPasswordReset(
+    dto: PasswordResetRequestDto,
+    requestMeta?: { ip?: string | null; userAgent?: string | null },
+  ): Promise<{ success: true; debugResetUrl?: string }> {
+    const handleOrEmail = dto.handleOrEmail.trim();
+    const normalizedIdentifier = handleOrEmail.toLowerCase();
+
+    await this.assertPublicAuthRateLimit(
+      'password-reset:ip',
+      requestMeta?.ip ?? null,
+      5,
+      60 * 60,
+    );
+    await this.assertPublicAuthRateLimit(
+      `password-reset:id:${normalizedIdentifier}`,
+      requestMeta?.ip ?? null,
+      3,
+      60 * 60,
+    );
+
+    const user = await this.prisma.user.findFirst({
+      where: {
+        OR: [{ handle: handleOrEmail }, { email: normalizedIdentifier }],
+      },
+    });
+
+    if (!user) {
+      return { success: true };
+    }
+
+    const rawToken = randomBytes(32).toString('base64url');
+    const tokenHash = hashPasswordResetToken(rawToken);
+    const expiresAt = new Date(
+      Date.now() + apiConfig.passwordReset.tokenTtlMinutes * 60 * 1000,
+    );
+    const resetUrl = buildPasswordResetUrl(rawToken);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.passwordResetToken.updateMany({
+        where: {
+          userId: user.id,
+          usedAt: null,
+        },
+        data: {
+          usedAt: new Date(),
+        },
+      });
+      await tx.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          tokenHash,
+          requesterIp: requestMeta?.ip ?? null,
+          requesterAgent: truncateNullable(requestMeta?.userAgent, 255),
+          expiresAt,
+        },
+      });
+    });
+
+    let delivered = false;
+    try {
+      delivered = await this.mailService.sendPasswordReset({
+        email: user.email,
+        displayName: user.displayName,
+        resetUrl,
+        expiresInMinutes: apiConfig.passwordReset.tokenTtlMinutes,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to send password reset mail for user ${user.id}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+
+    if (!delivered && apiConfig.env !== 'production') {
+      return { success: true, debugResetUrl: resetUrl };
+    }
+
+    return { success: true };
+  }
+
+  async confirmPasswordReset(
+    dto: PasswordResetConfirmDto,
+  ): Promise<{ success: true }> {
+    const now = new Date();
+    const tokenHash = hashPasswordResetToken(dto.token.trim());
+    const passwordHash = await hash(dto.password, 12);
+
+    await this.prisma.$transaction(async (tx) => {
+      const resetToken = await tx.passwordResetToken.findUnique({
+        where: { tokenHash },
+      });
+
+      if (
+        !resetToken ||
+        resetToken.usedAt ||
+        resetToken.expiresAt.getTime() <= now.getTime()
+      ) {
+        throw new BadRequestException(
+          'Password reset link is invalid or expired.',
+        );
+      }
+
+      await tx.user.update({
+        where: { id: resetToken.userId },
+        data: { passwordHash },
+      });
+      await tx.passwordResetToken.updateMany({
+        where: {
+          userId: resetToken.userId,
+          usedAt: null,
+        },
+        data: { usedAt: now },
+      });
+      await tx.refreshToken.updateMany({
+        where: {
+          userId: resetToken.userId,
+          revokedAt: null,
+        },
+        data: { revokedAt: now },
+      });
+    });
+
+    return { success: true };
+  }
+
   async me(user: AuthenticatedUser | undefined): Promise<AuthResponse> {
     if (!user) {
       throw new UnauthorizedException('User is not authenticated.');
@@ -471,6 +621,26 @@ export class AuthController {
       },
     );
     return { accessToken };
+  }
+
+  @Public()
+  @HttpCode(200)
+  @Post('password-reset/request')
+  async requestPasswordReset(
+    @Body() dto: PasswordResetRequestDto,
+    @Req() request: Request,
+  ) {
+    return this.authService.requestPasswordReset(dto, {
+      ip: request.ip,
+      userAgent: request.get('user-agent'),
+    });
+  }
+
+  @Public()
+  @HttpCode(200)
+  @Post('password-reset/confirm')
+  async confirmPasswordReset(@Body() dto: PasswordResetConfirmDto) {
+    return this.authService.confirmPasswordReset(dto);
   }
 
   @Public()
@@ -629,6 +799,23 @@ async function findMatchingRefreshToken(
 
 function hashRefreshToken(rawRefreshToken: string) {
   return `sha256:${createHash('sha256').update(rawRefreshToken).digest('hex')}`;
+}
+
+function hashPasswordResetToken(rawToken: string) {
+  return `sha256:${createHash('sha256').update(rawToken).digest('hex')}`;
+}
+
+function buildPasswordResetUrl(rawToken: string) {
+  const url = new URL('/reset-password', apiConfig.urls.app);
+  url.searchParams.set('token', rawToken);
+  return url.toString();
+}
+
+function truncateNullable(value: string | null | undefined, maxLength: number) {
+  if (!value) {
+    return null;
+  }
+  return value.length > maxLength ? value.slice(0, maxLength) : value;
 }
 
 function normalizeAuthIp(ipAddress: string | null | undefined) {

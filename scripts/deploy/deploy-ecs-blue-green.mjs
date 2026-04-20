@@ -1,6 +1,7 @@
 import {
   awsText,
   buildAndPushImage,
+  buildApiRuntimeOverrides,
   buildApiClientServiceConnectConfiguration,
   buildOrchestratorJudgeBackendOverrides,
   buildOrchestratorGreenServiceConnectConfiguration,
@@ -15,6 +16,7 @@ import {
   getRepoRoot,
   getServiceContainerImage,
   hasFlag,
+  mergeContainerOverrides,
   printBlueGreenPlan,
   readArg,
   registerTaskDefinitionRevision,
@@ -194,17 +196,20 @@ if (services.includes('api')) {
     )
 
   const apiOverrides =
-    services.includes('orchestrator')
-      ? {
-          removeSecrets: ['ORCHESTRATOR_BASE_URL'],
-          environment: [
-            {
-              name: 'ORCHESTRATOR_BASE_URL',
-              value: `http://${serviceContexts.orchestrator.inactive.hostName}:4010`,
-            },
-          ],
-        }
-      : undefined
+    mergeContainerOverrides(
+      buildApiRuntimeOverrides(region),
+      services.includes('orchestrator')
+        ? {
+            removeSecrets: ['ORCHESTRATOR_BASE_URL'],
+            environment: [
+              {
+                name: 'ORCHESTRATOR_BASE_URL',
+                value: `http://${serviceContexts.orchestrator.inactive.hostName}:4010`,
+              },
+            ],
+          }
+        : undefined,
+    )
 
   taskDefinitions.api =
     explicitlyRequestedServices.has('api') ||

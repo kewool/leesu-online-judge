@@ -43,16 +43,37 @@ const envSchema = z
     TURNSTILE_SITE_KEY: z.string().min(1).optional(),
     TURNSTILE_SECRET_KEY: z.string().min(1).optional(),
     TURNSTILE_PASS_TTL_SECONDS: z.coerce.number().int().positive().default(900),
+    SMTP_HOST: z.string().min(1).optional(),
+    SMTP_PORT: z.coerce.number().int().positive().default(587),
+    SMTP_SECURE: booleanFromEnv.default(false),
+    SMTP_USER: z.string().min(1).optional(),
+    SMTP_PASSWORD: z.string().min(1).optional(),
+    MAIL_FROM: z.string().min(1).optional(),
+    PASSWORD_RESET_TOKEN_TTL_MINUTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(30),
   })
   .superRefine((value, ctx) => {
     const hasAccessKey = !!value.S3_ACCESS_KEY;
     const hasSecretKey = !!value.S3_SECRET_KEY;
+    const hasSmtpUser = !!value.SMTP_USER;
+    const hasSmtpPassword = !!value.SMTP_PASSWORD;
 
     if (hasAccessKey !== hasSecretKey) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'S3_ACCESS_KEY and S3_SECRET_KEY must be provided together.',
         path: hasAccessKey ? ['S3_SECRET_KEY'] : ['S3_ACCESS_KEY'],
+      });
+    }
+
+    if (hasSmtpUser !== hasSmtpPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'SMTP_USER and SMTP_PASSWORD must be provided together.',
+        path: hasSmtpUser ? ['SMTP_PASSWORD'] : ['SMTP_USER'],
       });
     }
   });
@@ -95,6 +116,18 @@ export const apiConfig = {
     secretKey: parsed.TURNSTILE_SECRET_KEY ?? null,
     passTtlSeconds: parsed.TURNSTILE_PASS_TTL_SECONDS,
     enabled: !!parsed.TURNSTILE_SITE_KEY && !!parsed.TURNSTILE_SECRET_KEY,
+  },
+  mail: {
+    smtpHost: parsed.SMTP_HOST ?? null,
+    smtpPort: parsed.SMTP_PORT,
+    smtpSecure: parsed.SMTP_SECURE,
+    smtpUser: parsed.SMTP_USER ?? null,
+    smtpPassword: parsed.SMTP_PASSWORD ?? null,
+    from: parsed.MAIL_FROM ?? null,
+    enabled: !!parsed.SMTP_HOST && !!parsed.MAIL_FROM,
+  },
+  passwordReset: {
+    tokenTtlMinutes: parsed.PASSWORD_RESET_TOKEN_TTL_MINUTES,
   },
 };
 

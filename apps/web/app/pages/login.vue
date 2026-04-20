@@ -92,6 +92,11 @@ async function handleSubmit() {
               />
               {{ text('로그인 유지', 'Keep me signed in') }}
             </label>
+            <div class="text-right">
+              <NuxtLink to="/forgot-password" class="text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">
+                {{ text('비밀번호를 잊으셨나요?', 'Forgot your password?') }}
+              </NuxtLink>
+            </div>
           </div>
 
           <div class="ui-card-footer flex-col gap-4 pt-4">

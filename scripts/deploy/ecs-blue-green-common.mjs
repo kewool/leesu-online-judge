@@ -20,6 +20,16 @@ const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
 const DEFAULT_ORCHESTRATOR_SECRET_NAME =
   process.env.ORCHESTRATOR_SECRET_NAME ?? 'loj-prod-orchestrator-env'
+const DEFAULT_API_SECRET_NAME = process.env.API_SECRET_NAME ?? 'loj-prod-api-env'
+const API_PASSWORD_RESET_SECRET_NAMES = [
+  'SMTP_HOST',
+  'SMTP_PORT',
+  'SMTP_SECURE',
+  'SMTP_USER',
+  'SMTP_PASSWORD',
+  'MAIL_FROM',
+  'PASSWORD_RESET_TOKEN_TTL_MINUTES',
+]
 const ORCHESTRATOR_DOMJUDGE_SECRET_NAMES = [
   'JUDGE_BACKEND',
   'DOMJUDGE_BASE_URL',
@@ -321,6 +331,40 @@ function resolveSecretArn(region, secretName) {
     '--output',
     'text',
   ])
+}
+
+export function buildApiRuntimeOverrides(region) {
+  const secretArn = resolveSecretArn(region, DEFAULT_API_SECRET_NAME)
+
+  return {
+    addSecrets: secretEntries(secretArn, API_PASSWORD_RESET_SECRET_NAMES),
+  }
+}
+
+export function mergeContainerOverrides(...overrides) {
+  return overrides.reduce(
+    (merged, override) => {
+      if (!override) {
+        return merged
+      }
+
+      return {
+        removeSecrets: [
+          ...(merged.removeSecrets ?? []),
+          ...(override.removeSecrets ?? []),
+        ],
+        environment: [
+          ...(merged.environment ?? []),
+          ...(override.environment ?? []),
+        ],
+        addSecrets: [
+          ...(merged.addSecrets ?? []),
+          ...(override.addSecrets ?? []),
+        ],
+      }
+    },
+    {},
+  )
 }
 
 export function buildOrchestratorJudgeBackendOverrides(region) {
