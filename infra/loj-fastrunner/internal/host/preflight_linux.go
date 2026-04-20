@@ -5,7 +5,9 @@ package host
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 
 	"github.com/ohxorud-dev/puri/infra/loj-fastrunner/internal/config"
@@ -68,6 +70,10 @@ func checkCgroupRoot(report *PreflightReport, cfg config.Config) {
 		report.add("cgroup_root", CheckFailed, fmt.Sprintf("cannot create %s: %v", cfg.CgroupRoot, err))
 		return
 	}
+	if err := enableRequiredCgroupControllers(cfg.CgroupRoot, len(cfg.CPUAffinity) > 0); err != nil {
+		report.add("cgroup_root", CheckFailed, err.Error())
+		return
+	}
 
 	testPath, err := os.MkdirTemp(cfg.CgroupRoot, ".write-test-")
 	if err != nil {
@@ -77,6 +83,31 @@ func checkCgroupRoot(report *PreflightReport, cfg config.Config) {
 	_ = os.Remove(testPath)
 
 	report.add("cgroup_root", CheckOK, cfg.CgroupRoot)
+}
+
+func enableRequiredCgroupControllers(root string, requireCpuset bool) error {
+	availableContent, err := os.ReadFile(filepath.Join(root, "cgroup.controllers"))
+	if err != nil {
+		return fmt.Errorf("cannot read %s cgroup.controllers: %v", root, err)
+	}
+	available := make(map[string]struct{})
+	for _, controller := range strings.Fields(string(availableContent)) {
+		available[controller] = struct{}{}
+	}
+
+	required := []string{"cpu", "memory", "pids"}
+	if requireCpuset {
+		required = append(required, "cpuset")
+	}
+	for _, controller := range required {
+		if _, ok := available[controller]; !ok {
+			return fmt.Errorf("required cgroup controller %q is not available in %s", controller, root)
+		}
+		if err := os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("+"+controller), 0o644); err != nil {
+			return fmt.Errorf("cannot enable cgroup controller %q in %s: %v", controller, root, err)
+		}
+	}
+	return nil
 }
 
 func checkTmpfsWorkdir(report *PreflightReport, cfg config.Config) {

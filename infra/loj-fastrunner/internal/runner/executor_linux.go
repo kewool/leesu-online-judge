@@ -315,6 +315,9 @@ func createLinuxCgroup(cfg config.Config, spec ExecSpec) (*linuxCgroup, error) {
 	if name == "" {
 		name = fmt.Sprintf("exec-%d", time.Now().UnixNano())
 	}
+	if err := enableCgroupControllers(cfg.CgroupRoot, len(cfg.CPUAffinity) > 0); err != nil {
+		return nil, err
+	}
 	path := filepath.Join(cfg.CgroupRoot, name)
 	if err := os.RemoveAll(path); err != nil {
 		return nil, err
@@ -355,6 +358,31 @@ func createLinuxCgroup(cfg config.Config, spec ExecSpec) (*linuxCgroup, error) {
 	}
 	cg.fd = fd
 	return cg, nil
+}
+
+func enableCgroupControllers(root string, requireCpuset bool) error {
+	availableContent, err := os.ReadFile(filepath.Join(root, "cgroup.controllers"))
+	if err != nil {
+		return fmt.Errorf("read cgroup controllers: %w", err)
+	}
+	available := make(map[string]struct{})
+	for _, controller := range strings.Fields(string(availableContent)) {
+		available[controller] = struct{}{}
+	}
+
+	required := []string{"cpu", "memory", "pids"}
+	if requireCpuset {
+		required = append(required, "cpuset")
+	}
+	for _, controller := range required {
+		if _, ok := available[controller]; !ok {
+			return fmt.Errorf("required cgroup controller %q is not available in %s", controller, root)
+		}
+		if err := os.WriteFile(filepath.Join(root, "cgroup.subtree_control"), []byte("+"+controller), 0o644); err != nil {
+			return fmt.Errorf("enable cgroup controller %q in %s: %w", controller, root, err)
+		}
+	}
+	return nil
 }
 
 func (cg *linuxCgroup) FD() int {

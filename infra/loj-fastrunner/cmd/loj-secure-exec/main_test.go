@@ -1,0 +1,35 @@
+//go:build linux
+
+package main
+
+import "testing"
+
+func TestParseOptionsRequiresSandboxIdentity(t *testing.T) {
+	if _, err := parseOptions([]string{"--", "true"}); err == nil {
+		t.Fatal("expected missing uid/gid to fail")
+	}
+}
+
+func TestParseOptionsAcceptsIdentityAndCommand(t *testing.T) {
+	opts, err := parseOptions([]string{
+		"--uid=50001",
+		"--gid",
+		"50002",
+		"--work-dir=/tmp/job",
+		"--",
+		"echo",
+		"ok",
+	})
+	if err != nil {
+		t.Fatalf("parseOptions failed: %v", err)
+	}
+	if opts.uid != 50001 || opts.gid != 50002 {
+		t.Fatalf("unexpected identity %d:%d", opts.uid, opts.gid)
+	}
+	if opts.workDir != "/tmp/job" {
+		t.Fatalf("unexpected workDir %q", opts.workDir)
+	}
+	if len(opts.command) != 2 || opts.command[0] != "echo" || opts.command[1] != "ok" {
+		t.Fatalf("unexpected command %#v", opts.command)
+	}
+}
