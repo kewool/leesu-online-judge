@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"fmt"
+	"log"
 	"sort"
 	"sync"
 	"time"
@@ -31,6 +32,7 @@ const (
 
 type JobManager struct {
 	mu        sync.Mutex
+	cfg       config.Config
 	engine    *runner.Engine
 	slots     chan int
 	maxQueue  int
@@ -76,6 +78,7 @@ type JobStats struct {
 
 func NewJobManager(cfg config.Config, version string) *JobManager {
 	manager := &JobManager{
+		cfg:       cfg,
 		engine:    runner.NewEngine(cfg, version),
 		slots:     make(chan int, cfg.MaxParallelJobs),
 		maxQueue:  cfg.MaxQueueSize,
@@ -215,10 +218,12 @@ func (manager *JobManager) run(ctx context.Context, jobID string) {
 	}
 	job.CompletedAt = &completedAt
 	if err != nil {
+		manager.logExecutionError(jobID, request, err)
 		job.Status = JobFailed
 		job.Error = err.Error()
 		return
 	}
+	manager.logSystemErrorResponse(jobID, request, response)
 	job.Status = JobCompleted
 	job.Response = &response
 }
@@ -234,7 +239,41 @@ func (manager *JobManager) RunSync(ctx context.Context, request runner.JobReques
 		manager.slots <- slot
 	}()
 
-	return manager.engine.ExecuteWithSandbox(ctx, request, manager.engine.SandboxIdentity(slot), nil)
+	response, err := manager.engine.ExecuteWithSandbox(ctx, request, manager.engine.SandboxIdentity(slot), nil)
+	if err != nil {
+		manager.logExecutionError("sync", request, err)
+		return response, err
+	}
+	manager.logSystemErrorResponse("sync", request, response)
+	return response, nil
+}
+
+func (manager *JobManager) logExecutionError(jobID string, request runner.JobRequest, err error) {
+	log.Printf(
+		"loj-fastrunner execution_error job_id=%s submission_id=%s language=%s work_dir=%s sandboxd_socket=%s error=%v",
+		jobID,
+		request.SubmissionID,
+		request.LanguageKey,
+		manager.cfg.WorkDir,
+		manager.cfg.SandboxdSocket,
+		err,
+	)
+}
+
+func (manager *JobManager) logSystemErrorResponse(jobID string, request runner.JobRequest, response runner.JobResponse) {
+	if response.Verdict != "SYSTEM_ERROR" {
+		return
+	}
+	log.Printf(
+		"loj-fastrunner system_error job_id=%s submission_id=%s language=%s work_dir=%s sandboxd_socket=%s message=%q cases=%d",
+		jobID,
+		request.SubmissionID,
+		request.LanguageKey,
+		manager.cfg.WorkDir,
+		manager.cfg.SandboxdSocket,
+		response.Message,
+		len(response.Cases),
+	)
 }
 
 func (manager *JobManager) recordEvent(jobID string, event runner.Event) {

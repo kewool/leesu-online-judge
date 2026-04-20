@@ -47,6 +47,7 @@ import {
 import {
   FastRunnerClient,
   FastRunnerHttpError,
+  isRetryableRunnerRequestError,
   type FastRunnerJobRequest,
   type FastRunnerJobResponse,
   type FastRunnerJobSnapshot,
@@ -84,6 +85,8 @@ const SUBMISSION_LOCK_BUSY_RETRY_DELAY_MS = 5 * 1000;
 const FAST_RUNNER_SHADOW_CASE_FETCH_CHUNK_SIZE = 16;
 const FAST_RUNNER_SHADOW_POLL_INTERVAL_MS = 250;
 const FAST_RUNNER_ASSET_URL_TTL_SECONDS = 3600;
+const FAST_RUNNER_TRANSIENT_RETRY_DELAY_MS = 15 * 1000;
+const FAST_RUNNER_TRANSIENT_RETRY_WINDOW_MS = 15 * 60 * 1000;
 const SUBMISSION_JOB_ATTEMPTS = 3;
 const SUBMISSION_JOB_BACKOFF_MS = 2000;
 const SUBMISSION_RECOVERY_LOCK_TTL_MS = 2 * 60 * 1000;
@@ -104,6 +107,13 @@ type SubmissionJobData = {
   submissionId: string;
   rejudgeTaskId?: string;
 };
+
+class FastRunnerTransientJudgeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'FastRunnerTransientJudgeError';
+  }
+}
 
 type FinalizedCase = {
   caseIndex: number;
@@ -945,6 +955,19 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           this.launchFastRunnerShadow(submission, manifest, finalizedCases);
         }
       } catch (error) {
+        if (error instanceof DelayedError) {
+          throw error;
+        }
+
+        if (this.shouldDelayFastRunnerTransientRetry(job, error)) {
+          await this.delayFastRunnerTransientRetry(
+            job,
+            submission.id,
+            rejudgeTaskId,
+            error,
+          );
+        }
+
         const willRetry = hasRemainingAttempts(job);
         await this.judgePrisma.judgeBatch.update({
           where: { id: judgeBatch.id },
@@ -989,6 +1012,19 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         throw error;
       }
     } catch (error) {
+      if (error instanceof DelayedError) {
+        throw error;
+      }
+
+      if (this.shouldDelayFastRunnerTransientRetry(job, error)) {
+        await this.delayFastRunnerTransientRetry(
+          job,
+          job.data.submissionId,
+          rejudgeTaskId,
+          error,
+        );
+      }
+
       if (hasRemainingAttempts(job)) {
         if (rejudgeTaskId) {
           await this.markRejudgeTaskItemPending(
@@ -1077,6 +1113,39 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         finishedAt: null,
       },
     });
+  }
+
+  private shouldDelayFastRunnerTransientRetry(
+    job: Job<SubmissionJobData>,
+    error: unknown,
+  ) {
+    if (orchestratorConfig.judgeBackend !== 'fast-runner') {
+      return false;
+    }
+    if (!isFastRunnerTransientError(error)) {
+      return false;
+    }
+    return Date.now() - job.timestamp < FAST_RUNNER_TRANSIENT_RETRY_WINDOW_MS;
+  }
+
+  private async delayFastRunnerTransientRetry(
+    job: Job<SubmissionJobData>,
+    submissionId: string,
+    rejudgeTaskId: string | undefined,
+    error: unknown,
+  ): Promise<never> {
+    const message = buildJudgeFailureMessage(error);
+    this.logger.warn(
+      `Fast runner transient failure for submission ${submissionId}; retrying in ${FAST_RUNNER_TRANSIENT_RETRY_DELAY_MS}ms: ${message}`,
+    );
+
+    if (rejudgeTaskId) {
+      await this.markRejudgeTaskItemPending(rejudgeTaskId, submissionId, error);
+    } else {
+      await this.markSubmissionForJudgeRetry(submissionId, error);
+    }
+
+    return delayJobRetry(job, FAST_RUNNER_TRANSIENT_RETRY_DELAY_MS);
   }
 
   private async markRejudgeTaskItemRunning(
@@ -1428,6 +1497,12 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     if (!completed.response) {
       throw new InternalServerErrorException(
         `Fast runner job ${submitted.jobId} completed without response.`,
+      );
+    }
+
+    if (isFastRunnerSystemErrorResponse(completed.response)) {
+      throw new FastRunnerTransientJudgeError(
+        summarizeFastRunnerSystemError(submitted.jobId, completed.response),
       );
     }
 
@@ -4438,7 +4513,10 @@ function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function delayJobRetry(job: Job<SubmissionJobData>, delayMs: number) {
+async function delayJobRetry(
+  job: Job<SubmissionJobData>,
+  delayMs: number,
+): Promise<never> {
   await job.moveToDelayed(Date.now() + delayMs, job.token);
   throw new DelayedError();
 }
@@ -4459,6 +4537,48 @@ function buildSubmissionProcessingLockKey(submissionId: string) {
 
 function buildJudgeFailureMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Unknown judge failure';
+}
+
+function isFastRunnerTransientError(error: unknown) {
+  if (error instanceof FastRunnerTransientJudgeError) {
+    return true;
+  }
+  if (error instanceof FastRunnerHttpError && error.status === 404) {
+    return true;
+  }
+  if (isRetryableRunnerRequestError(error)) {
+    return true;
+  }
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
+  return (
+    error.message.includes('Fast runner job') ||
+    error.message.includes('Fast runner polling timed out') ||
+    error.message.includes('completed without response')
+  );
+}
+
+function isFastRunnerSystemErrorResponse(response: FastRunnerJobResponse) {
+  return (
+    response.verdict === SubmissionVerdict.SYSTEM_ERROR ||
+    response.cases?.some(
+      (caseResult) => caseResult.verdict === SubmissionVerdict.SYSTEM_ERROR,
+    ) === true
+  );
+}
+
+function summarizeFastRunnerSystemError(
+  jobId: string,
+  response: FastRunnerJobResponse,
+) {
+  const caseMessage = response.cases?.find(
+    (caseResult) => caseResult.verdict === SubmissionVerdict.SYSTEM_ERROR,
+  )?.checkerMessage;
+  const message =
+    response.message ?? caseMessage ?? response.compileOutput ?? 'no message';
+  return `Fast runner job ${jobId} returned SYSTEM_ERROR: ${message}`;
 }
 
 function hasRemainingAttempts(job: Job<SubmissionJobData>) {

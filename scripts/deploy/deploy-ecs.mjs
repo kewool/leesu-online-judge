@@ -598,6 +598,7 @@ function fastrunnerDefinition(region, image) {
       { name: 'FAST_RUNNER_WORK_DIR', value: '/run/loj-fastrunner' },
       { name: 'FAST_RUNNER_CGROUP_ROOT', value: '/sys/fs/cgroup/loj-fastrunner' },
       { name: 'FAST_RUNNER_SANDBOXD_SOCKET', value: '/run/loj-fastrunner/sandboxd.sock' },
+      { name: 'FAST_RUNNER_TASK_ISOLATION', value: 'ecs-task' },
       { name: 'FAST_RUNNER_RUN_UID', value: '50000' },
       { name: 'FAST_RUNNER_RUN_GID', value: '50000' },
       { name: 'FAST_RUNNER_MIN_FREE_DISK_MB', value: '4096' },
@@ -664,6 +665,7 @@ function fastrunnerSandboxdDefinition(region, image) {
       { name: 'FAST_RUNNER_WORK_DIR', value: '/run/loj-fastrunner' },
       { name: 'FAST_RUNNER_CGROUP_ROOT', value: '/sys/fs/cgroup/loj-fastrunner' },
       { name: 'FAST_RUNNER_SANDBOXD_SOCKET', value: '/run/loj-fastrunner/sandboxd.sock' },
+      { name: 'FAST_RUNNER_TASK_ISOLATION', value: 'ecs-task' },
       { name: 'FAST_RUNNER_RUN_UID', value: '50000' },
       { name: 'FAST_RUNNER_RUN_GID', value: '50000' },
       { name: 'FAST_RUNNER_MIN_FREE_DISK_MB', value: '4096' },
@@ -988,9 +990,20 @@ function runMigrations(region, cluster, taskDefinition, container, subnets, secu
   ])
 }
 
-function updateService(region, cluster, serviceName, taskDefinitionArn) {
+function fastrunnerDeploymentConfiguration() {
+  return {
+    deploymentCircuitBreaker: {
+      enable: true,
+      rollback: true,
+    },
+    maximumPercent: 200,
+    minimumHealthyPercent: 100,
+  }
+}
+
+function updateService(region, cluster, service, serviceName, taskDefinitionArn) {
   console.log(`Updating service ${serviceName} -> ${taskDefinitionArn}`)
-  run(resolveAwsCli(), [
+  const args = [
     '--region',
     region,
     'ecs',
@@ -1001,11 +1014,20 @@ function updateService(region, cluster, serviceName, taskDefinitionArn) {
     serviceName,
     '--task-definition',
     taskDefinitionArn,
+  ]
+
+  if (service === 'fastrunner') {
+    args.push('--deployment-configuration', JSON.stringify(fastrunnerDeploymentConfiguration()))
+  }
+
+  args.push(
     '--query',
     'service.serviceName',
     '--output',
     'text',
-  ])
+  )
+
+  run(resolveAwsCli(), args)
 }
 
 function describeService(region, cluster, serviceName) {
@@ -1022,6 +1044,36 @@ function describeService(region, cluster, serviceName) {
     return null
   }
   return service
+}
+
+function getPrimaryDeployment(service) {
+  return (
+    service?.deployments?.find((deployment) => deployment.status === 'PRIMARY') ??
+    service?.deployments?.[0] ??
+    null
+  )
+}
+
+function getServiceConnectAliases(service) {
+  const deployment = getPrimaryDeployment(service)
+  return (deployment?.serviceConnectConfiguration?.services ?? []).flatMap(
+    (item) => [
+      item.discoveryName,
+      ...(item.clientAliases ?? []).map((alias) => alias.dnsName),
+    ],
+  )
+}
+
+function assertOrchestratorServiceConnect(region, cluster, serviceName) {
+  const service = describeService(region, cluster, serviceName)
+  const aliases = getServiceConnectAliases(service)
+  if (aliases.includes('orchestrator')) {
+    return
+  }
+
+  throw new Error(
+    `Orchestrator service ${serviceName} is missing Service Connect alias orchestrator. Fix the ECS service configuration in AWS before treating this deploy as healthy.`,
+  )
 }
 
 function fastrunnerServiceConnectConfiguration() {
@@ -1060,14 +1112,7 @@ function createFastrunnerService(region, cluster, serviceName, taskDefinitionArn
     serviceName,
     taskDefinition: taskDefinitionArn,
     desiredCount: 1,
-    deploymentConfiguration: template.deploymentConfiguration ?? {
-      deploymentCircuitBreaker: {
-        enable: true,
-        rollback: true,
-      },
-      maximumPercent: 200,
-      minimumHealthyPercent: 100,
-    },
+    deploymentConfiguration: fastrunnerDeploymentConfiguration(),
     networkConfiguration: template.networkConfiguration,
     healthCheckGracePeriodSeconds: 0,
     schedulingStrategy: 'REPLICA',
@@ -1091,7 +1136,7 @@ function createFastrunnerService(region, cluster, serviceName, taskDefinitionArn
 
 function deployService(region, cluster, service, serviceName, taskDefinitionArn) {
   if (describeService(region, cluster, serviceName)) {
-    updateService(region, cluster, serviceName, taskDefinitionArn)
+    updateService(region, cluster, service, serviceName, taskDefinitionArn)
     return
   }
 
@@ -1361,6 +1406,14 @@ if (shouldWait) {
   for (const [clusterName, names] of groupedServices.entries()) {
     waitForServices(region, clusterName, names)
   }
+}
+
+if (services.includes('orchestrator')) {
+  assertOrchestratorServiceConnect(
+    region,
+    clusterNames.orchestrator,
+    serviceNames.orchestrator,
+  )
 }
 
 if (services.includes('fastrunner') && hasFlag('--retire-domjudge')) {

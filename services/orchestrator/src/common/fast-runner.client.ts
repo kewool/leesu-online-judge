@@ -298,9 +298,27 @@ export class FastRunnerClient {
 }
 
 function isRetryableRunnerSubmitError(error: unknown) {
+  return isRetryableRunnerRequestError(error);
+}
+
+export function isRetryableRunnerRequestError(error: unknown) {
+  if (error instanceof FastRunnerHttpError) {
+    return [408, 429, 500, 502, 503, 504].includes(error.status);
+  }
+
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
   return (
-    error instanceof FastRunnerHttpError &&
-    (error.status === 429 || error.status === 503)
+    error.name === 'AbortError' ||
+    error.name === 'TimeoutError' ||
+    error.message.includes('fetch failed') ||
+    error.message.includes('ECONNREFUSED') ||
+    error.message.includes('ECONNRESET') ||
+    error.message.includes('ENOTFOUND') ||
+    error.message.includes('ETIMEDOUT') ||
+    error.message.includes('UND_ERR_CONNECT_TIMEOUT')
   );
 }
 

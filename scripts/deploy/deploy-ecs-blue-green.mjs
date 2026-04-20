@@ -3,7 +3,6 @@ import {
   buildAndPushImage,
   buildApiClientServiceConnectConfiguration,
   buildOrchestratorPreviewServiceConnectConfiguration,
-  demoteOrchestratorServiceConnect,
   describeService,
   discoverSecurityGroups,
   discoverSubnetIds,
@@ -24,6 +23,7 @@ import {
   resolveOrchestratorSlotContext,
   resolveSlotContext,
   scaleService,
+  serviceHasServiceConnectAlias,
   runMigrations,
   SERVICE_CONFIG,
   sleep,
@@ -230,19 +230,26 @@ function cleanupServiceSlot(serviceName, context) {
     return
   }
 
+  if (serviceName === 'orchestrator') {
+    const activeService = describeService(region, cluster, context.active.serviceName)
+    const inactiveService = describeService(region, cluster, context.inactive.serviceName)
+    const stableAlias = SERVICE_CONFIG.orchestrator.serviceConnect.stableAlias
+    if (serviceHasServiceConnectAlias(activeService, stableAlias)) {
+      throw new Error(
+        `Refusing to scale down ${context.active.serviceName} because it still owns Service Connect alias ${stableAlias}.`,
+      )
+    }
+    if (!serviceHasServiceConnectAlias(inactiveService, stableAlias)) {
+      throw new Error(
+        `Refusing to scale down ${context.active.serviceName} because ${context.inactive.serviceName} does not own Service Connect alias ${stableAlias} yet.`,
+      )
+    }
+  }
+
   console.log(
     `Cleaning up previous ${serviceName} slot ${context.active.slot} (${context.active.serviceName}) by scaling it to 0.`,
   )
   scaleService(region, cluster, context.active.serviceName, 0)
-  if (serviceName === 'orchestrator') {
-    demoteOrchestratorServiceConnect(
-      region,
-      cluster,
-      context.active.serviceName,
-      context.active.slot,
-      serviceConnectNamespace,
-    )
-  }
 }
 
 function waitPostSwitchBeforeCleanup(serviceName, context, desiredCount) {

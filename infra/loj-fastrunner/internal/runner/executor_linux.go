@@ -99,7 +99,11 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
-		return ExecResult{}, err
+		if info, statErr := os.Stat(command[0]); statErr != nil {
+			return ExecResult{}, fmt.Errorf("start %s failed after stat failed: %v: %w", command[0], statErr, err)
+		} else {
+			return ExecResult{}, fmt.Errorf("start %s failed with mode %s size %d: %w", command[0], info.Mode(), info.Size(), err)
+		}
 	}
 
 	var killOnce sync.Once

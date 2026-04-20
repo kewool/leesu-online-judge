@@ -1068,9 +1068,14 @@ export function waitForService(region, cluster, serviceName) {
       )
     }
 
+    const primaryHasDesiredCapacity =
+      desiredCount === 0
+        ? primaryDesiredCount === 0 && primaryRunningCount === 0
+        : primaryDesiredCount >= desiredCount &&
+          primaryRunningCount >= desiredCount
+
     if (
-      primaryDesiredCount >= 0 &&
-      primaryRunningCount >= primaryDesiredCount &&
+      primaryHasDesiredCapacity &&
       runningCount >= desiredCount &&
       pendingCount === 0
     ) {
@@ -1279,7 +1284,7 @@ function getPrimaryDeployment(service) {
   )
 }
 
-function getServiceConnectAliases(service) {
+export function getServiceConnectAliases(service) {
   const deployment = getPrimaryDeployment(service)
   return (deployment?.serviceConnectConfiguration?.services ?? []).flatMap(
     (item) => [
@@ -1289,7 +1294,7 @@ function getServiceConnectAliases(service) {
   )
 }
 
-function serviceHasServiceConnectAlias(service, alias) {
+export function serviceHasServiceConnectAlias(service, alias) {
   return getServiceConnectAliases(service).includes(alias)
 }
 

@@ -1,10 +1,15 @@
 package config
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -22,6 +27,7 @@ type Config struct {
 	WorkDir              string `json:"workDir"`
 	CgroupRoot           string `json:"cgroupRoot"`
 	SandboxdSocket       string `json:"sandboxdSocket,omitempty"`
+	TaskIsolation        string `json:"taskIsolation,omitempty"`
 	RunUID               uint32 `json:"runUid"`
 	RunGID               uint32 `json:"runGid"`
 	MinFreeDiskMB        int    `json:"minFreeDiskMb"`
@@ -47,6 +53,7 @@ func Load() (Config, error) {
 		WorkDir:              envString("FAST_RUNNER_WORK_DIR", "/run/loj-fastrunner"),
 		CgroupRoot:           envString("FAST_RUNNER_CGROUP_ROOT", "/sys/fs/cgroup/loj-fastrunner"),
 		SandboxdSocket:       envString("FAST_RUNNER_SANDBOXD_SOCKET", ""),
+		TaskIsolation:        envString("FAST_RUNNER_TASK_ISOLATION", ""),
 		RunUID:               uint32(envInt("FAST_RUNNER_RUN_UID", 50000)),
 		RunGID:               uint32(envInt("FAST_RUNNER_RUN_GID", 50000)),
 		MinFreeDiskMB:        envInt("FAST_RUNNER_MIN_FREE_DISK_MB", 4096),
@@ -60,6 +67,10 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.CPUAffinity = cpuAffinity
+
+	if err := applyTaskIsolation(&cfg); err != nil {
+		return Config{}, err
+	}
 
 	if cfg.MaxParallelJobs < 1 {
 		return Config{}, fmt.Errorf("FAST_RUNNER_MAX_PARALLEL_JOBS must be >= 1")
@@ -105,6 +116,88 @@ func Load() (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+func applyTaskIsolation(cfg *Config) error {
+	switch strings.ToLower(strings.TrimSpace(cfg.TaskIsolation)) {
+	case "", "none":
+		return nil
+	case "ecs-task":
+		taskID, err := ecsTaskIDFromMetadata()
+		if err != nil {
+			return err
+		}
+		baseWorkDir := cfg.WorkDir
+		cfg.WorkDir = filepath.Join(baseWorkDir, taskID)
+
+		socketName := "sandboxd.sock"
+		if strings.TrimSpace(cfg.SandboxdSocket) != "" {
+			socketName = filepath.Base(cfg.SandboxdSocket)
+		}
+		cfg.SandboxdSocket = filepath.Join(cfg.WorkDir, socketName)
+		return nil
+	default:
+		return fmt.Errorf("FAST_RUNNER_TASK_ISOLATION must be empty, none, or ecs-task")
+	}
+}
+
+func ecsTaskIDFromMetadata() (string, error) {
+	metadataURI := strings.TrimRight(os.Getenv("ECS_CONTAINER_METADATA_URI_V4"), "/")
+	if metadataURI == "" {
+		metadataURI = strings.TrimRight(os.Getenv("ECS_CONTAINER_METADATA_URI"), "/")
+	}
+	if metadataURI == "" {
+		return "", fmt.Errorf("FAST_RUNNER_TASK_ISOLATION=ecs-task requires ECS_CONTAINER_METADATA_URI_V4")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataURI+"/task", nil)
+	if err != nil {
+		return "", err
+	}
+
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("read ECS task metadata: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("read ECS task metadata: HTTP %d", response.StatusCode)
+	}
+
+	var payload struct {
+		TaskARN string `json:"TaskARN"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		return "", fmt.Errorf("decode ECS task metadata: %w", err)
+	}
+	taskARN := strings.TrimSpace(payload.TaskARN)
+	if taskARN == "" {
+		return "", fmt.Errorf("ECS task metadata did not include TaskARN")
+	}
+
+	parts := strings.Split(taskARN, "/")
+	taskID := sanitizeTaskID(parts[len(parts)-1])
+	if taskID == "" {
+		return "", fmt.Errorf("ECS task metadata TaskARN did not include a usable task id")
+	}
+	return taskID, nil
+}
+
+func sanitizeTaskID(value string) string {
+	var builder strings.Builder
+	for _, r := range value {
+		if r >= 'a' && r <= 'z' ||
+			r >= 'A' && r <= 'Z' ||
+			r >= '0' && r <= '9' ||
+			r == '-' ||
+			r == '_' {
+			builder.WriteRune(r)
+		}
+	}
+	return builder.String()
 }
 
 func envString(name string, fallback string) string {

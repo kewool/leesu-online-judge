@@ -1,5 +1,5 @@
 import {
-  demoteOrchestratorServiceConnect,
+  describeService,
   ensureAlbContext,
   getRepoRoot,
   hasFlag,
@@ -7,6 +7,8 @@ import {
   resolveOrchestratorSlotContext,
   resolveSlotContext,
   scaleService,
+  serviceHasServiceConnectAlias,
+  SERVICE_CONFIG,
 } from './ecs-blue-green-common.mjs'
 
 getRepoRoot(import.meta.url)
@@ -23,7 +25,7 @@ Usage:
 }
 
 const config = resolveConfig()
-const { region, cluster, albName, apiHost, serviceConnectNamespace } = config
+const { region, cluster, albName, apiHost } = config
 const explicitlyRequestedServices = new Set(config.services)
 const services = [...config.services]
 if (explicitlyRequestedServices.has('orchestrator') && !services.includes('api')) {
@@ -54,17 +56,31 @@ if (services.includes('orchestrator')) {
     region,
     cluster,
   )
+  const inactiveService = describeService(
+    region,
+    cluster,
+    orchestratorContext.inactive.serviceName,
+  )
+  const activeService = describeService(
+    region,
+    cluster,
+    orchestratorContext.active.serviceName,
+  )
+  const stableAlias = SERVICE_CONFIG.orchestrator.serviceConnect.stableAlias
+  if (!serviceHasServiceConnectAlias(activeService, stableAlias)) {
+    throw new Error(
+      `Refusing to clean up orchestrator slots because ${orchestratorContext.active.serviceName} does not own Service Connect alias ${stableAlias}.`,
+    )
+  }
+  if (serviceHasServiceConnectAlias(inactiveService, stableAlias)) {
+    throw new Error(
+      `Refusing to stop ${orchestratorContext.inactive.serviceName} because it owns Service Connect alias ${stableAlias}.`,
+    )
+  }
   console.log(
     `Stopping inactive orchestrator slot ${orchestratorContext.inactive.slot} (${orchestratorContext.inactive.serviceName}).`,
   )
   scaleService(region, cluster, orchestratorContext.inactive.serviceName, 0)
-  demoteOrchestratorServiceConnect(
-    region,
-    cluster,
-    orchestratorContext.inactive.serviceName,
-    orchestratorContext.inactive.slot,
-    serviceConnectNamespace,
-  )
 }
 
 console.log('Blue/green cleanup completed.')

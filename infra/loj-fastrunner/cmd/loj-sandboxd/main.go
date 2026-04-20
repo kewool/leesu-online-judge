@@ -186,6 +186,14 @@ func (srv server) handleExec(w http.ResponseWriter, r *http.Request) {
 
 	result, err := srv.exec.Run(r.Context(), spec)
 	if err != nil {
+		log.Printf(
+			"loj-sandboxd exec_error name=%s dir=%s work_dir=%s command=%q error=%v",
+			spec.Name,
+			spec.Dir,
+			srv.cfg.WorkDir,
+			spec.Command,
+			err,
+		)
 		writeJSON(w, http.StatusOK, execResponse{Result: result, Error: err.Error()})
 		return
 	}
