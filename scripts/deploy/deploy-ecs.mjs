@@ -628,6 +628,7 @@ function fastrunnerDefinition(region, image) {
     ],
     volumesFrom: [],
     privileged: true,
+    dockerSecurityOptions: ['label:disable'],
     linuxParameters: {
       tmpfs: [
         {
