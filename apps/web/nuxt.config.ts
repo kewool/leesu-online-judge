@@ -6,6 +6,7 @@ export default defineNuxtConfig({
   devtools: { enabled: true },
   css: ['~/assets/styles/main.css'],
   routeRules: {
+    '/': { ssr: false },
     '/problems': { ssr: false },
     '/problems/**': { ssr: false },
     '/categories': { ssr: false },

@@ -3032,6 +3032,7 @@ function serializeProblem(
     id: string;
     number: number;
     createdById: string;
+    firstPublishedAt: Date | null;
     title: string;
     difficulty: number | null;
     visibility: ProblemVisibility;
@@ -3115,6 +3116,10 @@ function serializeProblem(
       (problem.createdById === user.sub ||
         user.role === UserRole.ADMIN ||
         user.role === UserRole.MODERATOR),
+    canDelete:
+      !!user &&
+      (user.role === UserRole.ADMIN ||
+        (problem.createdById === user.sub && problem.firstPublishedAt === null)),
     tags: problem.tags.map(({ tag }) => tag),
   };
 }

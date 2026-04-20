@@ -25,6 +25,7 @@ const isPublishing = ref(false)
 const isDeleting = ref(false)
 const errorMessage = ref('')
 const isAdmin = computed(() => user.value?.role === 'ADMIN')
+const canDeleteProblem = computed(() => !!problem.value?.canDelete)
 
 const { data: problemData } = await useAsyncData(
   () => `problem-edit-${problemNumber.value}`,
@@ -118,8 +119,8 @@ async function handleDelete() {
     !import.meta.client ||
     !window.confirm(
       text(
-        '이 문제를 삭제하시겠습니까? 문제의 북마크, 노트, 제출 기록도 함께 삭제됩니다.',
-        'Delete this problem? Bookmarks, notes, and submissions will also be removed.',
+        '이 문제를 삭제하시겠습니까? 북마크, 노트, 문제집 연결은 삭제됩니다. 기존 제출 기록은 문제 스냅샷으로 보존됩니다.',
+        'Delete this problem? Bookmarks, notes, and workbook links will be removed. Existing submissions are preserved with problem snapshots.',
       ),
     )
   ) {
@@ -253,7 +254,7 @@ async function handleUploadImage(file: File) {
               </NuxtLink>
 
               <button
-                v-if="isAdmin"
+                v-if="canDeleteProblem"
                 type="button"
                 class="ui-button ui-button-destructive ui-button-size-default"
                 :disabled="isDeleting"
