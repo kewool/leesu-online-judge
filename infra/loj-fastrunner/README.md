@@ -12,8 +12,9 @@ Current state:
 - production preflight checks for Linux/cgroup v2/tmpfs/cpuset assumptions
 - cgroup-backed execution engine for all currently supported submission languages
 - per-execution UID/GID slots, PID/network/mount namespaces, `no_new_privs`, and seccomp policy split for compile/runtime execution
+- compile/runtime syscall allowlists for all currently supported languages, with runtime thread-only `clone`, runtime `clone3` fallback to `ENOSYS`, and default `EPERM` for non-allowlisted syscalls
 - read-only root filesystem remount with writable per-execution workdir plus private `/tmp` and `/dev/shm`
-- hidden testcase cache, cgroup filesystem, and common secret mount paths inside submitted-code namespaces
+- hidden testcase cache, cgroup filesystem, sensitive `/proc` paths, and common secret mount paths inside submitted-code namespaces
 - fail-closed job endpoint unless `FAST_RUNNER_EXECUTION_ENABLED=true` and preflight passes
 - async job API with in-memory queue and per-case progress snapshots
 - bounded testcase cache with age/LRU cleanup for cached input/output blobs
@@ -39,7 +40,7 @@ Production execution requires a Linux host with delegated cgroup v2.
 Per-run cgroups set `memory.max`, disable cgroup swap through `memory.swap.max=0` when the kernel exposes it, and sample `memory.current` during execution so environments without `memory.peak` still report and enforce memory use.
 When `FAST_RUNNER_CPU_AFFINITY` is set, per-run cgroups also receive `cpuset.cpus` so submissions cannot escape the configured judge CPU set.
 Set `FAST_RUNNER_AUTH_TOKEN` on the runner and orchestrator to require `X-Fast-Runner-Token` for `/v1/*` execution and capacity endpoints. `GET /healthz` and `GET /readyz` remain unauthenticated for load balancer health checks.
-The seccomp wrapper is currently linux/amd64-only. Compile steps use the privileged-syscall denylist, while runtime steps additionally deny network socket syscalls. It is still not a full syscall allowlist, so keep the runner on isolated EC2 capacity and do not colocate unrelated workloads.
+The seccomp wrapper is currently linux/amd64-only. Compile and runtime steps both use syscall allowlists that support every language in `LanguageProfiles`. The compile allowlist is wider because compiler drivers need process creation and toolchain IPC. The runtime allowlist blocks process-style `clone`, returns `ENOSYS` for `clone3` so runtimes fall back to filterable `clone`, and fails non-allowlisted syscalls with `EPERM`. Keep the runner on isolated EC2 capacity and do not colocate unrelated workloads.
 The local and ECS task definitions avoid `privileged=true`; they grant only the capabilities required for per-execution mount namespace setup, UID/GID switching, cgroup control, and process cleanup.
 
 On Docker Desktop with WSL2, `docker info` must report `CgroupVersion=2`.

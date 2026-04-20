@@ -34,73 +34,242 @@ const (
 	bpfJeq = 0x10
 	bpfK   = 0x00
 	bpfRet = 0x06
+	bpfAlu = 0x04
+	bpfAnd = 0x50
 
 	seccompDataNrOffset   = 0
 	seccompDataArchOffset = 4
+	seccompDataArg0Offset = 16
+
+	cloneSyscall  = 56
+	clone3Syscall = 435
+	cloneThread   = 0x00010000
 )
 
-var networkDeniedSyscalls = []uint32{
-	41, // socket
-	42, // connect
-	43, // accept
-	44, // sendto
-	45, // recvfrom
-	46, // sendmsg
-	47, // recvmsg
-	48, // shutdown
-	49, // bind
-	50, // listen
-	51, // getsockname
-	52, // getpeername
-	53, // socketpair
-	54, // setsockopt
-	55, // getsockopt
+var runtimeAllowedSyscalls = []uint32{
+	0,   // read
+	1,   // write
+	2,   // open
+	3,   // close
+	4,   // stat
+	5,   // fstat
+	6,   // lstat
+	7,   // poll
+	8,   // lseek
+	9,   // mmap
+	10,  // mprotect
+	11,  // munmap
+	12,  // brk
+	13,  // rt_sigaction
+	14,  // rt_sigprocmask
+	15,  // rt_sigreturn
+	16,  // ioctl
+	17,  // pread64
+	18,  // pwrite64
+	19,  // readv
+	20,  // writev
+	21,  // access
+	22,  // pipe
+	23,  // select
+	24,  // sched_yield
+	25,  // mremap
+	26,  // msync
+	27,  // mincore
+	28,  // madvise
+	32,  // dup
+	33,  // dup2
+	34,  // pause
+	35,  // nanosleep
+	36,  // getitimer
+	37,  // alarm
+	38,  // setitimer
+	39,  // getpid
+	40,  // sendfile
+	59,  // execve
+	60,  // exit
+	61,  // wait4
+	62,  // kill
+	63,  // uname
+	72,  // fcntl
+	73,  // flock
+	74,  // fsync
+	75,  // fdatasync
+	77,  // ftruncate
+	78,  // getdents
+	79,  // getcwd
+	80,  // chdir
+	81,  // fchdir
+	82,  // rename
+	83,  // mkdir
+	84,  // rmdir
+	85,  // creat
+	86,  // link
+	87,  // unlink
+	88,  // symlink
+	89,  // readlink
+	90,  // chmod
+	91,  // fchmod
+	95,  // umask
+	96,  // gettimeofday
+	97,  // getrlimit
+	98,  // getrusage
+	99,  // sysinfo
+	100, // times
+	102, // getuid
+	104, // getgid
+	107, // geteuid
+	108, // getegid
+	110, // getppid
+	111, // getpgrp
+	115, // getgroups
+	118, // getresuid
+	120, // getresgid
+	121, // getpgid
+	124, // getsid
+	125, // capget
+	127, // rt_sigpending
+	128, // rt_sigtimedwait
+	129, // rt_sigqueueinfo
+	130, // rt_sigsuspend
+	131, // sigaltstack
+	132, // utime
+	137, // statfs
+	138, // fstatfs
+	140, // getpriority
+	142, // sched_setparam
+	143, // sched_getparam
+	144, // sched_setscheduler
+	145, // sched_getscheduler
+	146, // sched_get_priority_max
+	147, // sched_get_priority_min
+	148, // sched_rr_get_interval
+	157, // prctl
+	158, // arch_prctl
+	160, // setrlimit
+	186, // gettid
+	187, // readahead
+	200, // tkill
+	202, // futex
+	203, // sched_setaffinity
+	204, // sched_getaffinity
+	217, // getdents64
+	218, // set_tid_address
+	219, // restart_syscall
+	221, // fadvise64
+	228, // clock_gettime
+	229, // clock_getres
+	230, // clock_nanosleep
+	231, // exit_group
+	232, // epoll_wait
+	233, // epoll_ctl
+	234, // tgkill
+	235, // utimes
+	257, // openat
+	258, // mkdirat
+	261, // futimesat
+	262, // newfstatat
+	263, // unlinkat
+	264, // renameat
+	265, // linkat
+	266, // symlinkat
+	267, // readlinkat
+	268, // fchmodat
+	269, // faccessat
+	270, // pselect6
+	271, // ppoll
+	273, // set_robust_list
+	274, // get_robust_list
+	275, // splice
+	276, // tee
+	277, // sync_file_range
+	278, // vmsplice
+	280, // utimensat
+	281, // epoll_pwait
+	282, // signalfd
+	283, // timerfd_create
+	284, // eventfd
+	285, // fallocate
+	286, // timerfd_settime
+	287, // timerfd_gettime
+	289, // signalfd4
+	290, // eventfd2
+	291, // epoll_create1
+	292, // dup3
+	293, // pipe2
+	295, // preadv
+	296, // pwritev
+	302, // prlimit64
+	309, // getcpu
+	315, // sched_getattr
+	316, // renameat2
+	318, // getrandom
+	319, // memfd_create
+	324, // membarrier
+	326, // copy_file_range
+	327, // preadv2
+	328, // pwritev2
+	329, // pkey_mprotect
+	332, // statx
+	334, // rseq
+	436, // close_range
+	437, // openat2
+	439, // faccessat2
+	441, // epoll_pwait2
+	449, // futex_waitv
 }
 
-var baseDeniedSyscalls = []uint32{
-	101, // ptrace
-	103, // syslog
-	155, // pivot_root
-	163, // acct
-	161, // chroot
-	165, // mount
-	166, // umount2
-	167, // swapon
-	168, // swapoff
-	169, // reboot
-	172, // iopl
-	173, // ioperm
-	175, // init_module
-	176, // delete_module
-	246, // kexec_load
-	248, // add_key
-	249, // request_key
-	250, // keyctl
-	272, // unshare
-	298, // perf_event_open
-	303, // name_to_handle_at
-	304, // open_by_handle_at
-	308, // setns
-	310, // process_vm_readv
-	311, // process_vm_writev
-	312, // kcmp
-	313, // finit_module
-	317, // seccomp
-	320, // kexec_file_load
-	321, // bpf
-	323, // userfaultfd
-	425, // io_uring_setup
-	426, // io_uring_enter
-	427, // io_uring_register
-	428, // open_tree
-	429, // move_mount
-	430, // fsopen
-	431, // fsconfig
-	432, // fsmount
-	433, // fspick
-	438, // pidfd_getfd
-	442, // mount_setattr
-}
+var compileAllowedSyscalls = appendUniqueSyscalls(runtimeAllowedSyscalls, []uint32{
+	41,  // socket
+	42,  // connect
+	43,  // accept
+	44,  // sendto
+	45,  // recvfrom
+	46,  // sendmsg
+	47,  // recvmsg
+	48,  // shutdown
+	49,  // bind
+	50,  // listen
+	51,  // getsockname
+	52,  // getpeername
+	53,  // socketpair
+	54,  // setsockopt
+	55,  // getsockopt
+	56,  // clone
+	57,  // fork
+	58,  // vfork
+	76,  // truncate
+	92,  // chown
+	93,  // fchown
+	94,  // lchown
+	109, // setpgid
+	135, // personality
+	188, // setxattr
+	189, // lsetxattr
+	190, // fsetxattr
+	191, // getxattr
+	192, // lgetxattr
+	193, // fgetxattr
+	194, // listxattr
+	195, // llistxattr
+	196, // flistxattr
+	197, // removexattr
+	198, // lremovexattr
+	199, // fremovexattr
+	201, // time
+	247, // waitid
+	259, // mknodat
+	260, // fchownat
+	297, // rt_tgsigqueueinfo
+	322, // execveat
+	325, // mlock2
+	330, // pkey_alloc
+	331, // pkey_free
+	333, // io_pgetevents
+	424, // pidfd_send_signal
+	434, // pidfd_open
+	435, // clone3
+	452, // fchmodat2
+})
 
 type options struct {
 	uid     uint32
@@ -271,6 +440,21 @@ func prepareSandbox(opts options) error {
 	if err := mountProc(); err != nil {
 		return err
 	}
+	if err := hidePath("/proc/sys"); err != nil {
+		return err
+	}
+	if err := hidePath("/proc/irq"); err != nil {
+		return err
+	}
+	if err := hidePath("/proc/bus"); err != nil {
+		return err
+	}
+	if err := hidePath("/proc/fs"); err != nil {
+		return err
+	}
+	if err := hideFile("/proc/kcore"); err != nil {
+		return err
+	}
 	if err := hidePath("/sys/fs/cgroup"); err != nil {
 		return err
 	}
@@ -354,6 +538,23 @@ func hidePath(path string) error {
 	return nil
 }
 
+func hideFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat %s: %w", path, err)
+	}
+	if info.IsDir() {
+		return hidePath(path)
+	}
+	if err := syscall.Mount("/dev/null", path, "", syscall.MS_BIND, ""); err != nil {
+		return fmt.Errorf("hide %s: %w", path, err)
+	}
+	return nil
+}
+
 func dropPrivileges(uid uint32, gid uint32) error {
 	if err := syscall.Setgroups([]int{}); err != nil {
 		return fmt.Errorf("clear supplementary groups: %w", err)
@@ -387,24 +588,57 @@ func installSeccompFilter(policy string) error {
 	if runtime.GOARCH != "amd64" {
 		return fmt.Errorf("seccomp filter currently supports linux/amd64 only, got %s", runtime.GOARCH)
 	}
-	deniedSyscalls := append([]uint32(nil), baseDeniedSyscalls...)
-	if policy == "runtime" {
-		deniedSyscalls = append(deniedSyscalls, networkDeniedSyscalls...)
+	switch policy {
+	case "compile":
+		return installAllowlistFilter(compileAllowedSyscalls, false)
+	case "runtime":
+		return installAllowlistFilter(runtimeAllowedSyscalls, true)
+	default:
+		return fmt.Errorf("unsupported seccomp policy %q", policy)
 	}
+}
+
+func installAllowlistFilter(allowedSyscalls []uint32, threadOnlyClone bool) error {
 	filters := []syscall.SockFilter{
 		stmt(bpfLd|bpfW|bpfAbs, seccompDataArchOffset),
 		jump(bpfJmp|bpfJeq|bpfK, auditArchX86_64, 1, 0),
 		stmt(bpfRet|bpfK, seccompRetKillProcess),
 		stmt(bpfLd|bpfW|bpfAbs, seccompDataNrOffset),
 	}
-	for _, syscallNumber := range deniedSyscalls {
+	if threadOnlyClone {
+		filters = append(filters,
+			jump(bpfJmp|bpfJeq|bpfK, clone3Syscall, 0, 1),
+			stmt(bpfRet|bpfK, seccompRetErrno|uint32(syscall.ENOSYS)),
+		)
+	}
+	for _, syscallNumber := range allowedSyscalls {
+		if threadOnlyClone && (syscallNumber == cloneSyscall || syscallNumber == clone3Syscall) {
+			continue
+		}
 		filters = append(filters,
 			jump(bpfJmp|bpfJeq|bpfK, syscallNumber, 0, 1),
+			stmt(bpfRet|bpfK, seccompRetAllow),
+		)
+	}
+	if threadOnlyClone {
+		filters = append(filters,
+			jump(bpfJmp|bpfJeq|bpfK, cloneSyscall, 0, 5),
+			stmt(bpfLd|bpfW|bpfAbs, seccompDataArg0Offset),
+			stmt(bpfAlu|bpfAnd|bpfK, cloneThread),
+			jump(bpfJmp|bpfJeq|bpfK, cloneThread, 0, 1),
+			stmt(bpfRet|bpfK, seccompRetAllow),
 			stmt(bpfRet|bpfK, seccompRetErrno|uint32(syscall.EPERM)),
 		)
 	}
-	filters = append(filters, stmt(bpfRet|bpfK, seccompRetAllow))
+	filters = append(filters, stmt(bpfRet|bpfK, seccompRetErrno|uint32(syscall.EPERM)))
 
+	return installSockFilter(filters)
+}
+
+func installSockFilter(filters []syscall.SockFilter) error {
+	if len(filters) == 0 {
+		return fmt.Errorf("empty seccomp filter")
+	}
 	program := syscall.SockFprog{
 		Len:    uint16(len(filters)),
 		Filter: &filters[0],
@@ -422,6 +656,26 @@ func installSeccompFilter(policy string) error {
 		return fmt.Errorf("install seccomp filter: %w", errno)
 	}
 	return nil
+}
+
+func appendUniqueSyscalls(base []uint32, extra []uint32) []uint32 {
+	seen := make(map[uint32]struct{}, len(base)+len(extra))
+	combined := make([]uint32, 0, len(base)+len(extra))
+	for _, syscallNumber := range base {
+		if _, ok := seen[syscallNumber]; ok {
+			continue
+		}
+		seen[syscallNumber] = struct{}{}
+		combined = append(combined, syscallNumber)
+	}
+	for _, syscallNumber := range extra {
+		if _, ok := seen[syscallNumber]; ok {
+			continue
+		}
+		seen[syscallNumber] = struct{}{}
+		combined = append(combined, syscallNumber)
+	}
+	return combined
 }
 
 func stmt(code uint16, k uint32) syscall.SockFilter {
