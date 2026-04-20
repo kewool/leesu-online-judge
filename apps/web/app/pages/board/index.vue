@@ -69,8 +69,8 @@ const tabs = computed(() => [
   { key: 'general', label: text('자유', 'General') },
   { key: 'problem', label: text('문제', 'Problem') },
   { key: 'qna', label: text('질문', 'Q&A') },
-  { key: 'notice', label: text('공지사항', 'Notice') },
   { key: 'tips', label: text('팁', 'Tips') },
+  { key: 'notice', label: text('공지사항', 'Notice') },
 ] as const)
 </script>
 
