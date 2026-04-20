@@ -16,6 +16,39 @@ type SessionUser = {
   preferredLanguage: string
 }
 
+let clientSessionRefreshPromise: Promise<boolean> | null = null
+
+type RequestEventWithSessionRefresh = ReturnType<typeof useRequestEvent> & {
+  context: {
+    ojSessionRefreshPromise?: Promise<boolean> | null
+  }
+}
+
+function getRequestEventWithSessionRefresh() {
+  return useRequestEvent() as RequestEventWithSessionRefresh | null
+}
+
+function getSessionRefreshPromise() {
+  if (import.meta.server) {
+    const event = getRequestEventWithSessionRefresh()
+    return event?.context.ojSessionRefreshPromise ?? null
+  }
+
+  return clientSessionRefreshPromise
+}
+
+function setSessionRefreshPromise(promise: Promise<boolean> | null) {
+  if (import.meta.server) {
+    const event = getRequestEventWithSessionRefresh()
+    if (event) {
+      event.context.ojSessionRefreshPromise = promise
+    }
+    return
+  }
+
+  clientSessionRefreshPromise = promise
+}
+
 function getSessionErrorStatus(error: any) {
   const responseStatus = error?.response?.status
   if (typeof responseStatus === 'number') {
@@ -79,38 +112,50 @@ export function useSession() {
   const { setLocale } = useLocale()
 
   async function refreshSession() {
-    if (refreshing.value) {
-      return false
+    const existing = getSessionRefreshPromise()
+    if (existing) {
+      return existing
     }
 
-    refreshing.value = true
+    let promise!: Promise<boolean>
+    promise = (async () => {
+      refreshing.value = true
 
-    try {
-      const refreshed = await retrySessionRequest(() =>
-        refreshAccessToken(),
-      )
+      try {
+        const refreshed = await retrySessionRequest(() =>
+          refreshAccessToken(),
+        )
 
-      if (!refreshed.accessToken) {
-        return false
-      }
+        if (!refreshed.accessToken) {
+          user.value = null
+          loaded.value = true
+          return false
+        }
 
-      const response = await retrySessionRequest(() =>
-        useApi<{ user: SessionUser }>('/auth/me'),
-      )
-      user.value = response.user
-      loaded.value = true
-      setLocale(response.user.locale)
-      return true
-    } catch (error: any) {
-      clearAccessToken()
-      if (shouldClearSession(error)) {
-        user.value = null
+        const response = await retrySessionRequest(() =>
+          useApi<{ user: SessionUser }>('/auth/me'),
+        )
+        user.value = response.user
         loaded.value = true
+        setLocale(response.user.locale)
+        return true
+      } catch (error: any) {
+        clearAccessToken()
+        if (shouldClearSession(error)) {
+          user.value = null
+          loaded.value = true
+        }
+        return false
+      } finally {
+        refreshing.value = false
+        if (getSessionRefreshPromise() === promise) {
+          setSessionRefreshPromise(null)
+        }
       }
-      return false
-    } finally {
-      refreshing.value = false
-    }
+    })()
+
+    setSessionRefreshPromise(promise)
+    return promise
   }
 
   async function fetchMe(options?: { force?: boolean }) {

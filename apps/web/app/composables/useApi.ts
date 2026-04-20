@@ -1,14 +1,14 @@
 import { appendResponseHeader } from 'h3'
 
 let clientAccessToken: string | null = null
-let refreshRequestPromise: Promise<{ accessToken: string }> | null = null
+let clientRefreshRequestPromise: Promise<{ accessToken: string }> | null = null
 
 type RawFetchResponse<T> = Awaited<ReturnType<typeof $fetch.raw<T>>>
 
 type RequestEventWithAccessToken = ReturnType<typeof useRequestEvent> & {
   context: {
     ojAccessToken?: string
-    ojAccessTokenRefreshPromise?: Promise<{ accessToken: string } | null>
+    ojAccessTokenRefreshPromise?: Promise<{ accessToken: string }> | null
   }
 }
 
@@ -23,6 +23,27 @@ function getStoredAccessToken() {
   }
 
   return clientAccessToken
+}
+
+function getRefreshRequestPromise() {
+  if (import.meta.server) {
+    const event = getRequestEventWithAccessToken()
+    return event?.context.ojAccessTokenRefreshPromise ?? null
+  }
+
+  return clientRefreshRequestPromise
+}
+
+function setRefreshRequestPromise(promise: Promise<{ accessToken: string }> | null) {
+  if (import.meta.server) {
+    const event = getRequestEventWithAccessToken()
+    if (event) {
+      event.context.ojAccessTokenRefreshPromise = promise
+    }
+    return
+  }
+
+  clientRefreshRequestPromise = promise
 }
 
 export function setAccessToken(token: string | null | undefined) {
@@ -106,16 +127,10 @@ async function ensureServerAccessToken() {
     return
   }
 
-  if (!event.context.ojAccessTokenRefreshPromise) {
-    event.context.ojAccessTokenRefreshPromise = refreshAccessToken().catch(
-      () => null,
-    )
-  }
-
   try {
-    await event.context.ojAccessTokenRefreshPromise
-  } finally {
-    delete event.context.ojAccessTokenRefreshPromise
+    await refreshAccessToken()
+  } catch {
+    // Public SSR requests may continue as anonymous when refresh is unavailable.
   }
 }
 
@@ -157,24 +172,32 @@ function shouldRetryWithRefresh(path: string, error: any, attemptedRefresh: bool
 }
 
 export async function refreshAccessToken() {
-  if (!refreshRequestPromise) {
+  const existing = getRefreshRequestPromise()
+  if (existing) {
+    return existing
+  }
+
+  let promise!: Promise<{ accessToken: string }>
+  promise = (async () => {
     const request = buildApiRequestOptions('/auth/refresh', {
       method: 'POST',
     })
 
-    refreshRequestPromise = $fetch
-      .raw<{ accessToken: string }>(request.url, request.options)
-      .then((response) => {
-        forwardSetCookieHeaders(response)
-        setAccessToken(response._data.accessToken)
-        return response._data
-      })
-      .finally(() => {
-        refreshRequestPromise = null
-      })
-  }
+    const response = await $fetch.raw<{ accessToken: string }>(
+      request.url,
+      request.options,
+    )
+    forwardSetCookieHeaders(response)
+    setAccessToken(response._data.accessToken)
+    return response._data
+  })().finally(() => {
+    if (getRefreshRequestPromise() === promise) {
+      setRefreshRequestPromise(null)
+    }
+  })
 
-  return refreshRequestPromise
+  setRefreshRequestPromise(promise)
+  return promise
 }
 
 async function performApiRequest<T>(
