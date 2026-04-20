@@ -56,6 +56,11 @@ for (const schema of schemas) {
     continue
   }
 
+  if (!process.env[schema.envVar]) {
+    console.log(`[${schema.name}] Skipping migration safety check because ${schema.envVar} is not set.`)
+    continue
+  }
+
   const appliedMigrations = await getAppliedMigrationNames(schema)
   const migrations = readdirSync(schema.migrationsRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -121,7 +126,7 @@ function hasFlag(flag) {
 async function getAppliedMigrationNames(schema) {
   const databaseUrl = process.env[schema.envVar]
   if (!databaseUrl) {
-    throw new Error(`${schema.envVar} is required to check unapplied ${schema.name} migrations.`)
+    return new Set()
   }
 
   const client = await schema.createClient()

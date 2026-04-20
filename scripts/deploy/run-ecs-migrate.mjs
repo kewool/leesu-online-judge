@@ -61,8 +61,8 @@ Usage:
 
 Options:
   --cluster           ECS cluster name (default: loj-prod-app-cluster)
-  --task-definition   ECS task definition family or revision (default: loj-prod-orchestrator-task)
-  --container         Container name to override (default: orchestrator)
+  --task-definition   ECS task definition family or revision (default: loj-prod-api-task)
+  --container         Container name to override (default: api)
   --region            AWS region (default: AWS_REGION or ap-northeast-2)
   --subnets           Comma-separated subnet ids (required)
   --security-groups   Comma-separated security group ids (required)
@@ -121,9 +121,9 @@ const region = readArg('--region', process.env.AWS_REGION ?? 'ap-northeast-2')
 const cluster = readArg('--cluster', process.env.ECS_MIGRATE_CLUSTER ?? 'loj-prod-app-cluster')
 const taskDefinition = readArg(
   '--task-definition',
-  process.env.ECS_MIGRATE_TASK_DEFINITION ?? 'loj-prod-orchestrator-task',
+  process.env.ECS_MIGRATE_TASK_DEFINITION ?? 'loj-prod-api-task',
 )
-const container = readArg('--container', process.env.ECS_MIGRATE_CONTAINER ?? 'orchestrator')
+const container = readArg('--container', process.env.ECS_MIGRATE_CONTAINER ?? 'api')
 const subnets = parseList(readArg('--subnets', process.env.ECS_MIGRATE_SUBNETS))
 const securityGroups = parseList(
   readArg('--security-groups', process.env.ECS_MIGRATE_SECURITY_GROUPS),

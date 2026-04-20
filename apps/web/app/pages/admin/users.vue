@@ -2,6 +2,7 @@
 definePageMeta({ titleText: { ko: '사용자 관리', en: 'User Management' } })
 
 type RestrictionScope = 'account' | 'board' | 'submission'
+type EditableRole = 'USER' | 'MODERATOR' | 'ADMIN'
 
 const { user: sessionUser, fetchMe } = useSession()
 const { text } = useLocale()
@@ -22,7 +23,8 @@ const roleFilter = ref('')
 const page = ref(1)
 const pageSize = 20
 const selectedUserId = ref('')
-const roleValue = ref<'USER' | 'MODERATOR' | 'ADMIN'>('USER')
+const roleValue = ref<EditableRole>('USER')
+const roleOptions = ['USER', 'MODERATOR', 'ADMIN'] as const
 const errorMessage = ref('')
 const roleSaving = ref(false)
 const profileSaving = ref(false)
@@ -166,6 +168,11 @@ function getRestrictionStatusText(active: boolean) {
 
 async function reloadAdminData() {
   await Promise.all([refreshUsers(), refreshUserDetail()])
+}
+
+function selectUser(item: { id: string; role: EditableRole }) {
+  selectedUserId.value = item.id
+  roleValue.value = item.role
 }
 
 async function updateRole() {
@@ -323,7 +330,7 @@ async function clearRestriction(scope: RestrictionScope) {
               type="button"
               class="block w-full p-4 text-left transition-colors hover:bg-muted/50"
               :class="selectedUserId === item.id ? 'bg-muted/60' : ''"
-              @click="selectedUserId = item.id"
+              @click="selectUser(item)"
             >
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
@@ -513,10 +520,15 @@ async function clearRestriction(scope: RestrictionScope) {
             <div class="ui-card-content flex flex-col gap-3 sm:flex-row sm:items-end">
               <div class="flex-1 space-y-2">
                 <label class="text-sm font-medium">{{ text('새 역할', 'New role') }}</label>
-                <select v-model="roleValue" class="ui-select" :disabled="!canManageRole || roleSaving">
-                  <option value="USER">USER</option>
-                  <option value="MODERATOR">MODERATOR</option>
-                  <option value="ADMIN">ADMIN</option>
+                <select
+                  :key="selectedUser.id"
+                  v-model="roleValue"
+                  class="ui-select"
+                  :disabled="!canManageRole || roleSaving"
+                >
+                  <option v-for="role in roleOptions" :key="role" :value="role">
+                    {{ role }}
+                  </option>
                 </select>
               </div>
               <button

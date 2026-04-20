@@ -505,6 +505,17 @@ export class BoardsService {
               comments: true,
             },
           },
+          likes: user
+            ? {
+                where: {
+                  userId: user.sub,
+                },
+                select: {
+                  userId: true,
+                },
+                take: 1,
+              }
+            : false,
         },
         orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
         skip: (page - 1) * pageSize,
@@ -623,7 +634,7 @@ export class BoardsService {
       },
     } satisfies Prisma.PostInclude;
 
-    let postId: string | null = null;
+    let postId: number | null = null;
     let migratedDraftAssets: BoardDraftMigrationResult | null = null;
     let post;
 
@@ -742,9 +753,10 @@ export class BoardsService {
     fileName: string,
     user?: AuthenticatedUser,
   ) {
+    const id = parseNumericPostId(postId);
     const post = await this.prisma.post.findFirst({
       where: {
-        id: postId,
+        id,
         board: buildBoardReadWhere(user),
       },
       select: {
@@ -761,9 +773,10 @@ export class BoardsService {
   }
 
   async getPost(id: string, user?: AuthenticatedUser) {
+    const postId = parseNumericPostId(id);
     const existing = await this.prisma.post.findFirst({
       where: {
-        id,
+        id: postId,
         board: buildBoardReadWhere(user),
       },
       select: { id: true },
@@ -774,7 +787,7 @@ export class BoardsService {
     }
 
     const post = await this.prisma.post.update({
-      where: { id },
+      where: { id: postId },
       data: {
         viewCount: {
           increment: 1,
@@ -832,6 +845,17 @@ export class BoardsService {
             comments: true,
           },
         },
+        likes: user
+          ? {
+              where: {
+                userId: user.sub,
+              },
+              select: {
+                userId: true,
+              },
+              take: 1,
+            }
+          : false,
       },
     });
 
@@ -844,8 +868,132 @@ export class BoardsService {
       };
     }
 
+  async likePost(id: string, actor: AuthenticatedUser | undefined) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const postId = parseNumericPostId(id);
+    const post = await this.prisma.post.findFirst({
+      where: {
+        id: postId,
+        board: buildBoardReadWhere(actor),
+      },
+      select: {
+        id: true,
+        likeCount: true,
+      },
+    });
+
+    if (!post) {
+      throw new NotFoundException('Post does not exist.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.postLike.findUnique({
+        where: {
+          postId_userId: {
+            postId: post.id,
+            userId: actor.sub,
+          },
+        },
+      });
+
+      if (!existing) {
+        await tx.postLike.create({
+          data: {
+            postId: post.id,
+            userId: actor.sub,
+          },
+        });
+      }
+
+      const updated = existing
+        ? post
+        : await tx.post.update({
+            where: { id: post.id },
+            data: {
+              likeCount: {
+                increment: 1,
+              },
+            },
+            select: {
+              likeCount: true,
+            },
+          });
+
+      return {
+        likedByMe: true,
+        likeCount: updated.likeCount,
+      };
+    });
+  }
+
+  async unlikePost(id: string, actor: AuthenticatedUser | undefined) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const postId = parseNumericPostId(id);
+    const post = await this.prisma.post.findFirst({
+      where: {
+        id: postId,
+        board: buildBoardReadWhere(actor),
+      },
+      select: {
+        id: true,
+        likeCount: true,
+      },
+    });
+
+    if (!post) {
+      throw new NotFoundException('Post does not exist.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.postLike.findUnique({
+        where: {
+          postId_userId: {
+            postId: post.id,
+            userId: actor.sub,
+          },
+        },
+      });
+
+      if (existing) {
+        await tx.postLike.delete({
+          where: {
+            postId_userId: {
+              postId: post.id,
+              userId: actor.sub,
+            },
+          },
+        });
+      }
+
+      const updated = existing
+        ? await tx.post.update({
+            where: { id: post.id },
+            data: {
+              likeCount: {
+                decrement: post.likeCount > 0 ? 1 : 0,
+              },
+            },
+            select: {
+              likeCount: true,
+            },
+          })
+        : post;
+
+      return {
+        likedByMe: false,
+        likeCount: updated.likeCount,
+      };
+    });
+  }
+
   async createComment(
-    postId: string,
+    postIdValue: string,
     actor: AuthenticatedUser | undefined,
     dto: CreateCommentDto,
   ) {
@@ -855,6 +1003,7 @@ export class BoardsService {
 
     await this.assertCanWriteBoard(actor.sub);
 
+    const postId = parseNumericPostId(postIdValue);
     const post = await this.prisma.post.findUnique({
       where: { id: postId },
       select: {
@@ -891,7 +1040,7 @@ export class BoardsService {
     }
 
   async createPostReport(
-    postId: string,
+    postIdValue: string,
     actor: AuthenticatedUser | undefined,
     dto: CreatePostReportDto,
   ) {
@@ -904,6 +1053,7 @@ export class BoardsService {
       throw new BadRequestException('Report reason is required.');
     }
 
+    const postId = parseNumericPostId(postIdValue);
     const post = await this.prisma.post.findFirst({
       where: {
         id: postId,
@@ -1293,8 +1443,9 @@ export class BoardsService {
 
     await this.assertCanWriteBoard(actor.sub);
 
+    const postId = parseNumericPostId(id);
     const post = await this.prisma.post.findUnique({
-      where: { id },
+      where: { id: postId },
       select: {
         id: true,
         authorId: true,
@@ -1338,7 +1489,7 @@ export class BoardsService {
           : await this.resolveProblem(dto.problemNumber, actor);
 
     const updated = await this.prisma.post.update({
-      where: { id },
+      where: { id: postId },
       data: {
         boardId: nextBoard?.id,
         problemId: problem?.id ?? (dto.problemNumber !== undefined ? null : undefined),
@@ -1402,8 +1553,9 @@ export class BoardsService {
 
     await this.assertCanWriteBoard(actor.sub);
 
+    const postId = parseNumericPostId(id);
     const post = await this.prisma.post.findUnique({
-      where: { id },
+      where: { id: postId },
       select: {
         id: true,
         authorId: true,
@@ -1429,14 +1581,14 @@ export class BoardsService {
     this.assertCanPostToBoard(actor, post.board);
 
     await this.prisma.post.delete({
-      where: { id },
+      where: { id: postId },
     });
 
     return { deleted: true };
   }
 
   private async migrateDraftAssetsForCreate(
-    postId: string,
+    postId: number,
     userId: string,
     draftKey: string,
     contentMd: string,
@@ -1617,7 +1769,7 @@ export class BoardsService {
   private assertCanPostToBoard(
     actor: AuthenticatedUser,
     board: {
-      id: string;
+      id: number;
       slug: string;
       title: string;
       kind: BoardKind;
@@ -1715,6 +1867,22 @@ export class BoardsController {
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
     return this.boardsService.getPost(id, user);
+  }
+
+  @Post('posts/:id/like')
+  async likePost(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.boardsService.likePost(id, user);
+  }
+
+  @Delete('posts/:id/like')
+  async unlikePost(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.boardsService.unlikePost(id, user);
   }
 
   @Roles('ADMIN', 'MODERATOR')
@@ -1845,7 +2013,7 @@ export class BoardsController {
 }
 
 function serializeBoard(board: {
-  id: string;
+  id: number;
   slug: string;
   title: string;
   description: string | null;
@@ -1876,7 +2044,7 @@ function serializeBoard(board: {
 
 function serializePost(
   post: {
-    id: string;
+    id: number;
     title: string;
     contentMd: string;
     isPinned: boolean;
@@ -1893,6 +2061,7 @@ function serializePost(
       createdById: string;
     } | null;
     _count?: { comments: number };
+    likes?: Array<{ userId: string }>;
   },
     extra?: {
       comments?: Array<ReturnType<typeof serializeComment>>;
@@ -1920,6 +2089,7 @@ function serializePost(
           }
         : null,
       commentCount: post._count?.comments ?? 0,
+      likedByMe: !!post.likes?.length,
       comments: extra?.comments,
       viewerCanReport: !!viewer && viewer.sub !== post.author.id,
       viewerReportStatus: extra?.viewerReportStatus ?? null,
@@ -1983,6 +2153,15 @@ function parseOptionalProblemNumber(value: string | undefined) {
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 1) {
     return undefined;
+  }
+
+  return parsed;
+}
+
+function parseNumericPostId(value: string) {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new BadRequestException('Post id is invalid.');
   }
 
   return parsed;
@@ -2205,7 +2384,7 @@ function serializePostReport(
     createdAt: Date;
     updatedAt: Date;
     post?: {
-      id: string;
+      id: number;
       title: string;
       board?:
         | { slug: string; title: string }
@@ -2234,7 +2413,7 @@ function serializePostReport(
   };
 }
 
-function resolvePostAssetStorage(postId: string) {
+function resolvePostAssetStorage(postId: number | string) {
   return {
     assetPrefix: `assets/boards/posts/${postId}`,
   };
@@ -2317,7 +2496,7 @@ function getBoardAssetExtension(contentType: string) {
   return 'jpg';
 }
 
-function buildPostAssetUrl(postId: string, fileName: string) {
+function buildPostAssetUrl(postId: number | string, fileName: string) {
   const baseUrl = apiConfig.urls.api.replace(/\/$/, '');
   return `${baseUrl}/posts/${encodeURIComponent(postId)}/assets/${encodeURIComponent(fileName)}`;
 }

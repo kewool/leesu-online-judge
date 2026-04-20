@@ -205,6 +205,7 @@ model User {
   comments                     Comment[]
   postReports                  PostReport[]                 @relation("PostReporter")
   reviewedPostReports          PostReport[]                 @relation("PostReportReviewer")
+  likedPosts                   PostLike[]
   groupsOwned                  Group[]                      @relation("GroupOwner")
   groupMemberships             GroupMember[]
   submissions                  Submission[]
@@ -515,7 +516,7 @@ model WorkbookLike {
 }
 
 model Board {
-  id          String     @id @default(cuid())
+  id          Int        @id @default(autoincrement())
   slug        String     @unique
   title       String
   description String?    @db.Text
@@ -531,8 +532,8 @@ model Board {
 }
 
 model Post {
-  id        String       @id @default(cuid())
-  boardId   String
+  id        Int          @id @default(autoincrement())
+  boardId   Int
   authorId  String
   problemId String?
   title     String
@@ -547,13 +548,25 @@ model Post {
   problem   Problem?     @relation(fields: [problemId], references: [id])
   comments  Comment[]
   reports   PostReport[]
+  likes     PostLike[]
 
   @@index([problemId, createdAt])
 }
 
+model PostLike {
+  postId    Int
+  userId    String
+  createdAt DateTime @default(now())
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([postId, userId])
+  @@index([userId, createdAt])
+}
+
 model Comment {
   id        String   @id @default(cuid())
-  postId    String
+  postId    Int
   authorId  String
   contentMd String   @db.Text
   createdAt DateTime @default(now())
@@ -564,7 +577,7 @@ model Comment {
 
 model PostReport {
   id           String           @id @default(cuid())
-  postId       String
+  postId       Int
   reporterId   String
   status       PostReportStatus @default(PENDING)
   reason       String           @db.Text

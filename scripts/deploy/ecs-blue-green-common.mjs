@@ -567,7 +567,15 @@ export function discoverSecurityGroups(region, explicitSecurityGroups) {
   return ids
 }
 
-export function runMigrations(region, cluster, orchestratorTaskDefinition, subnets, securityGroups, repoRoot) {
+export function runMigrations(
+  region,
+  cluster,
+  taskDefinition,
+  container,
+  subnets,
+  securityGroups,
+  repoRoot,
+) {
   run(
     'node',
     [
@@ -577,7 +585,9 @@ export function runMigrations(region, cluster, orchestratorTaskDefinition, subne
       '--cluster',
       cluster,
       '--task-definition',
-      orchestratorTaskDefinition,
+      taskDefinition,
+      '--container',
+      container,
       '--subnets',
       subnets.join(','),
       '--security-groups',

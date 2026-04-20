@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Search, X } from 'lucide-vue-next'
+import { ArrowDown, ArrowLeft, ArrowUp, Search, X } from 'lucide-vue-next'
 
 definePageMeta({
   title: '문제집 수정',
@@ -143,6 +143,20 @@ function removeProblem(problemNumber: number) {
   form.selectedProblems = form.selectedProblems.filter((item) => item.number !== problemNumber)
 }
 
+function moveProblem(problemNumber: number, delta: number) {
+  const currentIndex = form.selectedProblems.findIndex((item) => item.number === problemNumber)
+  const nextIndex = currentIndex + delta
+
+  if (currentIndex < 0 || nextIndex < 0 || nextIndex >= form.selectedProblems.length) {
+    return
+  }
+
+  const nextProblems = [...form.selectedProblems]
+  const [problem] = nextProblems.splice(currentIndex, 1)
+  nextProblems.splice(nextIndex, 0, problem)
+  form.selectedProblems = nextProblems
+}
+
 async function handleSubmit() {
   if (!form.title.trim() || form.selectedProblems.length === 0) return
 
@@ -244,12 +258,17 @@ async function handleSubmit() {
             </div>
             <div v-else class="flex flex-col gap-2">
               <div
-                v-for="problem in form.selectedProblems"
+                v-for="(problem, index) in form.selectedProblems"
                 :key="problem.number"
                 class="flex items-center justify-between gap-3 border border-border p-3"
               >
-                <div class="min-w-0">
-                  <div class="font-medium">#{{ problem.number }} {{ problem.title }}</div>
+                <div class="flex min-w-0 items-center gap-3">
+                  <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-sm font-semibold">
+                    {{ index + 1 }}
+                  </div>
+                  <div class="min-w-0">
+                    <div class="font-medium">#{{ problem.number }} {{ problem.title }}</div>
+                  </div>
                 </div>
                 <div class="flex items-center gap-2">
                   <span
@@ -258,6 +277,22 @@ async function handleSubmit() {
                   >
                     {{ problem.problemTier }}
                   </span>
+                  <button
+                    type="button"
+                    class="ui-button ui-button-outline ui-button-size-sm"
+                    :disabled="index === 0"
+                    @click="moveProblem(problem.number, -1)"
+                  >
+                    <ArrowUp class="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    class="ui-button ui-button-outline ui-button-size-sm"
+                    :disabled="index === form.selectedProblems.length - 1"
+                    @click="moveProblem(problem.number, 1)"
+                  >
+                    <ArrowDown class="h-4 w-4" />
+                  </button>
                   <button type="button" class="ui-button ui-button-ghost ui-button-size-sm" @click="removeProblem(problem.number)">
                     <X class="h-4 w-4" />
                   </button>
@@ -306,8 +341,7 @@ async function handleSubmit() {
                       <button
                         type="button"
                         class="ui-button ui-button-outline ui-button-size-sm"
-                        :disabled="hasProblem(problem.number)"
-                        @click="addProblem(problem)"
+                        @click="hasProblem(problem.number) ? removeProblem(problem.number) : addProblem(problem)"
                       >
                         {{ hasProblem(problem.number) ? '추가됨' : '추가' }}
                       </button>

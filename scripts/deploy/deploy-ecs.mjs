@@ -1033,7 +1033,7 @@ function resolveServiceName(region, cluster, service) {
   return SERVICE_CONFIG[service].service
 }
 
-function runMigrations(region, cluster, orchestratorTaskDefinition, subnets, securityGroups) {
+function runMigrations(region, cluster, taskDefinition, container, subnets, securityGroups) {
   run('node', [
     'scripts/deploy/run-ecs-migrate.mjs',
     '--region',
@@ -1041,7 +1041,9 @@ function runMigrations(region, cluster, orchestratorTaskDefinition, subnets, sec
     '--cluster',
     cluster,
     '--task-definition',
-    orchestratorTaskDefinition,
+    taskDefinition,
+    '--container',
+    container,
     '--subnets',
     subnets.join(','),
     '--security-groups',
@@ -1406,10 +1408,12 @@ for (const service of services) {
 if (shouldMigrate && (services.includes('orchestrator') || services.includes('api'))) {
   const subnets = discoverSubnetIds(region, explicitSubnets)
   const securityGroups = discoverSecurityGroups(region, explicitSecurityGroups)
+  const migrateService = services.includes('orchestrator') ? 'orchestrator' : 'api'
   runMigrations(
     region,
     appCluster,
-    taskDefinitions.orchestrator ?? SERVICE_CONFIG.orchestrator.taskDefinition,
+    taskDefinitions[migrateService] ?? SERVICE_CONFIG[migrateService].taskDefinition,
+    migrateService,
     subnets,
     securityGroups,
   )

@@ -22,6 +22,7 @@
     "storage:seed:dev": "tsx scripts/seed-storage-dev.ts",
     "tests:upload": "node tests/scripts/upload-problem-bundles.mjs --",
     "tests:verify": "node tests/scripts/verify-uploaded-problems.mjs --",
+    "tests:workbooks": "node scripts/create-problem-workbooks.mjs --",
     "tests:judge0:smoke": "npm run smoke:judge0 --workspace orchestrator --",
     "tests:fastrunner:smoke": "node scripts/smoke-fastrunner-verdicts.mjs",
     "tests:fastrunner:load": "node scripts/loadtest-fastrunner.mjs",

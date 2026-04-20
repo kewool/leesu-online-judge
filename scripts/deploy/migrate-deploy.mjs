@@ -6,8 +6,15 @@ run(process.execPath, [
   'scripts/deploy/check-migration-safety.mjs',
   ...(allowContract ? ['--allow-contract'] : []),
 ])
-run(resolveNpx(), ['prisma', 'migrate', 'deploy', '--schema', 'prisma/main/schema.prisma'])
-run(resolveNpx(), ['prisma', 'migrate', 'deploy', '--schema', 'prisma/judge/schema.prisma'])
+
+const migratedSchemas = [
+  migrateIfConfigured('main', 'MAIN_DATABASE_URL', 'prisma/main/schema.prisma'),
+  migrateIfConfigured('judge', 'JUDGE_DATABASE_URL', 'prisma/judge/schema.prisma'),
+].filter(Boolean)
+
+if (migratedSchemas.length === 0) {
+  throw new Error('No database URL was configured for migrations.')
+}
 
 function hasFlag(flag) {
   if (process.argv.includes(flag)) {
@@ -25,6 +32,16 @@ function hasFlag(flag) {
 
 function resolveNpx() {
   return process.platform === 'win32' ? 'npx.cmd' : 'npx'
+}
+
+function migrateIfConfigured(name, envVar, schemaPath) {
+  if (!process.env[envVar]) {
+    console.log(`[${name}] Skipping Prisma migrate deploy because ${envVar} is not set.`)
+    return false
+  }
+
+  run(resolveNpx(), ['prisma', 'migrate', 'deploy', '--schema', schemaPath])
+  return true
 }
 
 function run(command, args) {

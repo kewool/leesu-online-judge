@@ -35,7 +35,7 @@ import {
 
 const repoRoot = getRepoRoot(import.meta.url)
 const defaultMigrateTaskDefinition =
-  process.env.ECS_MIGRATE_TASK_DEFINITION ?? 'loj-prod-orchestrator-task'
+  process.env.ECS_MIGRATE_TASK_DEFINITION ?? 'loj-prod-api-task'
 const keepPreviousSlot =
   hasFlag('--keep-previous-slot') || hasFlag('--no-cleanup-after-switch')
 const cleanupAfterSwitch = !keepPreviousSlot
@@ -65,7 +65,7 @@ Options:
   --alb                 ALB name (default: loj-prod-alb)
   --api-host            API host rule to switch (default: api.loj.kr)
   --service-connect-namespace Service Connect namespace for orchestrator green slot (default: loj-internal)
-  --migrate-task-definition Task definition used for the one-off migrate task (default: loj-prod-orchestrator-task)
+  --migrate-task-definition Task definition used for the one-off migrate task when no fresh api/orchestrator task exists (default: loj-prod-api-task)
   --judge-backend       Backend injected into orchestrator task env (default: fast-runner)
   --fast-runner-url     FastRunner URL injected when --judge-backend fast-runner (default: http://fastrunner:4020)
   --fast-runner-urls    Comma-separated FastRunner URLs for orchestrator-side distribution
@@ -246,10 +246,18 @@ if (
 ) {
   const subnets = discoverSubnetIds(region, explicitSubnets)
   const securityGroups = discoverSecurityGroups(region, explicitSecurityGroups)
+  const migrateService = explicitlyRequestedServices.has('orchestrator')
+    ? 'orchestrator'
+    : 'api'
+  const migrateTaskDefinition =
+    taskDefinitions[migrateService] ??
+    readArg('--migrate-task-definition', defaultMigrateTaskDefinition)
+
   runMigrations(
     region,
     cluster,
-    readArg('--migrate-task-definition', defaultMigrateTaskDefinition),
+    migrateTaskDefinition,
+    migrateService,
     subnets,
     securityGroups,
     repoRoot,

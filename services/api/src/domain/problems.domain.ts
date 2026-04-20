@@ -675,11 +675,7 @@ export class ProblemsService {
       return { tag: existing };
     }
 
-    const tag = await this.prisma.problemTag.create({
-      data: {
-        name,
-      },
-    });
+    const tag = await this.createProblemTagWithNextAvailableId(name);
 
     return { tag };
   }
@@ -784,6 +780,42 @@ export class ProblemsService {
     });
 
     return { ok: true };
+  }
+
+  private async createProblemTagWithNextAvailableId(name: string) {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const existingIds = await this.prisma.problemTag.findMany({
+        orderBy: { id: 'asc' },
+        select: { id: true },
+      });
+      const nextId = findNextAvailableProblemTagId(existingIds);
+
+      try {
+        return await this.prisma.problemTag.create({
+          data: {
+            id: nextId,
+            name,
+          },
+        });
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === 'P2002'
+        ) {
+          const targets = Array.isArray(error.meta?.target)
+            ? error.meta.target.map((item) => String(item))
+            : [];
+
+          if (targets.includes('id')) {
+            continue;
+          }
+        }
+
+        throw error;
+      }
+    }
+
+    throw new ConflictException('Problem tag id allocation failed. Try again.');
   }
 
   async create(actor: AuthenticatedUser | undefined, dto: UpsertProblemDto) {
@@ -3134,6 +3166,27 @@ function findNextAvailableProblemNumber(problems: Array<{ number: number }>) {
   }
 
   return nextNumber;
+}
+
+function findNextAvailableProblemTagId(tags: Array<{ id: number }>) {
+  let nextId = 1;
+
+  for (const tag of tags) {
+    if (tag.id < nextId) {
+      continue;
+    }
+
+    if (tag.id === nextId) {
+      nextId += 1;
+      continue;
+    }
+
+    if (tag.id > nextId) {
+      break;
+    }
+  }
+
+  return nextId;
 }
 
 function normalizeProblemUniqueConstraintError(error: unknown) {
