@@ -4494,8 +4494,7 @@ async function syncUserAndProblemStats(
     submissionCount,
     acceptedSubmissions,
     solvedProblems,
-    problemSubmissionCount,
-    problemAcceptedCount,
+    problemStats,
   ] = await Promise.all([
     tx.submission.count({
       where: {
@@ -4539,28 +4538,7 @@ async function syncUserAndProblemStats(
         problemId: true,
       },
     }),
-    tx.submission.count({
-      where: {
-        problemId,
-        kind: SubmissionKind.NORMAL,
-        verdict: {
-          not: SubmissionVerdict.SYSTEM_ERROR,
-        },
-        userId: {
-          not: problem.createdById,
-        },
-      },
-    }),
-    tx.submission.count({
-      where: {
-        problemId,
-        kind: SubmissionKind.NORMAL,
-        verdict: SubmissionVerdict.ACCEPTED,
-        userId: {
-          not: problem.createdById,
-        },
-      },
-    }),
+    countProblemAcceptanceStats(tx, problemId),
   ]);
 
   await Promise.all([
@@ -4575,11 +4553,65 @@ async function syncUserAndProblemStats(
     tx.problem.update({
       where: { id: problemId },
       data: {
-        submissionCount: problemSubmissionCount,
-        acceptedCount: problemAcceptedCount,
+        submissionCount: problemStats.submissionCount,
+        acceptedCount: problemStats.acceptedCount,
       },
     }),
   ]);
+}
+
+async function countProblemAcceptanceStats(
+  tx: Prisma.TransactionClient,
+  problemId: string,
+) {
+  const [stats] = await tx.$queryRaw<
+    Array<{ submissionCount: number | bigint; acceptedCount: number | bigint }>
+  >(Prisma.sql`
+    WITH eligible AS (
+      SELECT
+        submissions."id",
+        submissions."userId",
+        submissions."verdict",
+        ROW_NUMBER() OVER (
+          PARTITION BY submissions."userId"
+          ORDER BY submissions."submittedAt" ASC, submissions."id" ASC
+        ) AS "submissionRank"
+      FROM "Submission" submissions
+      INNER JOIN "Problem" problems
+        ON problems."id" = submissions."problemId"
+      WHERE submissions."problemId" = ${problemId}
+        AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
+        AND submissions."verdict" <> CAST(${SubmissionVerdict.SYSTEM_ERROR} AS "SubmissionVerdict")
+        AND submissions."userId" <> problems."createdById"
+    ),
+    ranked AS (
+      SELECT
+        eligible.*,
+        MIN(
+          CASE
+            WHEN eligible."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+            THEN eligible."submissionRank"
+            ELSE NULL
+          END
+        ) OVER (PARTITION BY eligible."userId") AS "firstAcceptedRank"
+      FROM eligible
+    )
+    SELECT
+      COUNT(*) FILTER (
+        WHERE ranked."firstAcceptedRank" IS NULL
+          OR ranked."submissionRank" <= ranked."firstAcceptedRank"
+      )::int AS "submissionCount",
+      COUNT(*) FILTER (
+        WHERE ranked."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+          AND ranked."submissionRank" = ranked."firstAcceptedRank"
+      )::int AS "acceptedCount"
+    FROM ranked
+  `);
+
+  return {
+    submissionCount: Number(stats?.submissionCount ?? 0),
+    acceptedCount: Number(stats?.acceptedCount ?? 0),
+  };
 }
 
 async function syncContestStats(
