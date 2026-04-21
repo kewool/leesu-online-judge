@@ -1,0 +1,293 @@
+import { defineEventHandler, getHeader, getRequestURL, setHeader } from 'h3'
+import { useRuntimeConfig } from '#imports'
+import {
+  absoluteUrl,
+  cleanText,
+  createDefaultOgMeta,
+  normalizeSiteUrl,
+  renderOgHtml,
+  truncateText,
+  type OgMeta,
+} from '../utils/og'
+
+const socialCrawlerPattern =
+  /(Discordbot|Twitterbot|facebookexternalhit|Facebot|Slackbot|KakaoTalk|TelegramBot|LinkedInBot|WhatsApp|SkypeUriPreview|Applebot|Pinterestbot|redditbot|BingPreview)/i
+
+const ignoredPathPattern =
+  /^\/(?:_nuxt|api|favicon\.ico|robots\.txt|brand\/|examples\/|og\/)/
+
+type ProblemResponse = {
+  problem?: {
+    number: number
+    title: string
+    summary?: string | null
+    description?: string | null
+    statementMd?: string | null
+    problemTier?: string | null
+    acceptedCount?: number
+    submissionCount?: number
+  }
+}
+
+type PostResponse = {
+  post?: {
+    id: number
+    title: string
+    contentMd?: string | null
+    board?: { title?: string | null }
+    author?: { displayName?: string | null; handle?: string | null }
+  }
+}
+
+type WorkbookResponse = {
+  workbook?: {
+    id: number
+    title: string
+    description?: string | null
+    problemCount?: number
+    owner?: { displayName?: string | null; handle?: string | null }
+  }
+}
+
+type ProfileResponse = {
+  user?: {
+    handle: string
+    displayName: string
+    bio?: string | null
+    avatarUrl?: string | null
+    publicSolvedCount?: number
+    solvedCount?: number
+    acceptedCount?: number
+    submissionCount?: number
+  }
+}
+
+export default defineEventHandler(async (event) => {
+  const method = event.node.req.method ?? 'GET'
+  if (method !== 'GET' && method !== 'HEAD') return
+
+  const userAgent = getHeader(event, 'user-agent') ?? ''
+  if (!socialCrawlerPattern.test(userAgent)) return
+
+  const requestUrl = getRequestURL(event)
+  const path = normalizePath(requestUrl.pathname)
+  if (ignoredPathPattern.test(path)) return
+
+  const config = useRuntimeConfig(event)
+  const requestOrigin = getRequestOrigin({
+    forwardedHost: getHeader(event, 'x-forwarded-host'),
+    forwardedProto: getHeader(event, 'x-forwarded-proto'),
+    host: getHeader(event, 'host') || requestUrl.host,
+    protocol: requestUrl.protocol,
+  })
+  const siteUrl = normalizeSiteUrl(config.public.siteUrl, requestOrigin)
+  const apiBaseUrl = normalizeSiteUrl(
+    config.apiInternalBaseUrl || config.public.apiBaseUrl,
+    requestOrigin,
+  )
+  const acceptLanguage = getHeader(event, 'accept-language') ?? 'ko'
+
+  const meta = await resolveOgMeta({
+    apiBaseUrl,
+    acceptLanguage,
+    path,
+    siteUrl,
+  })
+
+  setHeader(event, 'content-type', 'text/html; charset=utf-8')
+  setHeader(event, 'cache-control', 'public, max-age=300, s-maxage=300')
+  return renderOgHtml(meta)
+})
+
+async function resolveOgMeta(context: {
+  apiBaseUrl: string
+  acceptLanguage: string
+  path: string
+  siteUrl: string
+}): Promise<OgMeta> {
+  const problemMatch = /^\/problems\/([1-9][0-9]*)\/?$/.exec(context.path)
+  if (problemMatch) {
+    const response = await fetchApi<ProblemResponse>(
+      context,
+      `/problems/${problemMatch[1]}`,
+    )
+    const problem = response?.problem
+    if (problem) {
+      const title = `#${problem.number} ${problem.title} | Leesu Online Judge`
+      const baseDescription = cleanText(
+        problem.summary || problem.description || problem.statementMd,
+      )
+      const stats = [
+        problem.problemTier,
+        typeof problem.acceptedCount === 'number'
+          ? `${problem.acceptedCount} accepted`
+          : '',
+        typeof problem.submissionCount === 'number'
+          ? `${problem.submissionCount} submissions`
+          : '',
+      ].filter(Boolean)
+      return {
+        title,
+        description: stats.length
+          ? `${stats.join(' · ')}. ${baseDescription}`
+          : baseDescription,
+        url: absoluteUrl(context.siteUrl, context.path),
+        image: absoluteUrl(context.siteUrl, '/og/default.png'),
+        type: 'article',
+      }
+    }
+  }
+
+  const postMatch = /^\/board\/([1-9][0-9]*)\/?$/.exec(context.path)
+  if (postMatch) {
+    const response = await fetchApi<PostResponse>(context, `/posts/${postMatch[1]}`)
+    const post = response?.post
+    if (post) {
+      return {
+        title: `${post.title} | Leesu Online Judge`,
+        description: cleanText(
+          post.contentMd,
+          post.author?.displayName
+            ? `Post by ${post.author.displayName}`
+            : 'Read this post on Leesu Online Judge.',
+        ),
+        url: absoluteUrl(context.siteUrl, context.path),
+        image: absoluteUrl(context.siteUrl, '/og/default.png'),
+        type: 'article',
+      }
+    }
+  }
+
+  const workbookMatch = /^\/workbooks\/([1-9][0-9]*)\/?$/.exec(context.path)
+  if (workbookMatch) {
+    const response = await fetchApi<WorkbookResponse>(
+      context,
+      `/workbooks/${workbookMatch[1]}`,
+    )
+    const workbook = response?.workbook
+    if (workbook) {
+      const count =
+        typeof workbook.problemCount === 'number'
+          ? `${workbook.problemCount} problems`
+          : 'Problem workbook'
+      return {
+        title: `${workbook.title} | Leesu Online Judge`,
+        description: cleanText(workbook.description, count),
+        url: absoluteUrl(context.siteUrl, context.path),
+        image: absoluteUrl(context.siteUrl, '/og/default.png'),
+        type: 'website',
+      }
+    }
+  }
+
+  const profileMatch = /^\/profile\/([^/]+)\/?$/.exec(context.path)
+  if (profileMatch) {
+    const handle = decodeURIComponent(profileMatch[1])
+    const response = await fetchApi<ProfileResponse>(
+      context,
+      `/users/profile/${encodeURIComponent(handle)}`,
+    )
+    const user = response?.user
+    if (user) {
+      const solvedCount = user.publicSolvedCount ?? user.solvedCount
+      const summary =
+        typeof solvedCount === 'number'
+          ? `${solvedCount} solved · ${user.submissionCount ?? 0} submissions`
+          : `@${user.handle} on Leesu Online Judge`
+      return {
+        title: `${user.displayName} (@${user.handle}) | Leesu Online Judge`,
+        description: cleanText(user.bio, summary),
+        url: absoluteUrl(context.siteUrl, context.path),
+        image: absoluteUrl(context.siteUrl, '/og/default.png'),
+        type: 'profile',
+      }
+    }
+  }
+
+  return resolveStaticOgMeta(context.siteUrl, context.path)
+}
+
+function resolveStaticOgMeta(siteUrl: string, path: string): OgMeta {
+  const defaults = createDefaultOgMeta(siteUrl, path)
+  const pageMeta: Record<string, Pick<OgMeta, 'title' | 'description'>> = {
+    '/': {
+      title: 'Leesu Online Judge',
+      description:
+        'Solve algorithm problems, submit code, and track progress on Leesu Online Judge.',
+    },
+    '/problems': {
+      title: 'Problems | Leesu Online Judge',
+      description: 'Browse algorithm problems and submit solutions.',
+    },
+    '/board': {
+      title: 'Board | Leesu Online Judge',
+      description: 'Read discussions, questions, and announcements.',
+    },
+    '/workbooks': {
+      title: 'Workbooks | Leesu Online Judge',
+      description: 'Practice with curated problem workbooks.',
+    },
+    '/ranking': {
+      title: 'Ranking | Leesu Online Judge',
+      description: 'Check user rankings and progress.',
+    },
+    '/categories': {
+      title: 'Categories | Leesu Online Judge',
+      description: 'Browse problems by category.',
+    },
+    '/duels': {
+      title: '1vs1 | Leesu Online Judge',
+      description: 'Match with another user and solve a problem in real time.',
+    },
+  }
+
+  const meta = pageMeta[path]
+  if (!meta) return defaults
+
+  return {
+    ...defaults,
+    title: meta.title,
+    description: truncateText(meta.description),
+  }
+}
+
+async function fetchApi<T>(
+  context: {
+    apiBaseUrl: string
+    acceptLanguage: string
+  },
+  path: string,
+) {
+  try {
+    return await $fetch<T>(`${context.apiBaseUrl}${path}`, {
+      headers: {
+        'accept-language': context.acceptLanguage,
+      },
+    })
+  } catch {
+    return null
+  }
+}
+
+function normalizePath(path: string) {
+  if (!path || path === '/') return '/'
+  return path.replace(/\/+$/, '') || '/'
+}
+
+function getRequestOrigin(input: {
+  forwardedHost?: string
+  forwardedProto?: string
+  host: string
+  protocol: string
+}) {
+  const proto =
+    firstHeaderValue(input.forwardedProto) ||
+    input.protocol.replace(/:$/, '') ||
+    'https'
+  const host = firstHeaderValue(input.forwardedHost) || input.host
+  return `${proto}://${host}`
+}
+
+function firstHeaderValue(value?: string) {
+  return value?.split(',')[0]?.trim()
+}

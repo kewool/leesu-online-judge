@@ -44,6 +44,8 @@ const judgeData = computed(() => judgeDataBundle.data.value?.judgeData)
 const isAdmin = computed(() => user.value?.role === 'ADMIN')
 const duelEligible = computed(() => judgeData.value?.duelEligible ?? problem.value?.duelEligible ?? true)
 const currentCaseCount = computed(() => Number(judgeData.value?.caseCount ?? 0))
+const currentSubtaskCount = computed(() => Number(judgeData.value?.subtaskCount ?? 0))
+const currentTotalScore = computed(() => Number(judgeData.value?.totalScore ?? 0))
 
 if (problem.value && !problem.value.canEdit) {
   await navigateTo(`/problems/${problemNumber.value}`)
@@ -208,6 +210,12 @@ async function updateDuelEligible(nextValue: boolean) {
               <span class="ui-badge ui-badge-outline">
                 {{ text('테스트케이스 {count}개', '{count} test cases', { count: currentCaseCount }) }}
               </span>
+              <span class="ui-badge ui-badge-outline">
+                {{ text('부분문제 {count}개', '{count} subtasks', { count: currentSubtaskCount }) }}
+              </span>
+              <span class="ui-badge ui-badge-outline">
+                {{ text('총점 {score}', 'Total {score} pts', { score: currentTotalScore }) }}
+              </span>
             </div>
           </div>
         </div>
@@ -253,8 +261,8 @@ async function updateDuelEligible(nextValue: boolean) {
             <div class="ui-card-description">
               {{
                 text(
-                  '테스트케이스는 JSON 파일로만 업로드합니다. input과 output이 모두 빈 케이스는 저장 시 제거됩니다.',
-                  'Test cases can only be uploaded as a JSON file. Cases with both empty input and output are removed on save.',
+                  '테스트케이스는 JSON 파일로만 업로드합니다. subtasks를 생략하면 전체 테스트케이스가 하나의 부분문제로 저장됩니다.',
+                  'Test cases can only be uploaded as a JSON file. If subtasks is omitted, every test case is stored as one full-score subtask.',
                 )
               }}
             </div>

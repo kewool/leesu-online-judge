@@ -69,6 +69,9 @@ const isResultPending = computed(() =>
     result.value?.status || result.value?.verdict || "",
   ),
 );
+const isSubmitLocked = computed(
+  () => isSubmitting.value || isResultPending.value,
+);
 const judgingProgress = computed(() => result.value?.judgingProgress ?? null);
 const judgingProgressPercent = computed(() =>
   Math.max(0, Math.min(100, Number(judgingProgress.value?.percent ?? 0))),
@@ -202,6 +205,7 @@ onBeforeUnmount(() => {
 
 async function submitCode() {
   if (!problem.value) return;
+  if (isSubmitLocked.value) return;
 
   if (isOwnPublishedProblem.value) {
     errorMessage.value = text(
@@ -334,7 +338,7 @@ async function submitCode() {
               class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
               :disabled="
                 isOwnPublishedProblem ||
-                isSubmitting ||
+                isSubmitLocked ||
                 (captchaRequired && !!captchaSiteKey && !captchaToken)
               "
               @click="submitCode"
@@ -343,7 +347,9 @@ async function submitCode() {
               {{
                 isSubmitting
                   ? text("채점 중...", "Judging...")
-                  : text("제출", "Submit")
+                  : isResultPending
+                    ? text("채점 대기 중...", "Waiting...")
+                    : text("제출", "Submit")
               }}
             </button>
           </div>

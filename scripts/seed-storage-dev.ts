@@ -74,7 +74,7 @@ async function putObject(
 async function seedProblem(problem: ProblemStorageSeed) {
   const baseKey = `problems/${problem.number}`;
   const manifest = {
-    version: 1,
+    version: 2,
     strategy: problem.strategy,
     cases: problem.cases.map((testcase) => ({
       index: testcase.index,
@@ -82,6 +82,14 @@ async function seedProblem(problem: ProblemStorageSeed) {
       outputKey: `${baseKey}/cases/${testcase.index}.out`,
       score: testcase.score,
     })),
+    subtasks: [
+      {
+        index: 1,
+        title: '전체',
+        score: 100,
+        caseIndexes: problem.cases.map((testcase) => testcase.index),
+      },
+    ],
   };
 
   const bundle = new JSZip();

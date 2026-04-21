@@ -259,8 +259,20 @@ type UpsertProblemJudgeCaseInput = {
   output: string;
 };
 
+type ParsedProblemJudgeCaseInput = UpsertProblemJudgeCaseInput & {
+  originalIndex: number;
+};
+
+type UpsertProblemJudgeSubtaskInput = {
+  index: number;
+  title?: string;
+  score: number;
+  caseIndexes: number[];
+};
+
 type UpsertProblemJudgeDataPayload = {
   cases?: unknown;
+  subtasks?: unknown;
 };
 
 class UpdateProblemDuelSettingsDto {
@@ -1291,12 +1303,17 @@ export class ProblemsService {
   ) {
     const problem = await this.getManageableProblem(problemNumber, actor);
     let caseCount = 0;
+    let subtaskCount = 0;
+    let totalScore = 0;
 
     try {
       const manifest = await this.storage.getProblemJson<StoredProblemManifest>(
         problem.bundleManifestKey,
       );
       caseCount = manifest.cases.length;
+      const subtasks = normalizeStoredManifestSubtasks(manifest);
+      subtaskCount = subtasks.length;
+      totalScore = subtasks.reduce((total, subtask) => total + subtask.score, 0);
     } catch (error) {
       if (!(error instanceof NotFoundException)) {
         throw error;
@@ -1309,6 +1326,8 @@ export class ProblemsService {
         strategy: problem.judgeStrategy,
         duelEligible: problem.duelEligible,
         caseCount,
+        subtaskCount,
+        totalScore,
       },
     };
   }
@@ -1320,6 +1339,7 @@ export class ProblemsService {
     const problem = await this.getManageableProblem(problemNumber, actor);
 
     let cases: Array<{ input: string; output: string }> = [];
+    let subtasks: UpsertProblemJudgeSubtaskInput[] = [];
     try {
       const manifest = await this.storage.getProblemJson<StoredProblemManifest>(
         problem.bundleManifestKey,
@@ -1332,6 +1352,7 @@ export class ProblemsService {
             : '',
         })),
       );
+      subtasks = normalizeStoredManifestSubtasks(manifest);
     } catch (error) {
       if (!(error instanceof NotFoundException)) {
         throw error;
@@ -1340,7 +1361,7 @@ export class ProblemsService {
 
     return {
       fileName: `problem-${problem.number}-testcases.json`,
-      body: Buffer.from(JSON.stringify({ cases }, null, 2), 'utf8'),
+      body: Buffer.from(JSON.stringify({ cases, subtasks }, null, 2), 'utf8'),
     };
   }
 
@@ -1361,6 +1382,7 @@ export class ProblemsService {
     const normalizedCases = normalizeJudgeCases(
       problem.number,
       parsed.cases,
+      parsed.subtasks,
       problem.timeLimitMs,
       problem.memoryLimitKb,
     );
@@ -1368,6 +1390,7 @@ export class ProblemsService {
       problem.number,
       problem.judgeStrategy,
       normalizedCases,
+      parsed.subtasks,
     );
     const bundle = await buildProblemBundle(manifest, normalizedCases);
 
@@ -1424,6 +1447,11 @@ export class ProblemsService {
         strategy: problem.judgeStrategy,
         duelEligible: updated.duelEligible,
         caseCount: normalizedCases.length,
+        subtaskCount: parsed.subtasks.length,
+        totalScore: parsed.subtasks.reduce(
+          (total, subtask) => total + subtask.score,
+          0,
+        ),
         removedEmptyCaseCount: parsed.removedEmptyCaseCount,
       },
     };
@@ -3747,6 +3775,12 @@ type StoredProblemManifest = {
     timeLimitMs?: number;
     memoryLimitKb?: number;
   }>;
+  subtasks?: Array<{
+    index: number;
+    title?: string;
+    score: number;
+    caseIndexes: number[];
+  }>;
 };
 
 type StoredJudgeCase = JudgeEditorCase & {
@@ -3756,7 +3790,8 @@ type StoredJudgeCase = JudgeEditorCase & {
 };
 
 function parseJudgeDataUploadFile(file: UploadedJudgeDataFile | undefined): {
-  cases: UpsertProblemJudgeCaseInput[];
+  cases: ParsedProblemJudgeCaseInput[];
+  subtasks: UpsertProblemJudgeSubtaskInput[];
   removedEmptyCaseCount: number;
 } {
   if (!file?.buffer?.length) {
@@ -3780,17 +3815,31 @@ function parseJudgeDataUploadFile(file: UploadedJudgeDataFile | undefined): {
     throw new BadRequestException('You can upload up to 200 test cases.');
   }
 
-  const cases = payload.cases.map((candidate, index) =>
-    normalizeUploadedJudgeCase(candidate, index),
-  );
+  const cases = payload.cases.map((candidate, index) => ({
+    ...normalizeUploadedJudgeCase(candidate, index),
+    originalIndex: index + 1,
+  }));
   const nonEmptyCases = cases.filter((testcase) => {
     const input = testcase.input ?? '';
     const output = testcase.output ?? '';
     return input.length > 0 || output.length > 0;
   });
+  const originalToNormalizedIndex = new Map(
+    nonEmptyCases.map((testcase, index) => [
+      testcase.originalIndex,
+      index + 1,
+    ]),
+  );
+  const subtasks = normalizeUploadedJudgeSubtasks(
+    payload.subtasks,
+    payload.cases.length,
+    nonEmptyCases.length,
+    originalToNormalizedIndex,
+  );
 
   return {
     cases: nonEmptyCases,
+    subtasks,
     removedEmptyCaseCount: cases.length - nonEmptyCases.length,
   };
 }
@@ -3819,9 +3868,178 @@ function normalizeUploadedJudgeCase(
   };
 }
 
+function normalizeUploadedJudgeSubtasks(
+  candidate: unknown,
+  uploadedCaseCount: number,
+  normalizedCaseCount: number,
+  originalToNormalizedIndex: Map<number, number>,
+): UpsertProblemJudgeSubtaskInput[] {
+  if (normalizedCaseCount === 0) {
+    return [];
+  }
+
+  if (candidate === undefined || candidate === null) {
+    return [
+      {
+        index: 1,
+        title: '전체',
+        score: 100,
+        caseIndexes: Array.from(
+          { length: normalizedCaseCount },
+          (_, index) => index + 1,
+        ),
+      },
+    ];
+  }
+
+  if (!Array.isArray(candidate)) {
+    throw new BadRequestException('subtasks must be an array when provided.');
+  }
+  if (candidate.length === 0) {
+    throw new BadRequestException('subtasks must contain at least one subtask.');
+  }
+
+  const seenCaseIndexes = new Map<number, number>();
+  const subtasks = candidate.map((item, index) => {
+    if (!item || typeof item !== 'object') {
+      throw new BadRequestException(`Subtask ${index + 1} must be an object.`);
+    }
+
+    const score = normalizePositiveInteger(
+      (item as { score?: unknown }).score,
+      `Subtask ${index + 1} score`,
+    );
+    const rawTitle =
+      (item as { title?: unknown }).title ?? (item as { name?: unknown }).name;
+    const title =
+      typeof rawTitle === 'string' && rawTitle.trim()
+        ? rawTitle.trim().slice(0, 100)
+        : undefined;
+    const rawCaseIndexes =
+      (item as { caseIndexes?: unknown }).caseIndexes ??
+      (item as { caseIndices?: unknown }).caseIndices ??
+      (item as { cases?: unknown }).cases;
+
+    if (!Array.isArray(rawCaseIndexes) || rawCaseIndexes.length === 0) {
+      throw new BadRequestException(
+        `Subtask ${index + 1} must contain a non-empty cases or caseIndexes array.`,
+      );
+    }
+
+    const caseIndexes = expandUploadedSubtaskCases(
+      rawCaseIndexes,
+      `Subtask ${index + 1}`,
+    ).map((originalCaseIndex) => {
+      if (originalCaseIndex > uploadedCaseCount) {
+        throw new BadRequestException(
+          `Subtask ${index + 1} references case ${originalCaseIndex}, but only ${uploadedCaseCount} cases were uploaded.`,
+        );
+      }
+
+      const normalizedCaseIndex =
+        originalToNormalizedIndex.get(originalCaseIndex);
+      if (!normalizedCaseIndex) {
+        throw new BadRequestException(
+          `Subtask ${index + 1} references empty removed case ${originalCaseIndex}.`,
+        );
+      }
+
+      const previousSubtaskIndex = seenCaseIndexes.get(normalizedCaseIndex);
+      if (previousSubtaskIndex !== undefined) {
+        throw new BadRequestException(
+          `Case ${originalCaseIndex} is assigned to both subtask ${previousSubtaskIndex} and subtask ${index + 1}.`,
+        );
+      }
+      seenCaseIndexes.set(normalizedCaseIndex, index + 1);
+      return normalizedCaseIndex;
+    });
+
+    return {
+      index: index + 1,
+      title,
+      score,
+      caseIndexes,
+    };
+  });
+
+  const missingCaseIndex = Array.from(
+    { length: normalizedCaseCount },
+    (_, index) => index + 1,
+  ).find((caseIndex) => !seenCaseIndexes.has(caseIndex));
+  if (missingCaseIndex) {
+    throw new BadRequestException(
+      `Case ${missingCaseIndex} is not assigned to any subtask.`,
+    );
+  }
+
+  return subtasks;
+}
+
+function expandUploadedSubtaskCases(values: unknown[], label: string) {
+  const expanded: number[] = [];
+  for (const [index, value] of values.entries()) {
+    expanded.push(...expandUploadedSubtaskCaseRef(value, `${label} case ${index + 1}`));
+  }
+  return expanded;
+}
+
+function expandUploadedSubtaskCaseRef(value: unknown, label: string) {
+  if (typeof value === 'string') {
+    const rangeMatch = value.trim().match(/^(\d+)\s*(?:-|\.\.)\s*(\d+)$/);
+    if (rangeMatch) {
+      return expandCaseRange(
+        normalizePositiveInteger(rangeMatch[1], `${label} range start`),
+        normalizePositiveInteger(rangeMatch[2], `${label} range end`),
+        label,
+      );
+    }
+  }
+
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const from =
+      (value as { from?: unknown }).from ??
+      (value as { start?: unknown }).start ??
+      (value as { begin?: unknown }).begin;
+    const to =
+      (value as { to?: unknown }).to ??
+      (value as { end?: unknown }).end ??
+      (value as { stop?: unknown }).stop;
+    if (from !== undefined || to !== undefined) {
+      return expandCaseRange(
+        normalizePositiveInteger(from, `${label} range start`),
+        normalizePositiveInteger(to, `${label} range end`),
+        label,
+      );
+    }
+  }
+
+  return [normalizePositiveInteger(value, label)];
+}
+
+function expandCaseRange(start: number, end: number, label: string) {
+  if (end < start) {
+    throw new BadRequestException(`${label} range end must be greater than or equal to start.`);
+  }
+  return Array.from({ length: end - start + 1 }, (_, index) => start + index);
+}
+
+function normalizePositiveInteger(value: unknown, label: string) {
+  const normalized =
+    typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  if (
+    typeof normalized !== 'number' ||
+    !Number.isSafeInteger(normalized) ||
+    normalized < 1
+  ) {
+    throw new BadRequestException(`${label} must be a positive integer.`);
+  }
+  return normalized;
+}
+
 function normalizeJudgeCases(
   problemNumber: number,
-  cases: UpsertProblemJudgeCaseInput[],
+  cases: ParsedProblemJudgeCaseInput[],
+  subtasks: UpsertProblemJudgeSubtaskInput[],
   defaultTimeLimitMs: number,
   defaultMemoryLimitKb: number,
 ): StoredJudgeCase[] {
@@ -3835,13 +4053,16 @@ function normalizeJudgeCases(
       'At least one non-empty judge case is required.',
     );
   }
-  const defaultScores = buildDefaultJudgeCaseScores(nonEmptyCases.length);
+  const representativeScores = buildRepresentativeCaseScores(
+    subtasks,
+    nonEmptyCases.length,
+  );
 
   return nonEmptyCases.map((testcase, index) => ({
     index: index + 1,
     input: testcase.input ?? '',
     output: testcase.output ?? '',
-    score: defaultScores[index],
+    score: representativeScores.get(index + 1) ?? 0,
     timeLimitMs: defaultTimeLimitMs,
     memoryLimitKb: defaultMemoryLimitKb,
     inputKey: `problems/${problemNumber}/cases/${index + 1}.in`,
@@ -3849,23 +4070,87 @@ function normalizeJudgeCases(
   }));
 }
 
-function buildDefaultJudgeCaseScores(count: number) {
-  const base = Math.floor(100 / count);
-  const remainder = 100 % count;
+function buildRepresentativeCaseScores(
+  subtasks: UpsertProblemJudgeSubtaskInput[],
+  caseCount: number,
+) {
+  const scores = new Map<number, number>();
+  for (const subtask of subtasks) {
+    const representativeCaseIndex =
+      [...subtask.caseIndexes]
+        .filter((caseIndex) => caseIndex >= 1 && caseIndex <= caseCount)
+        .sort((left, right) => left - right)
+        .at(-1) ?? subtask.caseIndexes.at(-1);
+    if (representativeCaseIndex) {
+      scores.set(
+        representativeCaseIndex,
+        (scores.get(representativeCaseIndex) ?? 0) + subtask.score,
+      );
+    }
+  }
+  return scores;
+}
 
-  return Array.from(
-    { length: count },
-    (_, index) => base + (index < remainder ? 1 : 0),
-  );
+function normalizeStoredManifestSubtasks(
+  manifest: StoredProblemManifest,
+): UpsertProblemJudgeSubtaskInput[] {
+  const validCaseIndexes = new Set(manifest.cases.map((testcase) => testcase.index));
+  const subtasks: UpsertProblemJudgeSubtaskInput[] = Array.isArray(
+    manifest.subtasks,
+  )
+    ? manifest.subtasks
+        .map((subtask, index): UpsertProblemJudgeSubtaskInput | null => {
+          const caseIndexes = Array.isArray(subtask.caseIndexes)
+            ? subtask.caseIndexes.filter((caseIndex) =>
+                validCaseIndexes.has(caseIndex),
+              )
+            : [];
+          if (
+            !Number.isSafeInteger(subtask.score) ||
+            subtask.score < 1 ||
+            caseIndexes.length === 0
+          ) {
+            return null;
+          }
+          return {
+            index: Number.isSafeInteger(subtask.index)
+              ? subtask.index
+              : index + 1,
+            title:
+              typeof subtask.title === 'string' && subtask.title.trim()
+                ? subtask.title.trim()
+                : undefined,
+            score: subtask.score,
+            caseIndexes,
+          };
+        })
+        .filter((subtask): subtask is UpsertProblemJudgeSubtaskInput => subtask !== null)
+    : [];
+
+  if (subtasks.length > 0) {
+    return subtasks;
+  }
+
+  return manifest.cases.length > 0
+    ? [
+        {
+          index: 1,
+          title: '전체',
+          score: 100,
+          caseIndexes: manifest.cases.map((testcase) => testcase.index),
+        },
+      ]
+    : [];
 }
 
 function buildStoredProblemManifest(
   problemNumber: number,
   strategy: JudgeStrategy,
   cases: StoredJudgeCase[],
+  subtasks: UpsertProblemJudgeSubtaskInput[],
 ): StoredProblemManifest {
   return {
-    version: 1,
+    version: 2,
     strategy,
     cases: cases.map((testcase) => ({
       index: testcase.index,
@@ -3874,6 +4159,12 @@ function buildStoredProblemManifest(
       score: testcase.score,
       timeLimitMs: testcase.timeLimitMs,
       memoryLimitKb: testcase.memoryLimitKb,
+    })),
+    subtasks: subtasks.map((subtask) => ({
+      index: subtask.index,
+      title: subtask.title,
+      score: subtask.score,
+      caseIndexes: [...subtask.caseIndexes],
     })),
   };
 }

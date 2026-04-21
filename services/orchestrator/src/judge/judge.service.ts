@@ -967,7 +967,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       let attemptFinalized = false;
 
       try {
-        const finalizedCases =
+        const judgedCases =
           activeBackend === 'fast-runner'
             ? await this.runFastRunnerSubmission(
                 submission,
@@ -981,6 +981,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
                   judgeBatch.id,
                 )
               : await this.runCases(submission, manifest, judgeBatch.id);
+        const finalizedCases = applyManifestScoringToCases(
+          manifest,
+          judgedCases,
+        );
         const finalizeResult = await this.finalizeSubmission(
           submission,
           judgeBatch.id,
@@ -1851,9 +1855,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const shadowCases = this.toFastRunnerFinalizedCases(
+    const shadowCases = applyManifestScoringToCases(
       manifest,
-      completed.response,
+      this.toFastRunnerFinalizedCases(manifest, completed.response),
     );
     this.logFastRunnerShadowComparison(
       submission.id,
@@ -2090,7 +2094,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       responseCases,
     );
 
-    return responseCases.map((caseResult) => {
+    const finalizedCases: FinalizedCase[] = responseCases.map((caseResult) => {
       const caseIndex = normalizeCaseIndex(caseResult.caseIndex);
       const testcase = manifest.cases.find(
         (candidate) => candidate.index === caseIndex,
@@ -2108,6 +2112,34 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         stderrPreview: caseResult.stderrPreview,
       };
     });
+
+    const responseVerdict = mapFastRunnerVerdict(response.verdict);
+    if (
+      responseVerdict !== SubmissionVerdict.ACCEPTED &&
+      finalizedCases.every(
+        (item) => item.verdict === SubmissionVerdict.ACCEPTED,
+      )
+    ) {
+      const finalizedCaseIndexes = new Set(
+        finalizedCases.map((item) => item.caseIndex),
+      );
+      const firstMissingCase = manifest.cases.find(
+        (testcase) => !finalizedCaseIndexes.has(testcase.index),
+      );
+      finalizedCases.push({
+        caseIndex: firstMissingCase?.index ?? manifest.cases[0]?.index ?? 0,
+        verdict: responseVerdict,
+        runtimeMs: response.runtimeMs ?? null,
+        memoryKb: response.memoryKb ?? null,
+        score: 0,
+        checkerMessage: response.message,
+        compilerOutput: response.compileOutput,
+      });
+    }
+
+    return finalizedCases.sort(
+      (left, right) => left.caseIndex - right.caseIndex,
+    );
   }
 
   private createFastRunnerCaseIndexNormalizer(
@@ -3734,6 +3766,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           input: testcase.input,
           output: testcase.output,
         })),
+        subtasks: normalizeManifestSubtasks(manifest),
       },
     };
     const syncHash = createHash('sha256')
@@ -4425,7 +4458,129 @@ function domjudgeJudgementRuntimeMs(judgement: DomjudgeJudgement) {
 }
 
 function totalManifestScore(manifest: ProblemManifest) {
-  return manifest.cases.reduce((total, testcase) => total + testcase.score, 0);
+  return normalizeManifestSubtasks(manifest).reduce(
+    (total, subtask) => total + subtask.score,
+    0,
+  );
+}
+
+function applyManifestScoringToCases(
+  manifest: ProblemManifest,
+  cases: FinalizedCase[],
+): FinalizedCase[] {
+  if (cases.length === 0) {
+    return cases;
+  }
+
+  const subtasks = normalizeManifestSubtasks(manifest);
+  if (subtasks.length === 0) {
+    return cases.map((item) => ({ ...item, score: 0 }));
+  }
+
+  const caseByIndex = new Map(cases.map((item) => [item.caseIndex, item]));
+  const awardedScoreByCaseIndex = new Map<number, number>();
+
+  for (const subtask of subtasks) {
+    const isAccepted = subtask.caseIndexes.every(
+      (caseIndex) =>
+        caseByIndex.get(caseIndex)?.verdict === SubmissionVerdict.ACCEPTED,
+    );
+    if (!isAccepted) {
+      continue;
+    }
+
+    const representativeCaseIndex =
+      [...subtask.caseIndexes]
+        .filter((caseIndex) => caseByIndex.has(caseIndex))
+        .sort((left, right) => left - right)
+        .at(-1) ?? subtask.caseIndexes.at(-1);
+    if (representativeCaseIndex === undefined) {
+      continue;
+    }
+
+    awardedScoreByCaseIndex.set(
+      representativeCaseIndex,
+      (awardedScoreByCaseIndex.get(representativeCaseIndex) ?? 0) +
+        subtask.score,
+    );
+  }
+
+  return cases.map((item) => ({
+    ...item,
+    score: awardedScoreByCaseIndex.get(item.caseIndex) ?? 0,
+  }));
+}
+
+function normalizeManifestSubtasks(manifest: ProblemManifest) {
+  const validCaseIndexes = new Set(manifest.cases.map((testcase) => testcase.index));
+  const subtasks: Array<{
+    index: number;
+    title?: string;
+    score: number;
+    caseIndexes: number[];
+  }> = Array.isArray(manifest.subtasks)
+    ? manifest.subtasks
+        .map(
+          (
+            subtask,
+            index,
+          ): {
+            index: number;
+            title?: string;
+            score: number;
+            caseIndexes: number[];
+          } | null => {
+            const caseIndexes = Array.isArray(subtask.caseIndexes)
+              ? subtask.caseIndexes.filter((caseIndex) =>
+                  validCaseIndexes.has(caseIndex),
+                )
+              : [];
+            if (
+              !Number.isSafeInteger(subtask.score) ||
+              subtask.score < 1 ||
+              caseIndexes.length === 0
+            ) {
+              return null;
+            }
+            return {
+              index: Number.isSafeInteger(subtask.index)
+                ? subtask.index
+                : index + 1,
+              title:
+                typeof subtask.title === 'string' && subtask.title.trim()
+                  ? subtask.title.trim()
+                  : undefined,
+              score: subtask.score,
+              caseIndexes,
+            };
+          },
+        )
+        .filter(
+          (
+            subtask,
+          ): subtask is {
+            index: number;
+            title?: string;
+            score: number;
+            caseIndexes: number[];
+          } => subtask !== null,
+        )
+    : [];
+
+  if (subtasks.length > 0) {
+    return subtasks;
+  }
+
+  return manifest.cases.length > 0
+    ? [
+        {
+          index: 1,
+          title: '전체',
+          score: 100,
+          caseIndexes: manifest.cases.map((testcase) => testcase.index),
+        },
+      ]
+    : [];
 }
 
 function getCaseDisplayOffset(judgeBatch: JudgeProgressBatch) {

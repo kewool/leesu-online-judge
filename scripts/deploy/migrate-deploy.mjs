@@ -16,6 +16,8 @@ if (migratedSchemas.length === 0) {
   throw new Error('No database URL was configured for migrations.')
 }
 
+migrateProblemManifestsIfConfigured()
+
 function hasFlag(flag) {
   if (process.argv.includes(flag)) {
     return true
@@ -41,6 +43,20 @@ function migrateIfConfigured(name, envVar, schemaPath) {
   }
 
   run(resolveNpx(), ['prisma', 'migrate', 'deploy', '--schema', schemaPath])
+  return true
+}
+
+function migrateProblemManifestsIfConfigured() {
+  const requiredEnv = ['MAIN_DATABASE_URL', 'S3_BUCKET_PROBLEMS', 'S3_REGION']
+  const missing = requiredEnv.filter((name) => !process.env[name])
+  if (missing.length > 0) {
+    console.log(
+      `[problem-manifests] Skipping subtask manifest migration because ${missing.join(', ')} is not set.`,
+    )
+    return false
+  }
+
+  run(process.execPath, ['scripts/migrate-problem-manifests-to-subtasks.mjs'])
   return true
 }
 

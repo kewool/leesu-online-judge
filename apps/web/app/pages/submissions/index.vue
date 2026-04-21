@@ -220,6 +220,7 @@ onBeforeUnmount(() => {
           <option value="all">{{ text('전체 상태', 'All statuses') }}</option>
           <option value="ACCEPTED">{{ text('정답', 'Accepted') }}</option>
           <option value="WRONG_ANSWER">{{ text('오답', 'Wrong answer') }}</option>
+          <option value="PARTIAL">{{ text('부분 점수', 'Partial score') }}</option>
           <option value="TIME_LIMIT_EXCEEDED">{{ text('시간 초과', 'Time limit exceeded') }}</option>
           <option value="RUNTIME_ERROR">{{ text('런타임 에러', 'Runtime error') }}</option>
         </select>

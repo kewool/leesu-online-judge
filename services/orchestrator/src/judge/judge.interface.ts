@@ -9,6 +9,13 @@ export type ProblemManifestCase = {
   memoryLimitKb?: number;
 };
 
+export type ProblemManifestSubtask = {
+  index: number;
+  title?: string;
+  score: number;
+  caseIndexes: number[];
+};
+
 export type ProblemManifestChecker = {
   languageKey: string;
   sourceCode?: string;
@@ -19,5 +26,6 @@ export type ProblemManifest = {
   version: number;
   strategy: ManifestStrategy;
   cases: ProblemManifestCase[];
+  subtasks?: ProblemManifestSubtask[];
   checker?: ProblemManifestChecker;
 };
