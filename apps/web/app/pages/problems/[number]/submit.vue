@@ -127,10 +127,31 @@ async function fetchSubmission(id: string) {
 }
 
 let stopResultEvents: (() => void) | null = null;
+let completionReconcileTimer: ReturnType<typeof setTimeout> | null = null;
 
 function stopResultStream() {
   stopResultEvents?.();
   stopResultEvents = null;
+}
+
+function clearCompletionReconcileTimer() {
+  if (!completionReconcileTimer) {
+    return;
+  }
+
+  clearTimeout(completionReconcileTimer);
+  completionReconcileTimer = null;
+}
+
+function scheduleCompletionReconcile(submissionId: string) {
+  if (completionReconcileTimer) {
+    return;
+  }
+
+  completionReconcileTimer = setTimeout(() => {
+    completionReconcileTimer = null;
+    void fetchSubmission(submissionId).catch(() => undefined);
+  }, 750);
 }
 
 function applySubmissionEvent(payload: any) {
@@ -140,7 +161,13 @@ function applySubmissionEvent(payload: any) {
 
   result.value = payload.submission;
   if (!isResultPending.value) {
+    clearCompletionReconcileTimer();
     stopResultStream();
+    return;
+  }
+
+  if (judgingProgressPercent.value >= 100) {
+    scheduleCompletionReconcile(payload.submission.id);
   }
 }
 
@@ -169,6 +196,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  clearCompletionReconcileTimer();
   stopResultStream();
 });
 

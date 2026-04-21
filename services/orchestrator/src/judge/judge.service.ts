@@ -3481,6 +3481,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       };
     }
 
+    let notificationPayload: unknown = null;
+
     await this.mainPrisma.$transaction(async (tx) => {
       await this.writeJudgeAttemptResult(
         tx,
@@ -3582,17 +3584,6 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      await this.redis.publishEvent({
-        type: 'submission.updated',
-        userId: submission.userId,
-        payload: {
-          submissionId: submission.id,
-          verdict: aggregate.verdict,
-          score: aggregate.score,
-          runtimeMs: aggregate.runtimeMs,
-          memoryKb: aggregate.memoryKb,
-        },
-      });
       if (
         options.notifyUser !== false &&
         submission.kind === SubmissionKind.NORMAL &&
@@ -3607,14 +3598,28 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             href: `/submissions/${submission.id}`,
           },
         });
-
-        await this.redis.publishEvent({
-          type: 'notification.created',
-          userId: submission.userId,
-          payload: notification,
-        });
+        notificationPayload = notification;
       }
     });
+
+    await this.redis.publishEvent({
+      type: 'submission.updated',
+      userId: submission.userId,
+      payload: {
+        submissionId: submission.id,
+        verdict: aggregate.verdict,
+        score: aggregate.score,
+        runtimeMs: aggregate.runtimeMs,
+        memoryKb: aggregate.memoryKb,
+      },
+    });
+    if (notificationPayload) {
+      await this.redis.publishEvent({
+        type: 'notification.created',
+        userId: submission.userId,
+        payload: notificationPayload,
+      });
+    }
 
     await this.refreshSubmissionSimilarityBestEffort(submission.id);
     return {

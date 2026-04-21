@@ -3,6 +3,7 @@ definePageMeta({ titleText: { ko: '제출 현황', en: 'Submissions' } })
 
 const { getLanguageLabel, getVerdictClass, getVerdictLabel, formatDateTime, formatSourceLength } = useUi()
 const { text } = useLocale()
+const { connectSse } = useSseStream()
 
 const search = ref('')
 const statusFilter = ref('all')
@@ -47,6 +48,19 @@ const [{ data, refresh }, { data: languagesData }] = await Promise.all([
 const submissions = computed(() => data.value?.items ?? [])
 const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
 const languages = computed(() => languagesData.value?.items ?? [])
+const pendingSubmissionStreamIds = computed(
+  () => submissions.value
+    .filter((submission: any) => isSubmissionPending(submission) && canViewSubmissionDetail(submission))
+    .map((submission: any) => String(submission.id))
+    .filter(Boolean),
+)
+
+const submissionStreams = new Map<string, () => void>()
+const completionReconcileTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+function isSubmissionPending(submission: any) {
+  return ['QUEUED', 'RUNNING', 'PENDING'].includes(submission?.status || submission?.verdict || '')
+}
 
 function canViewSubmissionDetail(submission: any) {
   return submission?.canViewDetail === true
@@ -59,6 +73,119 @@ async function openSubmissionDetail(submission: any) {
 
   await navigateTo(`/submissions/${submission.id}`)
 }
+
+function applySubmissionEvent(payload: any) {
+  const updated = payload?.submission
+  if (!updated?.id || !Array.isArray(data.value?.items)) {
+    return
+  }
+
+  data.value = {
+    ...data.value,
+    items: data.value.items.map((submission: any) =>
+      submission.id === updated.id
+        ? {
+            ...submission,
+            status: updated.status,
+            verdict: updated.verdict,
+            score: updated.score,
+            runtimeMs: updated.runtimeMs,
+            memoryKb: updated.memoryKb,
+            finishedAt: updated.finishedAt,
+            judgingProgress: updated.judgingProgress,
+          }
+        : submission,
+    ),
+  }
+
+  if (!isSubmissionPending(updated)) {
+    clearCompletionReconcileTimer(String(updated.id))
+    stopSubmissionStream(String(updated.id))
+    return
+  }
+
+  if (Number(updated.judgingProgress?.percent ?? 0) >= 100) {
+    scheduleCompletionReconcile(String(updated.id))
+  }
+}
+
+function clearCompletionReconcileTimer(id: string) {
+  const timer = completionReconcileTimers.get(id)
+  if (!timer) {
+    return
+  }
+
+  clearTimeout(timer)
+  completionReconcileTimers.delete(id)
+}
+
+function scheduleCompletionReconcile(id: string) {
+  if (completionReconcileTimers.has(id)) {
+    return
+  }
+
+  const timer = setTimeout(() => {
+    completionReconcileTimers.delete(id)
+    void refresh().catch(() => undefined)
+  }, 750)
+  completionReconcileTimers.set(id, timer)
+}
+
+function stopSubmissionStream(id: string) {
+  const stop = submissionStreams.get(id)
+  if (!stop) {
+    return
+  }
+
+  stop()
+  submissionStreams.delete(id)
+}
+
+function stopAllSubmissionStreams() {
+  for (const id of submissionStreams.keys()) {
+    stopSubmissionStream(id)
+  }
+  for (const id of completionReconcileTimers.keys()) {
+    clearCompletionReconcileTimer(id)
+  }
+}
+
+function syncSubmissionStreams(ids: string[]) {
+  if (!import.meta.client) {
+    return
+  }
+
+  const activeIds = new Set(ids)
+  for (const id of submissionStreams.keys()) {
+    if (!activeIds.has(id)) {
+      stopSubmissionStream(id)
+    }
+  }
+
+  for (const id of activeIds) {
+    if (submissionStreams.has(id)) {
+      continue
+    }
+
+    const stop = connectSse(`/submissions/${id}/events`, {
+      'submission.snapshot': applySubmissionEvent,
+      'submission.progress': applySubmissionEvent,
+      'submission.finished': applySubmissionEvent,
+      error: () => stopSubmissionStream(id),
+    })
+    submissionStreams.set(id, stop)
+  }
+}
+
+watch(
+  pendingSubmissionStreamIds,
+  (ids) => syncSubmissionStreams(ids),
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
+  stopAllSubmissionStreams()
+})
 </script>
 
 <template>

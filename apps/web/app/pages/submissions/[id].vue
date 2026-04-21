@@ -110,10 +110,31 @@ const sourceLineCount = computed(() =>
 );
 
 let stopSubmissionEvents: (() => void) | null = null;
+let completionReconcileTimer: ReturnType<typeof setTimeout> | null = null;
 
 function stopSubmissionStream() {
   stopSubmissionEvents?.();
   stopSubmissionEvents = null;
+}
+
+function clearCompletionReconcileTimer() {
+  if (!completionReconcileTimer) {
+    return;
+  }
+
+  clearTimeout(completionReconcileTimer);
+  completionReconcileTimer = null;
+}
+
+function scheduleCompletionReconcile() {
+  if (completionReconcileTimer) {
+    return;
+  }
+
+  completionReconcileTimer = setTimeout(() => {
+    completionReconcileTimer = null;
+    void refresh().catch(() => undefined);
+  }, 750);
 }
 
 function applySubmissionEvent(payload: any) {
@@ -123,7 +144,13 @@ function applySubmissionEvent(payload: any) {
 
   data.value = payload;
   if (!isSubmissionPending.value) {
+    clearCompletionReconcileTimer();
     stopSubmissionStream();
+    return;
+  }
+
+  if (judgingProgressPercent.value >= 100) {
+    scheduleCompletionReconcile();
   }
 }
 
@@ -188,6 +215,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  clearCompletionReconcileTimer();
   stopSubmissionStream();
 });
 </script>

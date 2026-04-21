@@ -1370,7 +1370,10 @@ export class SubmissionsController {
     let sending = false;
     let pending = false;
 
-    const sendSnapshot = async (event: string) => {
+    const sendSnapshot = async (
+      event: string,
+      options?: { requireTerminal?: boolean },
+    ) => {
       if (closed) {
         return;
       }
@@ -1381,8 +1384,27 @@ export class SubmissionsController {
 
       sending = true;
       try {
-        const payload = await this.submissionsService.detail(id, user);
-        writeSse(response, event, payload);
+        let payload = await this.submissionsService.detail(id, user);
+        if (options?.requireTerminal) {
+          for (
+            let retryCount = 0;
+            retryCount < 20 && isSseSubmissionPending(payload);
+            retryCount += 1
+          ) {
+            await delay(100);
+            if (closed) {
+              return;
+            }
+            payload = await this.submissionsService.detail(id, user);
+          }
+        }
+        writeSse(
+          response,
+          options?.requireTerminal && isSseSubmissionPending(payload)
+            ? 'submission.progress'
+            : event,
+          payload,
+        );
       } catch (error) {
         writeSse(response, 'submission.error', {
           message:
@@ -1406,6 +1428,9 @@ export class SubmissionsController {
         event.type === 'submission.updated'
           ? 'submission.finished'
           : 'submission.progress',
+        {
+          requireTerminal: event.type === 'submission.updated',
+        },
       );
     });
 
@@ -1578,6 +1603,13 @@ function setupSseResponse(response: Response) {
   response.setHeader('Connection', 'keep-alive');
   response.setHeader('X-Accel-Buffering', 'no');
   response.flushHeaders?.();
+}
+
+function isSseSubmissionPending(payload: { submission?: { status?: unknown } }) {
+  return (
+    payload.submission?.status === SubmissionStatus.QUEUED ||
+    payload.submission?.status === SubmissionStatus.RUNNING
+  );
 }
 
 function writeSse(response: Response, event: string, data: unknown) {
