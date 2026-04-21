@@ -100,6 +100,7 @@ const COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS = new Set([
   'go',
   'java17',
   'kotlin',
+  'nasm64',
   'rust',
   'swift',
   'typescript',

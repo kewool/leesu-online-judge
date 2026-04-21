@@ -8,6 +8,7 @@ export const LANGUAGE_LABELS: Record<string, string> = {
   java17: 'Java 17',
   javascript: 'JavaScript',
   kotlin: 'Kotlin',
+  nasm64: 'Assembly x64 (NASM)',
   php: 'PHP',
   pypy3: 'PyPy 3',
   python3: 'Python 3',
@@ -60,6 +61,24 @@ func main() {
   kotlin: `fun main() {
     println("Hello, world!")
 }
+`,
+  nasm64: `section .data
+    msg db "Hello, world!", 10
+    len equ $ - msg
+
+section .text
+    global _start
+
+_start:
+    mov rax, 1
+    mov rdi, 1
+    mov rsi, msg
+    mov rdx, len
+    syscall
+
+    mov rax, 60
+    xor rdi, rdi
+    syscall
 `,
   php: `<?php
 echo "Hello, world!\\n";

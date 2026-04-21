@@ -6,6 +6,7 @@ export const FAST_RUNNER_SUPPORTED_LANGUAGE_KEYS = [
   'java17',
   'javascript',
   'kotlin',
+  'nasm64',
   'php',
   'pypy3',
   'python3',

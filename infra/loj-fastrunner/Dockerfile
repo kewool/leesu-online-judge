@@ -23,6 +23,7 @@ RUN apt-get update \
         gcc \
         golang-go \
         mono-devel \
+        nasm \
         nodejs \
         npm \
         openjdk-17-jdk-headless \

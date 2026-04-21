@@ -78,6 +78,18 @@ var LanguageProfiles = map[string]LanguageProfile{
 		CompileProcessLimit:  256,
 		RunProcessLimit:      256,
 	},
+	"nasm64": {
+		Key:                  "nasm64",
+		SourceFilename:       "Main.asm",
+		ExecutableFilename:   "main",
+		CompileCommand:       []string{"sh", "-lc", "nasm -f elf64 Main.asm -o main.o && ld -o main main.o"},
+		RunCommand:           []string{"./main"},
+		CompileTimeoutS:      10,
+		CompileMemoryLimitKb: 1048576,
+		CompileOutputLimitKb: 65536,
+		CompileProcessLimit:  64,
+		RunProcessLimit:      16,
+	},
 	"javascript": {
 		Key:                  "javascript",
 		SourceFilename:       "Main.js",

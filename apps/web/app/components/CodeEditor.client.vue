@@ -15,6 +15,7 @@ import {
   syntaxHighlighting,
 } from '@codemirror/language'
 import { c, csharp, kotlin } from '@codemirror/legacy-modes/mode/clike'
+import { gas } from '@codemirror/legacy-modes/mode/gas'
 import { ruby } from '@codemirror/legacy-modes/mode/ruby'
 import { swift } from '@codemirror/legacy-modes/mode/swift'
 import { EditorView, keymap, placeholder as placeholderExtension } from '@codemirror/view'
@@ -95,6 +96,8 @@ function getLanguageExtension(languageKey: string) {
       return javascript()
     case 'kotlin':
       return StreamLanguage.define(kotlin)
+    case 'nasm64':
+      return StreamLanguage.define(gas)
     case 'php':
       return php()
     case 'pypy3':

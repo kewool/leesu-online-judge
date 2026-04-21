@@ -6,6 +6,7 @@ export const SUPPORTED_LANGUAGES = [
   { key: 'java17', label: 'Java 17', monaco: 'java' },
   { key: 'javascript', label: 'JavaScript', monaco: 'javascript' },
   { key: 'kotlin', label: 'Kotlin', monaco: 'kotlin' },
+  { key: 'nasm64', label: 'Assembly x64 (NASM)', monaco: 'asm' },
   { key: 'php', label: 'PHP', monaco: 'php' },
   { key: 'pypy3', label: 'PyPy 3', monaco: 'python' },
   { key: 'python3', label: 'Python 3', monaco: 'python' },
