@@ -1557,10 +1557,13 @@ async function countProblemAcceptanceStats(
       FROM "Submission" submissions
       INNER JOIN "Problem" problems
         ON problems."id" = submissions."problemId"
+      INNER JOIN "User" users
+        ON users."id" = submissions."userId"
       WHERE submissions."problemId" = ${problemId}
         AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
         AND submissions."verdict" <> CAST(${SubmissionVerdict.SYSTEM_ERROR} AS "SubmissionVerdict")
         AND submissions."userId" <> problems."createdById"
+        AND users."role" = CAST(${UserRole.USER} AS "UserRole")
     ),
     ranked AS (
       SELECT
