@@ -25,3 +25,33 @@ func TestCompareDefaultAcceptsUnicodeOutput(t *testing.T) {
 		t.Fatal("expected unicode outputs to match")
 	}
 }
+
+func TestCompareNumericAcceptsAbsoluteAndRelativeError(t *testing.T) {
+	result := CompareNumeric("0.3333334 1000000.5\n", "0.3333333 1000000\n", 1e-6, 1e-6)
+	if !result.Accepted {
+		t.Fatalf("expected numeric outputs to match, got %q", result.Message)
+	}
+}
+
+func TestCompareNumericRejectsTokenCountDifference(t *testing.T) {
+	result := CompareNumeric("1 2", "1 2 3", 1e-6, 1e-6)
+	if result.Accepted {
+		t.Fatal("expected token count difference to be rejected")
+	}
+}
+
+func TestCompareNumericRejectsNaNAndInfinity(t *testing.T) {
+	for _, actual := range []string{"nan", "+Inf", "-Infinity"} {
+		result := CompareNumeric(actual, "1", 1e-6, 1e-6)
+		if result.Accepted {
+			t.Fatalf("expected %q to be rejected", actual)
+		}
+	}
+}
+
+func TestCompareNumericRejectsTooLargeDifference(t *testing.T) {
+	result := CompareNumeric("0.34", "0.33", 1e-6, 1e-6)
+	if result.Accepted {
+		t.Fatal("expected numeric difference to be rejected")
+	}
+}

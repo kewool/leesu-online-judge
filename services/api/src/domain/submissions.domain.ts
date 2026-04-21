@@ -22,6 +22,7 @@ import type { Request, Response } from 'express';
 import { StorageService } from '../common/storage.service';
 import {
   ProblemJudgeDataStatus,
+  ProblemJudgeType,
   SubmissionKind,
   SubmissionAutomationReviewStatus,
   ProblemVisibility,
@@ -193,6 +194,7 @@ export class SubmissionsService {
         title: true,
         createdById: true,
         judgeDataStatus: true,
+        judgeType: true,
         visibility: true,
         judgeStrategy: true,
         difficulty: true,
@@ -2006,6 +2008,7 @@ function createEmptySubmissionAutomationRisk(
 
 function buildJudgeFingerprint(problem: {
   id: string;
+  judgeType: ProblemJudgeType;
   judgeStrategy: string;
   timeLimitMs: number;
   memoryLimitKb: number;
@@ -2018,6 +2021,7 @@ function buildJudgeFingerprint(problem: {
       JSON.stringify({
         resultMetricVersion: JUDGE_RESULT_METRIC_VERSION,
         problemId: problem.id,
+        judgeType: problem.judgeType,
         judgeStrategy: problem.judgeStrategy,
         timeLimitMs: problem.timeLimitMs,
         memoryLimitKb: problem.memoryLimitKb,

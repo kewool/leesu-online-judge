@@ -49,3 +49,68 @@ func TestJobRequestRejectsStorageKeyOnlyAssets(t *testing.T) {
 		}
 	}
 }
+
+func TestJobRequestAcceptsNumericChecker(t *testing.T) {
+	absEps := 1e-6
+	relEps := 1e-6
+	request := validJobRequest()
+	request.Checker = CheckerSpec{
+		Type:   "numeric",
+		Policy: NumericCheckerPolicy,
+		AbsEps: &absEps,
+		RelEps: &relEps,
+	}
+
+	if errors := request.Validate(); len(errors) != 0 {
+		t.Fatalf("expected numeric checker to be valid, got %v", errors)
+	}
+}
+
+func TestJobRequestRejectsUnsupportedChecker(t *testing.T) {
+	request := validJobRequest()
+	request.Checker = CheckerSpec{
+		Type:   "custom",
+		Policy: "custom",
+	}
+
+	errors := request.Validate()
+	joined := strings.Join(errors, "\n")
+	if !strings.Contains(joined, "checker.type must be default or numeric") {
+		t.Fatalf("expected checker validation error, got %v", errors)
+	}
+}
+
+func validJobRequest() JobRequest {
+	return JobRequest{
+		SubmissionID: "sub-1",
+		LanguageKey:  "cpp17",
+		Source: SourceRef{
+			ContentBase64: "aW50IG1haW4oKXt9",
+			Sha256:        strings.Repeat("0", 64),
+		},
+		Limits: Limits{
+			TimeLimitMs:        1000,
+			MemoryLimitKb:      262144,
+			OutputLimitKb:      1024,
+			WallTimeMultiplier: 2,
+		},
+		Checker: CheckerSpec{
+			Type:   "default",
+			Policy: DefaultCheckerPolicy,
+		},
+		Cases: []CaseSpec{
+			{
+				Index:               0,
+				Score:               1,
+				InputKey:            "problems/p/cases/0.in",
+				InputContentBase64:  "MQo=",
+				InputSha256:         strings.Repeat("1", 64),
+				OutputKey:           "problems/p/cases/0.out",
+				OutputContentBase64: "MQo=",
+				OutputSha256:        strings.Repeat("2", 64),
+				TimeLimitMs:         1000,
+				MemoryLimitKb:       262144,
+			},
+		},
+	}
+}

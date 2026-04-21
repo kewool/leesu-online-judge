@@ -8,7 +8,7 @@ Current state:
 
 - HTTP service skeleton
 - request/response protocol types
-- default checker implementation
+- default exact checker and numeric checker implementation
 - production preflight checks for Linux/cgroup v2/tmpfs/cpuset assumptions
 - cgroup-backed execution engine for all currently supported submission languages
 - per-execution UID/GID slots, PID/network/mount namespaces, `no_new_privs`, and seccomp policy split for compile/runtime execution
@@ -38,6 +38,11 @@ node scripts/loadtest-fastrunner.mjs --jobs=24 --concurrency=8 --cases=50 --lang
 ```
 
 The script also accepts positional arguments in the order `jobs concurrency cases language`, which is useful when a package manager wrapper rewrites option flags.
+
+Checker policies:
+
+- `loj-default-v1` compares normalized lines exactly. It ignores trailing spaces/tabs and trailing blank lines.
+- `loj-numeric-v1` compares whitespace-separated finite floating point tokens with `absEps` and `relEps`. It rejects `NaN` and infinities.
 
 Production execution requires a Linux host with delegated cgroup v2.
 Per-run cgroups set `memory.max`, disable cgroup swap through `memory.swap.max=0` when the kernel exposes it, and sample `memory.current` during execution so environments without `memory.peak` still report and enforce memory use.

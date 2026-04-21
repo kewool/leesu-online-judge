@@ -50,7 +50,11 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 
 	command := wrapWithSecureExec(spec)
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
-	cmd.Dir = spec.Dir
+	// loj-secure-exec receives the real sandbox work dir via --work-dir and
+	// performs the chdir after setting up its mount namespace. Starting the
+	// wrapper from "/" avoids conflating wrapper exec failures with pre-exec
+	// chdir failures on host bind mounts.
+	cmd.Dir = "/"
 	cmd.Env = []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"HOME=" + spec.Dir,
@@ -99,10 +103,11 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
+		dirInfo, dirStatErr := os.Stat(spec.Dir)
 		if info, statErr := os.Stat(command[0]); statErr != nil {
-			return ExecResult{}, fmt.Errorf("start %s failed after stat failed: %v: %w", command[0], statErr, err)
+			return ExecResult{}, fmt.Errorf("start %s failed after stat failed: %v; dir %s stat=%s: %w", command[0], statErr, spec.Dir, formatStatForError(dirInfo, dirStatErr), err)
 		} else {
-			return ExecResult{}, fmt.Errorf("start %s failed with mode %s size %d: %w", command[0], info.Mode(), info.Size(), err)
+			return ExecResult{}, fmt.Errorf("start %s failed with mode %s size %d; dir %s stat=%s: %w", command[0], info.Mode(), info.Size(), spec.Dir, formatStatForError(dirInfo, dirStatErr), err)
 		}
 	}
 
@@ -213,6 +218,13 @@ func seccompPolicy(spec ExecSpec) string {
 		return "runtime"
 	}
 	return "none"
+}
+
+func formatStatForError(info os.FileInfo, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	return fmt.Sprintf("mode %s size %d", info.Mode(), info.Size())
 }
 
 func waitWithLimits(ctx context.Context, waitDone <-chan error, wallTimeout <-chan time.Time, resourceTicks <-chan time.Time, cg *linuxCgroup, cpuLimitMs int64, memoryLimitKb int, kill func(), result *ExecResult) error {

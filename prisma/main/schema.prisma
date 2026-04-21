@@ -28,6 +28,16 @@ enum ProblemVerificationStatus {
   VERIFIED
 }
 
+enum ProblemTrack {
+  ALGORITHM
+  AI_ML
+}
+
+enum ProblemJudgeType {
+  FASTRUNNER
+  AI_NUMERIC
+}
+
 enum SubmissionStatus {
   QUEUED
   RUNNING
@@ -276,6 +286,9 @@ model PasswordResetToken {
 model Problem {
   id                     String                       @id @default(cuid())
   number                 Int                          @unique
+  track                  ProblemTrack                 @default(ALGORITHM)
+  trackNumber            Int
+  judgeType              ProblemJudgeType             @default(FASTRUNNER)
   title                  String                       @unique
   difficulty             Int?
   visibility             ProblemVisibility            @default(DRAFT)
@@ -327,6 +340,8 @@ model Problem {
   automationReviews      SubmissionAutomationReview[]
 
   @@index([deletedAt])
+  @@index([track, deletedAt])
+  @@unique([track, trackNumber])
 }
 
 model DuelQueueEntry {

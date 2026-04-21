@@ -3,6 +3,7 @@ definePageMeta({ titleText: { ko: '문제 만들기', en: 'Create Problem' } })
 
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
+const route = useRoute()
 await fetchMe()
 
 if (!user.value) {
@@ -11,6 +12,13 @@ if (!user.value) {
 
 const isSaving = ref(false)
 const errorMessage = ref('')
+const isAdmin = computed(() => user.value?.role === 'ADMIN')
+const initialTrack = computed(() =>
+  String(route.query.track ?? '').toUpperCase() === 'AI_ML' ? 'AI_ML' : 'ALGORITHM',
+)
+const initialJudgeType = computed(() =>
+  initialTrack.value === 'AI_ML' ? 'AI_NUMERIC' : 'FASTRUNNER',
+)
 const draftAssetKey = ref(
   globalThis.crypto?.randomUUID?.() ??
     `draft-${Math.random().toString(36).slice(2, 14)}`,
@@ -67,6 +75,9 @@ async function handleSubmit(payload: Record<string, unknown>) {
         :submitting="isSaving"
         :error-message="errorMessage"
         :upload-image="handleUploadImage"
+        :allow-track-edit="isAdmin"
+        :initial-track="initialTrack"
+        :initial-judge-type="initialJudgeType"
         @submit="handleSubmit"
       />
     </main>

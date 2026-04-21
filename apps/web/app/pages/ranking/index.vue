@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Swords, Trophy } from 'lucide-vue-next'
+import { BrainCircuit, Swords, Trophy } from 'lucide-vue-next'
 
 definePageMeta({ titleText: { ko: '랭킹', en: 'Ranking' } })
 
@@ -7,7 +7,7 @@ const { user } = useSession()
 const { text } = useLocale()
 const { getTierClass } = useUi()
 
-const rankingMode = ref<'problem' | 'duel'>('problem')
+const rankingMode = ref<'problem' | 'aiMl' | 'duel'>('problem')
 const search = ref('')
 const page = ref(1)
 const pageSize = 20
@@ -16,11 +16,15 @@ watch([search, rankingMode], () => {
   page.value = 1
 })
 
-function buildQueryString(mode: 'problem' | 'duel') {
+function buildQueryString(mode: 'problem' | 'aiMl' | 'duel') {
   const params = new URLSearchParams({
     page: String(page.value),
     pageSize: String(pageSize),
   })
+
+  if (mode === 'aiMl') {
+    params.set('track', 'AI_ML')
+  }
 
   if (search.value.trim()) {
     params.set('search', search.value.trim())
@@ -34,12 +38,15 @@ function buildQueryString(mode: 'problem' | 'duel') {
 }
 
 const problemQuery = computed(() => buildQueryString('problem'))
+const aiMlQuery = computed(() => buildQueryString('aiMl'))
 const duelQuery = computed(() => buildQueryString('duel'))
 
 const emptyPagination = { page: 1, pageSize, total: 0 }
 const problemRankingData = ref<any | null>(null)
+const aiMlRankingData = ref<any | null>(null)
 const duelRankingData = ref<any | null>(null)
 const problemPending = ref(false)
+const aiMlPending = ref(false)
 const duelPending = ref(false)
 
 async function loadProblemRankings() {
@@ -62,10 +69,27 @@ async function loadDuelRankings() {
   }
 }
 
-async function ensureRankingData(mode: 'problem' | 'duel') {
+async function loadAiMlRankings() {
+  aiMlPending.value = true
+
+  try {
+    aiMlRankingData.value = await useApi<any>(`/rankings/users?${aiMlQuery.value}`)
+  } finally {
+    aiMlPending.value = false
+  }
+}
+
+async function ensureRankingData(mode: 'problem' | 'aiMl' | 'duel') {
   if (mode === 'problem') {
     if (!problemRankingData.value) {
       await loadProblemRankings()
+    }
+    return
+  }
+
+  if (mode === 'aiMl') {
+    if (!aiMlRankingData.value) {
+      await loadAiMlRankings()
     }
     return
   }
@@ -80,6 +104,15 @@ watch(
   async () => {
     if (rankingMode.value === 'problem' || problemRankingData.value) {
       await loadProblemRankings()
+    }
+  },
+)
+
+watch(
+  aiMlQuery,
+  async () => {
+    if (rankingMode.value === 'aiMl' || aiMlRankingData.value) {
+      await loadAiMlRankings()
     }
   },
 )
@@ -102,13 +135,29 @@ watch(
 )
 
 const activeData = computed(() =>
-  rankingMode.value === 'problem' ? problemRankingData.value : duelRankingData.value,
+  rankingMode.value === 'duel'
+    ? duelRankingData.value
+    : rankingMode.value === 'aiMl'
+      ? aiMlRankingData.value
+      : problemRankingData.value,
 )
 const rankings = computed(() => activeData.value?.items ?? [])
 const pagination = computed(() => activeData.value?.pagination ?? emptyPagination)
 const currentUserRank = computed(() => activeData.value?.current ?? null)
 const activePending = computed(() =>
-  rankingMode.value === 'problem' ? problemPending.value : duelPending.value,
+  rankingMode.value === 'duel'
+    ? duelPending.value
+    : rankingMode.value === 'aiMl'
+      ? aiMlPending.value
+      : problemPending.value,
+)
+const isDuelRanking = computed(() => rankingMode.value === 'duel')
+const activeRankingIcon = computed(() =>
+  rankingMode.value === 'duel'
+    ? Swords
+    : rankingMode.value === 'aiMl'
+      ? BrainCircuit
+      : Trophy,
 )
 
 function refreshCurrent() {
@@ -116,7 +165,23 @@ function refreshCurrent() {
     return loadProblemRankings()
   }
 
+  if (rankingMode.value === 'aiMl') {
+    return loadAiMlRankings()
+  }
+
   return loadDuelRankings()
+}
+
+function getEntryTier(entry: any) {
+  return isDuelRanking.value ? entry.duelTier : entry.userTier
+}
+
+function getEntryPrimaryValue(entry: any) {
+  return isDuelRanking.value ? entry.duelRating : entry.score
+}
+
+function getEntrySecondaryValue(entry: any) {
+  return isDuelRanking.value ? entry.duelWins : entry.solvedCount
 }
 </script>
 
@@ -141,6 +206,14 @@ function refreshCurrent() {
           </button>
           <button
             type="button"
+            :class="['ui-tabs-trigger', rankingMode === 'aiMl' ? 'ui-tabs-trigger-active' : '']"
+            @click="rankingMode = 'aiMl'"
+          >
+            <BrainCircuit class="h-4 w-4" />
+            AI/ML
+          </button>
+          <button
+            type="button"
             :class="['ui-tabs-trigger', rankingMode === 'duel' ? 'ui-tabs-trigger-active' : '']"
             @click="rankingMode = 'duel'"
           >
@@ -160,21 +233,16 @@ function refreshCurrent() {
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-4">
-            <span
-              :class="[
-                'ui-badge ui-badge-outline',
-                getTierClass(rankingMode === 'problem' ? currentUserRank.userTier : currentUserRank.duelTier),
-              ]"
-            >
-              <component :is="rankingMode === 'problem' ? Trophy : Swords" class="mr-1 h-3 w-3" />
-              {{ rankingMode === 'problem' ? currentUserRank.userTier : currentUserRank.duelTier }}
+            <span :class="['ui-badge ui-badge-outline', getTierClass(getEntryTier(currentUserRank))]">
+              <component :is="activeRankingIcon" class="mr-1 h-3 w-3" />
+              {{ getEntryTier(currentUserRank) }}
             </span>
             <div class="text-left sm:text-right">
               <p class="font-mono font-bold">
-                {{ rankingMode === 'problem' ? currentUserRank.score : currentUserRank.duelRating }}
+                {{ getEntryPrimaryValue(currentUserRank) }}
               </p>
               <p class="text-xs text-muted-foreground">
-                {{ rankingMode === 'problem' ? text('점수', 'Score') : text('레이팅', 'Rating') }}
+                {{ !isDuelRanking ? text('점수', 'Score') : text('레이팅', 'Rating') }}
               </p>
             </div>
           </div>
@@ -223,28 +291,28 @@ function refreshCurrent() {
               <span
                 :class="[
                   'ui-badge ui-badge-outline',
-                  getTierClass(rankingMode === 'problem' ? entry.userTier : entry.duelTier),
+                  getTierClass(getEntryTier(entry)),
                 ]"
               >
-                <component :is="rankingMode === 'problem' ? Trophy : Swords" class="mr-1 h-3 w-3" />
-                {{ rankingMode === 'problem' ? entry.userTier : entry.duelTier }}
+                <component :is="activeRankingIcon" class="mr-1 h-3 w-3" />
+                {{ getEntryTier(entry) }}
               </span>
             </div>
 
             <div class="grid grid-cols-2 gap-3 text-xs text-muted-foreground">
               <div>
-                <div>{{ rankingMode === 'problem' ? text('점수', 'Score') : text('레이팅', 'Rating') }}</div>
+                <div>{{ !isDuelRanking ? text('점수', 'Score') : text('레이팅', 'Rating') }}</div>
                 <div class="mt-1 font-mono font-bold text-foreground">
-                  {{ rankingMode === 'problem' ? entry.score : entry.duelRating }}
+                  {{ getEntryPrimaryValue(entry) }}
                 </div>
               </div>
               <div>
-                <div>{{ rankingMode === 'problem' ? text('해결', 'Solved') : text('승리', 'Wins') }}</div>
+                <div>{{ !isDuelRanking ? text('해결', 'Solved') : text('승리', 'Wins') }}</div>
                 <div class="mt-1 font-mono font-medium text-foreground">
-                  {{ rankingMode === 'problem' ? entry.solvedCount : entry.duelWins }}
+                  {{ getEntrySecondaryValue(entry) }}
                 </div>
               </div>
-              <div v-if="rankingMode === 'duel'">
+              <div v-if="isDuelRanking">
                 <div>{{ text('패배', 'Losses') }}</div>
                 <div class="mt-1 font-mono font-medium text-foreground">{{ entry.duelLosses }}</div>
               </div>
@@ -260,13 +328,13 @@ function refreshCurrent() {
               <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('사용자', 'User') }}</th>
               <th class="h-12 w-32 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('티어', 'Tier') }}</th>
               <th class="h-12 w-28 px-4 text-right align-middle font-medium text-muted-foreground">
-                {{ rankingMode === 'problem' ? text('점수', 'Score') : text('레이팅', 'Rating') }}
+                {{ !isDuelRanking ? text('점수', 'Score') : text('레이팅', 'Rating') }}
               </th>
               <th class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground md:table-cell">
-                {{ rankingMode === 'problem' ? text('해결', 'Solved') : text('승리', 'Wins') }}
+                {{ !isDuelRanking ? text('해결', 'Solved') : text('승리', 'Wins') }}
               </th>
               <th
-                v-if="rankingMode === 'duel'"
+                v-if="isDuelRanking"
                 class="hidden h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground lg:table-cell"
               >
                 {{ text('패배', 'Losses') }}
@@ -275,7 +343,7 @@ function refreshCurrent() {
           </thead>
           <tbody>
             <tr v-if="rankings.length === 0">
-              <td :colspan="rankingMode === 'duel' ? 6 : 5" class="py-8 text-center text-muted-foreground">
+              <td :colspan="isDuelRanking ? 6 : 5" class="py-8 text-center text-muted-foreground">
                 {{ text('표시할 랭킹이 없습니다.', 'No ranking entries to display.') }}
               </td>
             </tr>
@@ -308,21 +376,21 @@ function refreshCurrent() {
                 <span
                   :class="[
                     'ui-badge ui-badge-outline',
-                    getTierClass(rankingMode === 'problem' ? entry.userTier : entry.duelTier),
+                    getTierClass(getEntryTier(entry)),
                   ]"
                 >
-                  <component :is="rankingMode === 'problem' ? Trophy : Swords" class="mr-1 h-3 w-3" />
-                  {{ rankingMode === 'problem' ? entry.userTier : entry.duelTier }}
+                  <component :is="activeRankingIcon" class="mr-1 h-3 w-3" />
+                  {{ getEntryTier(entry) }}
                 </span>
               </td>
               <td class="p-4 text-right align-middle font-mono">
-                {{ rankingMode === 'problem' ? entry.score : entry.duelRating }}
+                {{ getEntryPrimaryValue(entry) }}
               </td>
               <td class="hidden p-4 text-right align-middle text-muted-foreground md:table-cell">
-                {{ rankingMode === 'problem' ? entry.solvedCount : entry.duelWins }}
+                {{ getEntrySecondaryValue(entry) }}
               </td>
               <td
-                v-if="rankingMode === 'duel'"
+                v-if="isDuelRanking"
                 class="hidden p-4 text-right align-middle text-muted-foreground lg:table-cell"
               >
                 {{ entry.duelLosses }}

@@ -13,6 +13,7 @@ import {
   DuelMatchStatus,
   Prisma,
   ProblemJudgeDataStatus,
+  ProblemTrack,
   ProblemVerificationStatus,
   ProblemVisibility,
   SubmissionKind,
@@ -999,6 +1000,7 @@ async function computeUserStandardScore(
       verdict: SubmissionVerdict.ACCEPTED,
       problem: {
         deletedAt: null,
+        track: ProblemTrack.ALGORITHM,
         visibility: ProblemVisibility.PUBLIC,
       },
     },
@@ -1043,6 +1045,7 @@ async function pickProblemForMatch(
   const problems = await tx.problem.findMany({
     where: {
       visibility: ProblemVisibility.PUBLIC,
+      track: ProblemTrack.ALGORITHM,
       deletedAt: null,
       judgeDataStatus: ProblemJudgeDataStatus.READY,
       verificationStatus: ProblemVerificationStatus.VERIFIED,

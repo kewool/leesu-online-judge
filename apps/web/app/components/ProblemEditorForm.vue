@@ -25,6 +25,9 @@ const props = withDefaults(
     initialProblem?: any | null
     allowTitleEdit?: boolean
     allowNumberEdit?: boolean
+    allowTrackEdit?: boolean
+    initialTrack?: 'ALGORITHM' | 'AI_ML'
+    initialJudgeType?: 'FASTRUNNER' | 'AI_NUMERIC'
     errorMessage?: string
     uploadImage?: ((file: File) => Promise<string>) | null
   }>(),
@@ -34,6 +37,9 @@ const props = withDefaults(
     initialProblem: null,
     allowTitleEdit: true,
     allowNumberEdit: false,
+    allowTrackEdit: false,
+    initialTrack: 'ALGORITHM',
+    initialJudgeType: 'FASTRUNNER',
     errorMessage: '',
     uploadImage: null,
   },
@@ -45,6 +51,9 @@ const emit = defineEmits<{
 
 const form = reactive({
   number: 0,
+  track: 'ALGORITHM' as 'ALGORITHM' | 'AI_ML',
+  trackNumber: 0,
+  judgeType: 'FASTRUNNER' as 'FASTRUNNER' | 'AI_NUMERIC',
   title: '',
   summary: '',
   statementMd: '',
@@ -151,6 +160,9 @@ function applyProblem(problem: any | null | undefined) {
 
   form.title = problem?.title ?? ''
   form.number = Number(problem?.number ?? 0)
+  form.track = problem?.track ?? props.initialTrack
+  form.trackNumber = Number(problem?.trackNumber ?? 0)
+  form.judgeType = problem?.judgeType ?? props.initialJudgeType
   form.summary = problem?.summary ?? ''
   form.statementMd = problem?.statementMd ?? problem?.description ?? ''
   form.inputSpecMd = problem?.inputSpecMd ?? problem?.inputDescription ?? ''
@@ -257,6 +269,15 @@ function handleSubmit() {
     payload.number = Number(form.number)
   }
 
+  if (props.allowTrackEdit) {
+    payload.track = form.track
+    payload.judgeType = form.judgeType
+
+    if (Number.isInteger(Number(form.trackNumber)) && Number(form.trackNumber) > 0) {
+      payload.trackNumber = Number(form.trackNumber)
+    }
+  }
+
   emit('submit', payload)
 }
 </script>
@@ -304,6 +325,36 @@ function handleSubmit() {
               {{ text('관리자는 문제 번호를 직접 바꿀 수 있습니다.', 'Administrators can change the problem number directly.') }}
             </p>
           </div>
+
+          <template v-if="props.allowTrackEdit">
+            <div class="space-y-2">
+              <label for="problem-track" class="text-sm font-medium">{{ text('문제 트랙', 'Problem track') }}</label>
+              <select id="problem-track" v-model="form.track" class="ui-select">
+                <option value="ALGORITHM">{{ text('알고리즘', 'Algorithm') }}</option>
+                <option value="AI_ML">AI/ML</option>
+              </select>
+            </div>
+
+            <div class="space-y-2">
+              <label for="problem-track-number" class="text-sm font-medium">{{ text('트랙 번호', 'Track number') }}</label>
+              <input
+                id="problem-track-number"
+                v-model.number="form.trackNumber"
+                type="number"
+                min="1"
+                class="ui-input"
+                :placeholder="text('비워두면 자동 배정', 'Auto assigned when empty')"
+              />
+            </div>
+
+            <div class="space-y-2 md:col-span-2">
+              <label for="problem-judge-type" class="text-sm font-medium">{{ text('채점 타입', 'Judge type') }}</label>
+              <select id="problem-judge-type" v-model="form.judgeType" class="ui-select">
+                <option value="FASTRUNNER">FastRunner</option>
+                <option value="AI_NUMERIC">AI numeric</option>
+              </select>
+            </div>
+          </template>
 
           <div class="space-y-2 md:col-span-2">
             <label for="problem-summary" class="text-sm font-medium">{{ text('요약', 'Summary') }}</label>

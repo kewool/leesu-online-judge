@@ -16,11 +16,29 @@ export type ProblemManifestSubtask = {
   caseIndexes: number[];
 };
 
-export type ProblemManifestChecker = {
+export type ProblemManifestDefaultChecker = {
+  type?: 'default';
+  policy?: 'loj-default-v1';
+};
+
+export type ProblemManifestNumericChecker = {
+  type: 'numeric';
+  policy?: 'loj-numeric-v1';
+  absEps?: number;
+  relEps?: number;
+};
+
+export type ProblemManifestExecutableChecker = {
+  type?: 'custom';
   languageKey: string;
   sourceCode?: string;
   sourceKey?: string;
 };
+
+export type ProblemManifestChecker =
+  | ProblemManifestDefaultChecker
+  | ProblemManifestNumericChecker
+  | ProblemManifestExecutableChecker;
 
 export type ProblemManifest = {
   version: number;

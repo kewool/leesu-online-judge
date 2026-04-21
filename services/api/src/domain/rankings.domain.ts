@@ -1,5 +1,5 @@
 import { Controller, Get, Injectable, NotFoundException, Param, Query } from '@nestjs/common';
-import { ContestVisibility, Prisma, UserRole } from '@prisma/client';
+import { ContestVisibility, Prisma, ProblemTrack, UserRole } from '@prisma/client';
 import { CurrentUser, Public, type AuthenticatedUser } from '../common/auth';
 import { apiConfig } from '../common/config';
 import { MainPrismaService } from '../common/prisma.service';
@@ -44,6 +44,7 @@ export class RankingsService {
     const pageSize = Math.min(100, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim().toLowerCase();
     const currentHandle = query.currentHandle?.trim();
+    const track = parseRankingProblemTrack(query.track);
     const problemScoreCase = buildProblemScoreCase('p."difficulty"');
     const searchFilter = buildRankingSearchFilter('ranked_users', search);
     const rankingCte = Prisma.sql`
@@ -56,6 +57,7 @@ export class RankingsService {
         WHERE s."verdict" = 'ACCEPTED'
           AND s."kind" = 'NORMAL'
           AND p."visibility" = 'PUBLIC'
+          AND p."track" = CAST(${track} AS "ProblemTrack")
           AND p."createdById" <> s."userId"
       ),
       public_solved_counts AS (
@@ -70,8 +72,10 @@ export class RankingsService {
           s."userId",
           MAX(s."submittedAt") AS "latestSubmissionAt"
         FROM "Submission" s
+        INNER JOIN "Problem" p ON p."id" = s."problemId"
         WHERE s."kind" = 'NORMAL'
           AND s."verdict" <> 'SYSTEM_ERROR'
+          AND p."track" = CAST(${track} AS "ProblemTrack")
         GROUP BY s."userId"
       ),
       scored_solved AS (
@@ -85,6 +89,7 @@ export class RankingsService {
         WHERE s."verdict" = 'ACCEPTED'
           AND s."kind" = 'NORMAL'
           AND p."visibility" = 'PUBLIC'
+          AND p."track" = CAST(${track} AS "ProblemTrack")
           AND p."difficulty" IS NOT NULL
           AND p."createdById" <> s."userId"
       ),
@@ -313,6 +318,7 @@ export class RankingsService {
         WHERE s."verdict" = 'ACCEPTED'
           AND s."kind" = 'NORMAL'
           AND p."visibility" = 'PUBLIC'
+          AND p."track" = CAST(${ProblemTrack.ALGORITHM} AS "ProblemTrack")
           AND p."difficulty" IS NOT NULL
           AND p."createdById" <> s."userId"
       ),
@@ -482,4 +488,21 @@ function buildRankingSearchFilter(alias: string, search: string | undefined) {
       OR LOWER(${Prisma.raw(`"${alias}"."handle"`)}) LIKE ${keyword}
     )
   `;
+}
+
+function parseRankingProblemTrack(value: string | undefined) {
+  const normalized = value?.trim().toUpperCase();
+  if (!normalized) {
+    return ProblemTrack.ALGORITHM;
+  }
+
+  if (normalized === ProblemTrack.ALGORITHM) {
+    return ProblemTrack.ALGORITHM;
+  }
+
+  if (normalized === ProblemTrack.AI_ML || normalized === 'AI') {
+    return ProblemTrack.AI_ML;
+  }
+
+  return ProblemTrack.ALGORITHM;
 }

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -20,8 +21,10 @@ type Limits struct {
 }
 
 type CheckerSpec struct {
-	Type   string `json:"type"`
-	Policy string `json:"policy"`
+	Type   string   `json:"type"`
+	Policy string   `json:"policy"`
+	AbsEps *float64 `json:"absEps,omitempty"`
+	RelEps *float64 `json:"relEps,omitempty"`
 }
 
 type CaseSpec struct {
@@ -98,11 +101,23 @@ func (request JobRequest) Validate() []string {
 	if request.Limits.WallTimeMultiplier < 1 {
 		errors = append(errors, "limits.wallTimeMultiplier must be >= 1")
 	}
-	if request.Checker.Type != "default" {
-		errors = append(errors, "checker.type must be default")
-	}
-	if request.Checker.Policy != "loj-default-v1" {
-		errors = append(errors, "checker.policy must be loj-default-v1")
+	switch request.Checker.Type {
+	case "default":
+		if request.Checker.Policy != DefaultCheckerPolicy {
+			errors = append(errors, fmt.Sprintf("checker.policy must be %s", DefaultCheckerPolicy))
+		}
+	case "numeric":
+		if request.Checker.Policy != NumericCheckerPolicy {
+			errors = append(errors, fmt.Sprintf("checker.policy must be %s", NumericCheckerPolicy))
+		}
+		errors = append(errors, validateNumericEps("checker.absEps", request.Checker.AbsEps)...)
+		errors = append(errors, validateNumericEps("checker.relEps", request.Checker.RelEps)...)
+		if request.Checker.AbsEps != nil && request.Checker.RelEps != nil &&
+			*request.Checker.AbsEps == 0 && *request.Checker.RelEps == 0 {
+			errors = append(errors, "checker.absEps and checker.relEps cannot both be 0")
+		}
+	default:
+		errors = append(errors, "checker.type must be default or numeric")
 	}
 	if len(request.Cases) == 0 {
 		errors = append(errors, "cases must not be empty")
@@ -138,4 +153,28 @@ func (request JobRequest) Validate() []string {
 	}
 
 	return errors
+}
+
+func (checker CheckerSpec) EffectiveAbsEps() float64 {
+	if checker.AbsEps != nil {
+		return *checker.AbsEps
+	}
+	return DefaultNumericEps
+}
+
+func (checker CheckerSpec) EffectiveRelEps() float64 {
+	if checker.RelEps != nil {
+		return *checker.RelEps
+	}
+	return DefaultNumericEps
+}
+
+func validateNumericEps(label string, value *float64) []string {
+	if value == nil {
+		return nil
+	}
+	if math.IsNaN(*value) || math.IsInf(*value, 0) || *value < 0 || *value > 1 {
+		return []string{fmt.Sprintf("%s must be a finite number between 0 and 1", label)}
+	}
+	return nil
 }

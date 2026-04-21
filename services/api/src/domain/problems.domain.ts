@@ -25,7 +25,9 @@ import { randomUUID } from 'crypto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   JudgeStrategy,
+  ProblemJudgeType,
   ProblemJudgeDataStatus,
+  ProblemTrack,
   ProblemVerificationStatus,
   ProblemVisibility,
   Prisma,
@@ -86,6 +88,19 @@ type UploadedImageFile = {
 type UploadedJudgeDataFile = UploadedImageFile;
 
 class UpsertProblemDto {
+  @IsOptional()
+  @IsEnum(ProblemTrack)
+  track?: ProblemTrack;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  trackNumber?: number;
+
+  @IsOptional()
+  @IsEnum(ProblemJudgeType)
+  judgeType?: ProblemJudgeType;
+
   @IsString()
   @MaxLength(200)
   title!: string;
@@ -153,6 +168,19 @@ class UpsertProblemDto {
 }
 
 class UpdateProblemDto {
+  @IsOptional()
+  @IsEnum(ProblemTrack)
+  track?: ProblemTrack;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  trackNumber?: number;
+
+  @IsOptional()
+  @IsEnum(ProblemJudgeType)
+  judgeType?: ProblemJudgeType;
+
   @IsOptional()
   @IsInt()
   @Min(1)
@@ -270,9 +298,26 @@ type UpsertProblemJudgeSubtaskInput = {
   caseIndexes: number[];
 };
 
+type ProblemDefaultCheckerInput = {
+  type: 'default';
+  policy: 'loj-default-v1';
+};
+
+type ProblemNumericCheckerInput = {
+  type: 'numeric';
+  policy: 'loj-numeric-v1';
+  absEps: number;
+  relEps: number;
+};
+
+type ProblemCheckerInput =
+  | ProblemDefaultCheckerInput
+  | ProblemNumericCheckerInput;
+
 type UpsertProblemJudgeDataPayload = {
   cases?: unknown;
   subtasks?: unknown;
+  checker?: unknown;
 };
 
 class UpdateProblemDuelSettingsDto {
@@ -300,6 +345,7 @@ export class ProblemsService {
     const tagId = parseOptionalProblemTagId(query.tagId);
     const status = user ? query.status?.trim() : undefined;
     const sort = query.sort?.trim();
+    const track = parseProblemTrackFilter(query.track);
     const createdByHandle = query.createdByHandle?.trim();
     const solvedByHandle = query.solvedByHandle?.trim();
     const attemptedByHandle = query.attemptedByHandle?.trim();
@@ -428,6 +474,7 @@ export class ProblemsService {
 
     const where: Prisma.ProblemWhereInput = {
       deletedAt: null,
+      track: track ?? ProblemTrack.ALGORITHM,
       createdById: onlyMine ? user?.sub : undefined,
       visibility: onlyMine
         ? undefined
@@ -452,6 +499,9 @@ export class ProblemsService {
               ? [
                   {
                     number: parsedNumber,
+                  },
+                  {
+                    trackNumber: parsedNumber,
                   },
                 ]
               : []),
@@ -492,7 +542,11 @@ export class ProblemsService {
     const [items, total] = await this.prisma.$transaction([
       this.prisma.problem.findMany({
         where,
-        orderBy: parseProblemSort(sort, onlyMine),
+        orderBy: parseProblemSort(
+          sort,
+          onlyMine,
+          track ?? ProblemTrack.ALGORITHM,
+        ),
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: {
@@ -847,6 +901,25 @@ export class ProblemsService {
     await this.acquireProblemCreateLock(lockKey, lockToken);
 
     try {
+      const requestedTrackFields = [
+        dto.track,
+        dto.trackNumber,
+        dto.judgeType,
+      ].some((value) => value !== undefined);
+      if (requestedTrackFields && actor.role !== UserRole.ADMIN) {
+        throw new ForbiddenException(
+          'Only administrators can choose a problem track or judge type.',
+        );
+      }
+
+      const track =
+        actor.role === UserRole.ADMIN
+          ? (dto.track ?? ProblemTrack.ALGORITHM)
+          : ProblemTrack.ALGORITHM;
+      const judgeType =
+        actor.role === UserRole.ADMIN
+          ? (dto.judgeType ?? ProblemJudgeType.FASTRUNNER)
+          : ProblemJudgeType.FASTRUNNER;
       const resolvedTags = await this.resolveProblemTags(dto.tags);
       const existingNumbers = await this.prisma.problem.findMany({
         orderBy: {
@@ -857,6 +930,16 @@ export class ProblemsService {
         },
       });
       const nextNumber = findNextAvailableProblemNumber(existingNumbers);
+      const trackNumber =
+        actor.role === UserRole.ADMIN && dto.trackNumber !== undefined
+          ? dto.trackNumber
+          : findNextAvailableProblemTrackNumber(
+              await this.prisma.problem.findMany({
+                where: { track },
+                orderBy: { trackNumber: 'asc' },
+                select: { trackNumber: true },
+              }),
+            );
       const storage = resolveProblemStorage(nextNumber);
       const migratedDraftAssets = dto.draftAssetKey
         ? await this.migrateDraftAssetsForCreate(
@@ -871,6 +954,9 @@ export class ProblemsService {
         const problem = await this.prisma.problem.create({
           data: {
             number: nextNumber,
+            track,
+            trackNumber,
+            judgeType,
             title: dto.title,
             difficulty: null,
             visibility: ProblemVisibility.DRAFT,
@@ -958,6 +1044,9 @@ export class ProblemsService {
       select: {
         id: true,
         number: true,
+        track: true,
+        trackNumber: true,
+        judgeType: true,
         title: true,
         createdById: true,
         visibility: true,
@@ -1010,11 +1099,34 @@ export class ProblemsService {
       );
     }
 
+    if (
+      (dto.track !== undefined ||
+        dto.trackNumber !== undefined ||
+        dto.judgeType !== undefined) &&
+      !canChangeIdentity
+    ) {
+      throw new ForbiddenException(
+        'Only administrators can change the problem track or judge type.',
+      );
+    }
+
     const invalidatesVerification = doesProblemUpdateInvalidateVerification(
       existing,
       dto,
     );
     const nextNumber = dto.number ?? existing.number;
+    const nextTrack = dto.track ?? existing.track;
+    const nextTrackNumber =
+      dto.trackNumber ??
+      (dto.track !== undefined && dto.track !== existing.track
+        ? findNextAvailableProblemTrackNumber(
+            await this.prisma.problem.findMany({
+              where: { track: dto.track },
+              orderBy: { trackNumber: 'asc' },
+              select: { trackNumber: true },
+            }),
+          )
+        : existing.trackNumber);
     const currentExamples = normalizeExamples(existing.examplesJson);
     const nextExamples =
       dto.examples === undefined
@@ -1095,6 +1207,13 @@ export class ProblemsService {
         where: { id: existing.id },
         data: {
           number: dto.number,
+          track: dto.track,
+          trackNumber:
+            nextTrack !== existing.track ||
+            nextTrackNumber !== existing.trackNumber
+              ? nextTrackNumber
+              : undefined,
+          judgeType: dto.judgeType,
           title: dto.title,
           visibility: nextVisibility,
           firstPublishedAt: shouldMarkFirstPublished ? new Date() : undefined,
@@ -1323,6 +1442,7 @@ export class ProblemsService {
     let caseCount = 0;
     let subtaskCount = 0;
     let totalScore = 0;
+    let checker: ProblemCheckerInput = defaultProblemChecker();
 
     try {
       const manifest = await this.storage.getProblemJson<StoredProblemManifest>(
@@ -1331,7 +1451,11 @@ export class ProblemsService {
       caseCount = manifest.cases.length;
       const subtasks = normalizeStoredManifestSubtasks(manifest);
       subtaskCount = subtasks.length;
-      totalScore = subtasks.reduce((total, subtask) => total + subtask.score, 0);
+      totalScore = subtasks.reduce(
+        (total, subtask) => total + subtask.score,
+        0,
+      );
+      checker = normalizeStoredProblemChecker(manifest.checker);
     } catch (error) {
       if (!(error instanceof NotFoundException)) {
         throw error;
@@ -1346,6 +1470,7 @@ export class ProblemsService {
         caseCount,
         subtaskCount,
         totalScore,
+        checker,
       },
     };
   }
@@ -1358,6 +1483,7 @@ export class ProblemsService {
 
     let cases: Array<{ input: string; output: string }> = [];
     let subtasks: UpsertProblemJudgeSubtaskInput[] = [];
+    let checker: ProblemCheckerInput = defaultProblemChecker();
     try {
       const manifest = await this.storage.getProblemJson<StoredProblemManifest>(
         problem.bundleManifestKey,
@@ -1371,6 +1497,7 @@ export class ProblemsService {
         })),
       );
       subtasks = normalizeStoredManifestSubtasks(manifest);
+      checker = normalizeStoredProblemChecker(manifest.checker);
     } catch (error) {
       if (!(error instanceof NotFoundException)) {
         throw error;
@@ -1379,7 +1506,10 @@ export class ProblemsService {
 
     return {
       fileName: `problem-${problem.number}-testcases.json`,
-      body: Buffer.from(JSON.stringify({ cases, subtasks }, null, 2), 'utf8'),
+      body: Buffer.from(
+        JSON.stringify({ checker, cases, subtasks }, null, 2),
+        'utf8',
+      ),
     };
   }
 
@@ -1409,6 +1539,7 @@ export class ProblemsService {
       problem.judgeStrategy,
       normalizedCases,
       parsed.subtasks,
+      parsed.checker,
     );
     const bundle = await buildProblemBundle(manifest, normalizedCases);
 
@@ -1518,7 +1649,8 @@ export class ProblemsService {
       tags.map((tag) => [normalizeProblemTagNameLookup(tag.name), tag]),
     );
     const missing = normalized.filter(
-      (tag) => !byId.has(tag) && !byName.has(normalizeProblemTagNameLookup(tag)),
+      (tag) =>
+        !byId.has(tag) && !byName.has(normalizeProblemTagNameLookup(tag)),
     );
 
     if (missing.length > 0) {
@@ -3095,6 +3227,9 @@ function serializeProblem(
   problem: {
     id: string;
     number: number;
+    track: ProblemTrack;
+    trackNumber: number;
+    judgeType: ProblemJudgeType;
     createdById: string;
     firstPublishedAt: Date | null;
     title: string;
@@ -3134,6 +3269,9 @@ function serializeProblem(
   return {
     id: problem.id,
     number: problem.number,
+    track: problem.track,
+    trackNumber: problem.trackNumber,
+    judgeType: problem.judgeType,
     title: problem.title,
     difficulty: problem.difficulty,
     problemTier: scoring.problemTier,
@@ -3182,7 +3320,8 @@ function serializeProblem(
     canDelete:
       !!user &&
       (user.role === UserRole.ADMIN ||
-        (problem.createdById === user.sub && problem.firstPublishedAt === null)),
+        (problem.createdById === user.sub &&
+          problem.firstPublishedAt === null)),
     tags: problem.tags.map(({ tag }) => tag),
   };
 }
@@ -3190,29 +3329,64 @@ function serializeProblem(
 function parseProblemSort(
   value: string | undefined,
   onlyMine: boolean,
+  track: ProblemTrack,
 ): Prisma.ProblemOrderByWithRelationInput[] {
+  const numberOrderField =
+    track === ProblemTrack.AI_ML ? 'trackNumber' : 'number';
   switch (value) {
     case 'number_desc':
-      return [{ number: 'desc' }];
+      return [buildProblemNumberOrder(numberOrderField, 'desc')];
     case 'newest':
-      return [{ createdAt: 'desc' }, { number: 'desc' }];
+      return [
+        { createdAt: 'desc' },
+        buildProblemNumberOrder(numberOrderField, 'desc'),
+      ];
     case 'updated':
-      return [{ updatedAt: 'desc' }, { number: 'desc' }];
+      return [
+        { updatedAt: 'desc' },
+        buildProblemNumberOrder(numberOrderField, 'desc'),
+      ];
     case 'difficulty_asc':
-      return [{ difficulty: 'asc' }, { number: 'asc' }];
+      return [
+        { difficulty: 'asc' },
+        buildProblemNumberOrder(numberOrderField, 'asc'),
+      ];
     case 'difficulty_desc':
-      return [{ difficulty: 'desc' }, { number: 'asc' }];
+      return [
+        { difficulty: 'desc' },
+        buildProblemNumberOrder(numberOrderField, 'asc'),
+      ];
     case 'submissions_desc':
-      return [{ submissionCount: 'desc' }, { number: 'asc' }];
+      return [
+        { submissionCount: 'desc' },
+        buildProblemNumberOrder(numberOrderField, 'asc'),
+      ];
     case 'accepted_desc':
-      return [{ acceptedCount: 'desc' }, { number: 'asc' }];
+      return [
+        { acceptedCount: 'desc' },
+        buildProblemNumberOrder(numberOrderField, 'asc'),
+      ];
     case 'title_asc':
-      return [{ title: 'asc' }, { number: 'asc' }];
+      return [
+        { title: 'asc' },
+        buildProblemNumberOrder(numberOrderField, 'asc'),
+      ];
     case 'number_asc':
-      return [{ number: 'asc' }];
+      return [buildProblemNumberOrder(numberOrderField, 'asc')];
     default:
-      return onlyMine ? [{ updatedAt: 'desc' }] : [{ number: 'asc' }];
+      return onlyMine
+        ? [{ updatedAt: 'desc' }]
+        : [buildProblemNumberOrder(numberOrderField, 'asc')];
   }
+}
+
+function buildProblemNumberOrder(
+  field: 'number' | 'trackNumber',
+  direction: Prisma.SortOrder,
+): Prisma.ProblemOrderByWithRelationInput {
+  return field === 'trackNumber'
+    ? { trackNumber: direction }
+    : { number: direction };
 }
 
 function findNextAvailableProblemNumber(problems: Array<{ number: number }>) {
@@ -3229,6 +3403,29 @@ function findNextAvailableProblemNumber(problems: Array<{ number: number }>) {
     }
 
     if (problem.number > nextNumber) {
+      break;
+    }
+  }
+
+  return nextNumber;
+}
+
+function findNextAvailableProblemTrackNumber(
+  problems: Array<{ trackNumber: number }>,
+) {
+  let nextNumber = 1;
+
+  for (const problem of problems) {
+    if (problem.trackNumber < nextNumber) {
+      continue;
+    }
+
+    if (problem.trackNumber === nextNumber) {
+      nextNumber += 1;
+      continue;
+    }
+
+    if (problem.trackNumber > nextNumber) {
       break;
     }
   }
@@ -3270,6 +3467,10 @@ function normalizeProblemUniqueConstraintError(error: unknown) {
       throw new ConflictException('Problem number is already in use.');
     }
 
+    if (targets.includes('track') && targets.includes('trackNumber')) {
+      throw new ConflictException('Problem track number is already in use.');
+    }
+
     if (targets.includes('title')) {
       throw new ConflictException('Problem title is already in use.');
     }
@@ -3284,6 +3485,20 @@ function parseProblemNumber(value: string) {
     throw new NotFoundException('Problem does not exist.');
   }
   return parsed;
+}
+
+function parseProblemTrackFilter(value: string | undefined) {
+  const normalized = value?.trim().toUpperCase();
+  if (!normalized) {
+    return ProblemTrack.ALGORITHM;
+  }
+  if (normalized === ProblemTrack.ALGORITHM) {
+    return ProblemTrack.ALGORITHM;
+  }
+  if (normalized === ProblemTrack.AI_ML || normalized === 'AI') {
+    return ProblemTrack.AI_ML;
+  }
+  throw new BadRequestException('Invalid problem track.');
 }
 
 function stripTrailingSlash(value: string) {
@@ -3465,6 +3680,7 @@ function normalizeExamples(
 
 function doesProblemUpdateInvalidateVerification(
   existing: {
+    judgeType: ProblemJudgeType;
     judgeStrategy: JudgeStrategy;
     summary: string | null;
     statementMd: string;
@@ -3482,6 +3698,7 @@ function doesProblemUpdateInvalidateVerification(
   dto: UpdateProblemDto,
 ) {
   return (
+    hasChangedValue(dto.judgeType, existing.judgeType) ||
     hasChangedValue(dto.judgeStrategy, existing.judgeStrategy) ||
     hasChangedNullableString(dto.summary, existing.summary) ||
     hasChangedValue(dto.statementMd, existing.statementMd) ||
@@ -3803,6 +4020,7 @@ type JudgeEditorCase = {
 type StoredProblemManifest = {
   version: number;
   strategy: JudgeStrategy;
+  checker?: ProblemCheckerInput;
   cases: Array<{
     index: number;
     inputKey: string;
@@ -3828,6 +4046,7 @@ type StoredJudgeCase = JudgeEditorCase & {
 function parseJudgeDataUploadFile(file: UploadedJudgeDataFile | undefined): {
   cases: ParsedProblemJudgeCaseInput[];
   subtasks: UpsertProblemJudgeSubtaskInput[];
+  checker: ProblemCheckerInput;
   removedEmptyCaseCount: number;
 } {
   if (!file?.buffer?.length) {
@@ -3843,8 +4062,14 @@ function parseJudgeDataUploadFile(file: UploadedJudgeDataFile | undefined): {
     throw new BadRequestException('The test case file must be valid JSON.');
   }
 
-  if (!payload || typeof payload !== 'object' || !Array.isArray(payload.cases)) {
-    throw new BadRequestException('The test case file must contain a cases array.');
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    !Array.isArray(payload.cases)
+  ) {
+    throw new BadRequestException(
+      'The test case file must contain a cases array.',
+    );
   }
 
   if (payload.cases.length > 200) {
@@ -3861,10 +4086,7 @@ function parseJudgeDataUploadFile(file: UploadedJudgeDataFile | undefined): {
     return input.length > 0 || output.length > 0;
   });
   const originalToNormalizedIndex = new Map(
-    nonEmptyCases.map((testcase, index) => [
-      testcase.originalIndex,
-      index + 1,
-    ]),
+    nonEmptyCases.map((testcase, index) => [testcase.originalIndex, index + 1]),
   );
   const subtasks = normalizeUploadedJudgeSubtasks(
     payload.subtasks,
@@ -3872,10 +4094,12 @@ function parseJudgeDataUploadFile(file: UploadedJudgeDataFile | undefined): {
     nonEmptyCases.length,
     originalToNormalizedIndex,
   );
+  const checker = normalizeUploadedProblemChecker(payload.checker);
 
   return {
     cases: nonEmptyCases,
     subtasks,
+    checker,
     removedEmptyCaseCount: cases.length - nonEmptyCases.length,
   };
 }
@@ -3902,6 +4126,71 @@ function normalizeUploadedJudgeCase(
     input: typeof input === 'string' ? input : '',
     output: typeof output === 'string' ? output : '',
   };
+}
+
+function normalizeUploadedProblemChecker(
+  candidate: unknown,
+): ProblemCheckerInput {
+  if (candidate === undefined || candidate === null) {
+    return defaultProblemChecker();
+  }
+  if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    throw new BadRequestException('checker must be an object when provided.');
+  }
+
+  const type = (candidate as { type?: unknown }).type;
+  if (type === undefined || type === null || type === 'default') {
+    return defaultProblemChecker();
+  }
+  if (type !== 'numeric') {
+    throw new BadRequestException('checker.type must be default or numeric.');
+  }
+
+  const absEps = normalizeCheckerEps(
+    (candidate as { absEps?: unknown; absoluteEps?: unknown }).absEps ??
+      (candidate as { absoluteEps?: unknown }).absoluteEps,
+    'checker.absEps',
+  );
+  const relEps = normalizeCheckerEps(
+    (candidate as { relEps?: unknown; relativeEps?: unknown }).relEps ??
+      (candidate as { relativeEps?: unknown }).relativeEps,
+    'checker.relEps',
+  );
+
+  if (absEps === 0 && relEps === 0) {
+    throw new BadRequestException(
+      'checker.absEps and checker.relEps cannot both be 0.',
+    );
+  }
+
+  return {
+    type: 'numeric',
+    policy: 'loj-numeric-v1',
+    absEps,
+    relEps,
+  };
+}
+
+function defaultProblemChecker(): ProblemDefaultCheckerInput {
+  return {
+    type: 'default',
+    policy: 'loj-default-v1',
+  };
+}
+
+function normalizeCheckerEps(value: unknown, label: string) {
+  const normalized = value === undefined || value === null ? 1e-6 : value;
+  if (
+    typeof normalized !== 'number' ||
+    !Number.isFinite(normalized) ||
+    normalized < 0 ||
+    normalized > 1
+  ) {
+    throw new BadRequestException(
+      `${label} must be a finite number between 0 and 1.`,
+    );
+  }
+  return normalized;
 }
 
 function normalizeUploadedJudgeSubtasks(
@@ -3932,7 +4221,9 @@ function normalizeUploadedJudgeSubtasks(
     throw new BadRequestException('subtasks must be an array when provided.');
   }
   if (candidate.length === 0) {
-    throw new BadRequestException('subtasks must contain at least one subtask.');
+    throw new BadRequestException(
+      'subtasks must contain at least one subtask.',
+    );
   }
 
   const seenCaseIndexes = new Map<number, number>();
@@ -4014,7 +4305,9 @@ function normalizeUploadedJudgeSubtasks(
 function expandUploadedSubtaskCases(values: unknown[], label: string) {
   const expanded: number[] = [];
   for (const [index, value] of values.entries()) {
-    expanded.push(...expandUploadedSubtaskCaseRef(value, `${label} case ${index + 1}`));
+    expanded.push(
+      ...expandUploadedSubtaskCaseRef(value, `${label} case ${index + 1}`),
+    );
   }
   return expanded;
 }
@@ -4054,7 +4347,9 @@ function expandUploadedSubtaskCaseRef(value: unknown, label: string) {
 
 function expandCaseRange(start: number, end: number, label: string) {
   if (end < start) {
-    throw new BadRequestException(`${label} range end must be greater than or equal to start.`);
+    throw new BadRequestException(
+      `${label} range end must be greater than or equal to start.`,
+    );
   }
   return Array.from({ length: end - start + 1 }, (_, index) => start + index);
 }
@@ -4130,7 +4425,9 @@ function buildRepresentativeCaseScores(
 function normalizeStoredManifestSubtasks(
   manifest: StoredProblemManifest,
 ): UpsertProblemJudgeSubtaskInput[] {
-  const validCaseIndexes = new Set(manifest.cases.map((testcase) => testcase.index));
+  const validCaseIndexes = new Set(
+    manifest.cases.map((testcase) => testcase.index),
+  );
   const subtasks: UpsertProblemJudgeSubtaskInput[] = Array.isArray(
     manifest.subtasks,
   )
@@ -4160,7 +4457,10 @@ function normalizeStoredManifestSubtasks(
             caseIndexes,
           };
         })
-        .filter((subtask): subtask is UpsertProblemJudgeSubtaskInput => subtask !== null)
+        .filter(
+          (subtask): subtask is UpsertProblemJudgeSubtaskInput =>
+            subtask !== null,
+        )
     : [];
 
   if (subtasks.length > 0) {
@@ -4179,13 +4479,40 @@ function normalizeStoredManifestSubtasks(
     : [];
 }
 
+function normalizeStoredProblemChecker(
+  checker: StoredProblemManifest['checker'] | undefined,
+): ProblemCheckerInput {
+  if (!checker) {
+    return defaultProblemChecker();
+  }
+  if (checker.type === 'numeric') {
+    return {
+      type: 'numeric',
+      policy: 'loj-numeric-v1',
+      absEps: normalizeStoredCheckerEps(checker.absEps),
+      relEps: normalizeStoredCheckerEps(checker.relEps),
+    };
+  }
+  return defaultProblemChecker();
+}
+
+function normalizeStoredCheckerEps(value: unknown) {
+  return typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1
+    ? value
+    : 1e-6;
+}
+
 function buildStoredProblemManifest(
   problemNumber: number,
   strategy: JudgeStrategy,
   cases: StoredJudgeCase[],
   subtasks: UpsertProblemJudgeSubtaskInput[],
+  checker: ProblemCheckerInput,
 ): StoredProblemManifest {
-  return {
+  const manifest: StoredProblemManifest = {
     version: 2,
     strategy,
     cases: cases.map((testcase) => ({
@@ -4203,6 +4530,10 @@ function buildStoredProblemManifest(
       caseIndexes: [...subtask.caseIndexes],
     })),
   };
+  if (checker.type !== 'default') {
+    manifest.checker = checker;
+  }
+  return manifest;
 }
 
 async function buildProblemBundle(

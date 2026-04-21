@@ -60,7 +60,11 @@ import { isFastRunnerSupportedLanguageKey } from '../common/languages';
 import { MainPrismaService } from '../common/main-prisma.service';
 import { OrchestratorRedisService } from '../common/redis.service';
 import { StorageService } from '../common/storage.service';
-import type { ProblemManifest } from './judge.interface';
+import type {
+  ProblemManifest,
+  ProblemManifestChecker,
+  ProblemManifestExecutableChecker,
+} from './judge.interface';
 import {
   MAX_SIMILARITY_REVIEWS_PER_SUBMISSION,
   SUBMISSION_SIMILARITY_DETECTOR_VERSION,
@@ -1854,8 +1858,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     if (manifest.strategy !== 'STANDARD') {
       return `Fast runner only supports STANDARD problems. Submission ${submission.id} uses ${manifest.strategy}.`;
     }
-    if (manifest.checker) {
-      return 'Fast runner does not support custom checkers yet.';
+    const checkerError = getFastRunnerCheckerEligibilityError(manifest.checker);
+    if (checkerError) {
+      return checkerError;
     }
     if (!isFastRunnerSupportedLanguageKey(submission.languageKey)) {
       return `Fast runner does not support language ${submission.languageKey}.`;
@@ -2082,10 +2087,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         outputLimitKb: 65536,
         wallTimeMultiplier: 2,
       },
-      checker: {
-        type: 'default',
-        policy: orchestratorConfig.fastRunner.defaultCheckerPolicy,
-      },
+      checker: buildFastRunnerChecker(manifest.checker),
       cases,
     };
   }
@@ -3075,7 +3077,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     }
 
     const checker = manifest.checker;
-    if (!checker) {
+    if (!isExecutableManifestChecker(checker)) {
       throw new InternalServerErrorException(
         'Special judge manifest is missing checker configuration.',
       );
@@ -4353,6 +4355,54 @@ function mapFastRunnerStatusId(verdict: string): number {
     default:
       return 13;
   }
+}
+
+function getFastRunnerCheckerEligibilityError(
+  checker: ProblemManifestChecker | undefined,
+) {
+  if (!checker || checker.type === undefined || checker.type === 'default') {
+    if (checker && 'languageKey' in checker) {
+      return 'Fast runner does not support executable custom checkers.';
+    }
+    return null;
+  }
+  if (checker.type === 'numeric') {
+    return null;
+  }
+  return 'Fast runner only supports default and numeric checkers.';
+}
+
+function buildFastRunnerChecker(
+  checker: ProblemManifestChecker | undefined,
+): FastRunnerJobRequest['checker'] {
+  if (checker?.type === 'numeric') {
+    return {
+      type: 'numeric',
+      policy: 'loj-numeric-v1',
+      absEps: normalizeFastRunnerEps(checker.absEps),
+      relEps: normalizeFastRunnerEps(checker.relEps),
+    };
+  }
+
+  return {
+    type: 'default',
+    policy: 'loj-default-v1',
+  };
+}
+
+function isExecutableManifestChecker(
+  checker: ProblemManifestChecker | undefined,
+): checker is ProblemManifestExecutableChecker {
+  return !!checker && typeof checker === 'object' && 'languageKey' in checker;
+}
+
+function normalizeFastRunnerEps(value: unknown) {
+  return typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1
+    ? value
+    : 1e-6;
 }
 
 function sortDomjudgeRuns(runs: DomjudgeRun[]) {

@@ -279,6 +279,7 @@ async function handleUploadImage(file: File) {
           :upload-image="handleUploadImage"
           :allow-title-edit="isAdmin"
           :allow-number-edit="isAdmin"
+          :allow-track-edit="isAdmin"
           @submit="handleSubmit"
         />
       </div>

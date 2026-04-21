@@ -153,7 +153,7 @@ func (engine *Engine) ExecuteWithSandbox(ctx context.Context, request JobRequest
 
 	for _, testcase := range cases {
 		emit(onEvent, Event{Type: EventCaseStarted, CaseIndex: testcase.Index})
-		caseResult := engine.executeCase(ctx, sandbox, jobID, profile, buildDir, testcase, request.Limits)
+		caseResult := engine.executeCase(ctx, sandbox, jobID, profile, buildDir, testcase, request.Checker, request.Limits)
 		emit(onEvent, Event{Type: EventCaseFinished, CaseIndex: testcase.Index, Result: &caseResult})
 		response.Cases = append(response.Cases, caseResult)
 		if caseResult.RuntimeMs > response.RuntimeMs {
@@ -188,7 +188,7 @@ func emit(handler EventHandler, event Event) {
 	}
 }
 
-func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, jobID string, profile LanguageProfile, buildDir string, testcase CaseSpec, limits Limits) CaseResult {
+func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, jobID string, profile LanguageProfile, buildDir string, testcase CaseSpec, checker CheckerSpec, limits Limits) CaseResult {
 	inputPath, err := engine.assets.ensureCached(ctx, assetRef{
 		Key:           testcase.InputKey,
 		DownloadURL:   testcase.InputDownloadURL,
@@ -276,6 +276,8 @@ func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, 
 		Signal:     execResult.Signal,
 	}
 
+	outputCheck := CheckOutput(execResult.Stdout, string(expected), checker)
+
 	switch {
 	case execResult.CPUTimeExceeded || execResult.WallTimeExceeded:
 		caseResult.Verdict = "TIME_LIMIT_EXCEEDED"
@@ -289,12 +291,12 @@ func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, 
 	case execResult.ExitCode == nil || *execResult.ExitCode != 0:
 		caseResult.Verdict = "RUNTIME_ERROR"
 		caseResult.CheckerMessage = "Program exited abnormally."
-	case !CompareDefault(execResult.Stdout, string(expected)):
+	case !outputCheck.Accepted:
 		caseResult.Verdict = "WRONG_ANSWER"
-		caseResult.CheckerMessage = "Output differs."
+		caseResult.CheckerMessage = outputCheck.Message
 	default:
 		caseResult.Verdict = "ACCEPTED"
-		caseResult.CheckerMessage = "OK"
+		caseResult.CheckerMessage = outputCheck.Message
 	}
 	if caseResult.Verdict != "ACCEPTED" {
 		caseResult.StdoutPreview = truncateString(execResult.Stdout, 4096)

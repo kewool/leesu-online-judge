@@ -33,10 +33,17 @@ export type FastRunnerJobRequest = {
     outputLimitKb: number;
     wallTimeMultiplier: number;
   };
-  checker: {
-    type: 'default';
-    policy: string;
-  };
+  checker:
+    | {
+        type: 'default';
+        policy: 'loj-default-v1';
+      }
+    | {
+        type: 'numeric';
+        policy: 'loj-numeric-v1';
+        absEps: number;
+        relEps: number;
+      };
   cases: FastRunnerCase[];
 };
 

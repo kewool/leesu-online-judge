@@ -20,6 +20,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   Prisma,
+  ProblemTrack,
   ProblemVisibility,
   SubmissionKind,
   SubmissionVerdict,
@@ -226,6 +227,7 @@ export class UsersService {
 
     const canViewPrivate = canViewPrivateUserActivity(user.id, viewer);
     const submissionProblemWhere: Prisma.ProblemWhereInput = {
+      track: ProblemTrack.ALGORITHM,
       createdById: {
         not: user.id,
       },
@@ -284,6 +286,7 @@ export class UsersService {
           WHERE s."userId" = ${user.id}
             AND s."kind" = 'NORMAL'
             AND s."submittedAt" >= (CURRENT_DATE - INTERVAL '364 days')
+            AND p."track" = CAST(${ProblemTrack.ALGORITHM} AS "ProblemTrack")
             AND p."createdById" <> ${user.id}
             ${
               canViewPrivate
@@ -338,6 +341,7 @@ export class UsersService {
             AND s."verdict" = 'ACCEPTED'
             AND s."kind" = 'NORMAL'
             AND p."difficulty" IS NOT NULL
+            AND p."track" = CAST(${ProblemTrack.ALGORITHM} AS "ProblemTrack")
             AND p."createdById" <> s."userId"
             ${
               canViewPrivate
@@ -435,6 +439,7 @@ export class UsersService {
   ) {
     const submissionProblemWhere: Prisma.ProblemWhereInput = {
       deletedAt: null,
+      track: ProblemTrack.ALGORITHM,
       createdById: {
         not: userId,
       },
@@ -464,6 +469,7 @@ export class UsersService {
       verdict: SubmissionVerdict.ACCEPTED,
       problem: {
         deletedAt: null,
+        track: ProblemTrack.ALGORITHM,
         createdById: {
           not: userId,
         },
@@ -473,6 +479,7 @@ export class UsersService {
       ...totalSolvedWhere,
       problem: {
         deletedAt: null,
+        track: ProblemTrack.ALGORITHM,
         visibility: ProblemVisibility.PUBLIC,
         createdById: {
           not: userId,
