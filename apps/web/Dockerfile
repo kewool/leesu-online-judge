@@ -22,6 +22,13 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NUXT_TELEMETRY_DISABLED=1
 
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    fontconfig \
+    fonts-dejavu-core \
+    fonts-noto-cjk \
+  && rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder /app/apps/web/.output ./apps/web/.output
 
 EXPOSE 3000

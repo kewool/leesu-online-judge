@@ -129,14 +129,14 @@ async function resolveOgMeta(context: {
       return {
         title,
         description: stats.length
-          ? `${stats.join(' · ')}. ${baseDescription}`
+          ? `${stats.join(' / ')}. ${baseDescription}`
           : baseDescription,
         url: absoluteUrl(context.siteUrl, context.path),
         image: absoluteUrl(
           context.siteUrl,
-          `/og/problems/${problem.number}.png?${new URLSearchParams({
+          buildOgImagePath(`/og/problems/${problem.number}.png`, {
             tier: problem.problemTier ?? 'Unrated',
-          }).toString()}`,
+          }),
         ),
         type: 'article',
       }
@@ -157,7 +157,12 @@ async function resolveOgMeta(context: {
             : 'Read this post on Leesu Online Judge.',
         ),
         url: absoluteUrl(context.siteUrl, context.path),
-        image: absoluteUrl(context.siteUrl, '/og/default.png'),
+        image: absoluteUrl(
+          context.siteUrl,
+          buildOgImagePath(`/og/board/${post.id}.png`, {
+            author: post.author?.handle ?? post.author?.displayName,
+          }),
+        ),
         type: 'article',
       }
     }
@@ -179,7 +184,15 @@ async function resolveOgMeta(context: {
         title: `${workbook.title} | Leesu Online Judge`,
         description: cleanText(workbook.description, count),
         url: absoluteUrl(context.siteUrl, context.path),
-        image: absoluteUrl(context.siteUrl, '/og/default.png'),
+        image: absoluteUrl(
+          context.siteUrl,
+          buildOgImagePath(`/og/workbooks/${workbook.id}.png`, {
+            count:
+              typeof workbook.problemCount === 'number'
+                ? workbook.problemCount
+                : undefined,
+          }),
+        ),
         type: 'website',
       }
     }
@@ -197,13 +210,19 @@ async function resolveOgMeta(context: {
       const solvedCount = user.publicSolvedCount ?? user.solvedCount
       const summary =
         typeof solvedCount === 'number'
-          ? `${solvedCount} solved · ${user.submissionCount ?? 0} submissions`
+          ? `${solvedCount} solved / ${user.submissionCount ?? 0} submissions`
           : `@${user.handle} on Leesu Online Judge`
       return {
         title: `${user.displayName} (@${user.handle}) | Leesu Online Judge`,
         description: cleanText(user.bio, summary),
         url: absoluteUrl(context.siteUrl, context.path),
-        image: absoluteUrl(context.siteUrl, '/og/default.png'),
+        image: absoluteUrl(
+          context.siteUrl,
+          buildOgImagePath(`/og/profiles/${encodeURIComponent(user.handle)}.png`, {
+            solved: solvedCount,
+            submissions: user.submissionCount,
+          }),
+        ),
         type: 'profile',
       }
     }
@@ -214,35 +233,45 @@ async function resolveOgMeta(context: {
 
 function resolveStaticOgMeta(siteUrl: string, path: string): OgMeta {
   const defaults = createDefaultOgMeta(siteUrl, path)
-  const pageMeta: Record<string, Pick<OgMeta, 'title' | 'description'>> = {
+  const pageMeta: Record<
+    string,
+    Pick<OgMeta, 'title' | 'description'> & { imageSlug: string }
+  > = {
     '/': {
       title: 'Leesu Online Judge',
       description:
         'Solve algorithm problems, submit code, and track progress on Leesu Online Judge.',
+      imageSlug: 'home',
     },
     '/problems': {
       title: 'Problems | Leesu Online Judge',
       description: 'Browse algorithm problems and submit solutions.',
+      imageSlug: 'problems',
     },
     '/board': {
       title: 'Board | Leesu Online Judge',
       description: 'Read discussions, questions, and announcements.',
+      imageSlug: 'board',
     },
     '/workbooks': {
       title: 'Workbooks | Leesu Online Judge',
       description: 'Practice with curated problem workbooks.',
+      imageSlug: 'workbooks',
     },
     '/ranking': {
       title: 'Ranking | Leesu Online Judge',
       description: 'Check user rankings and progress.',
+      imageSlug: 'ranking',
     },
     '/categories': {
       title: 'Categories | Leesu Online Judge',
       description: 'Browse problems by category.',
+      imageSlug: 'categories',
     },
     '/duels': {
       title: '1vs1 | Leesu Online Judge',
       description: 'Match with another user and solve a problem in real time.',
+      imageSlug: 'duels',
     },
   }
 
@@ -253,7 +282,23 @@ function resolveStaticOgMeta(siteUrl: string, path: string): OgMeta {
     ...defaults,
     title: meta.title,
     description: truncateText(meta.description),
+    image: absoluteUrl(siteUrl, `/og/pages/${meta.imageSlug}.png`),
   }
+}
+
+function buildOgImagePath(
+  path: string,
+  params: Record<string, string | number | null | undefined>,
+) {
+  const query = new URLSearchParams()
+
+  for (const [key, value] of Object.entries(params)) {
+    if (value === null || value === undefined || value === '') continue
+    query.set(key, String(value))
+  }
+
+  const queryString = query.toString()
+  return queryString ? `${path}?${queryString}` : path
 }
 
 async function fetchApi<T>(

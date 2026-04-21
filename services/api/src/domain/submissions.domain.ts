@@ -144,6 +144,19 @@ type JudgeAttemptDebugRecord = Prisma.JudgeAttemptGetPayload<{
   };
 }>;
 
+const ADMIN_RECENT_VERDICT_FILTERS = new Set<SubmissionVerdict>([
+  SubmissionVerdict.ACCEPTED,
+  SubmissionVerdict.WRONG_ANSWER,
+  SubmissionVerdict.PARTIAL,
+  SubmissionVerdict.TIME_LIMIT_EXCEEDED,
+  SubmissionVerdict.MEMORY_LIMIT_EXCEEDED,
+  SubmissionVerdict.RUNTIME_ERROR,
+  SubmissionVerdict.COMPILATION_ERROR,
+  SubmissionVerdict.OUTPUT_LIMIT_EXCEEDED,
+  SubmissionVerdict.PRESENTATION_ERROR,
+  SubmissionVerdict.SYSTEM_ERROR,
+]);
+
 @Injectable()
 export class SubmissionsService {
   private readonly logger = new Logger(SubmissionsService.name);
@@ -594,6 +607,8 @@ export class SubmissionsService {
       50,
       Math.max(1, Number(query.recentPageSize ?? '20')),
     );
+    const recentKind = parseAdminRecentKindFilter(query.recentKind);
+    const recentVerdict = parseAdminRecentVerdictFilter(query.recentVerdict);
 
     const activeWhere: Prisma.SubmissionWhereInput = {
       status: {
@@ -605,6 +620,8 @@ export class SubmissionsService {
       status: {
         in: [SubmissionStatus.COMPLETED, SubmissionStatus.FAILED],
       },
+      kind: recentKind,
+      verdict: recentVerdict,
     };
 
     const [
@@ -726,6 +743,10 @@ export class SubmissionsService {
         page: recentPage,
         pageSize: recentPageSize,
         total: recentTotal,
+      },
+      recentFilters: {
+        kind: recentKind ?? 'ALL',
+        verdict: recentVerdict ?? 'ALL',
       },
     };
   }
@@ -1586,6 +1607,35 @@ export class SubmissionsController {
   ) {
     return this.submissionsService.rejudge(id, user);
   }
+}
+
+function parseAdminRecentKindFilter(value: string | undefined) {
+  const normalized = value?.trim().toUpperCase();
+  if (!normalized || normalized === 'ALL') {
+    return undefined;
+  }
+
+  if (
+    normalized === SubmissionKind.NORMAL ||
+    normalized === SubmissionKind.VERIFICATION
+  ) {
+    return normalized as SubmissionKind;
+  }
+
+  throw new BadRequestException('Recent submission kind filter is invalid.');
+}
+
+function parseAdminRecentVerdictFilter(value: string | undefined) {
+  const normalized = value?.trim().toUpperCase();
+  if (!normalized || normalized === 'ALL') {
+    return undefined;
+  }
+
+  if (ADMIN_RECENT_VERDICT_FILTERS.has(normalized as SubmissionVerdict)) {
+    return normalized as SubmissionVerdict;
+  }
+
+  throw new BadRequestException('Recent verdict filter is invalid.');
 }
 
 function serializeSubmission(

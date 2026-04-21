@@ -22,16 +22,52 @@ if (
 
 const recentPage = ref(1);
 const recentPageSize = 20;
+const recentKindFilter = ref("ALL");
+const recentVerdictFilter = ref("ALL");
+
+const recentKindOptions = computed(() => [
+  { value: "ALL", label: text("전체", "All") },
+  { value: "NORMAL", label: text("일반 제출", "Normal") },
+  { value: "VERIFICATION", label: text("검증 제출", "Verification") },
+]);
+
+const recentVerdictOptions = computed(() => [
+  { value: "ALL", label: text("전체 판정", "All verdicts") },
+  { value: "ACCEPTED", label: text("정답", "Accepted") },
+  { value: "WRONG_ANSWER", label: text("오답", "Wrong Answer") },
+  { value: "PARTIAL", label: text("부분 점수", "Partial") },
+  { value: "COMPILATION_ERROR", label: text("컴파일 에러", "Compilation Error") },
+  { value: "RUNTIME_ERROR", label: text("런타임 에러", "Runtime Error") },
+  { value: "TIME_LIMIT_EXCEEDED", label: text("시간 초과", "Time Limit") },
+  { value: "MEMORY_LIMIT_EXCEEDED", label: text("메모리 초과", "Memory Limit") },
+  { value: "OUTPUT_LIMIT_EXCEEDED", label: text("출력 초과", "Output Limit") },
+  { value: "PRESENTATION_ERROR", label: text("출력 형식", "Presentation Error") },
+  { value: "SYSTEM_ERROR", label: text("시스템 에러", "System Error") },
+]);
+
+function buildJudgingQueryString() {
+  const params = new URLSearchParams({
+    recentPage: String(recentPage.value),
+    recentPageSize: String(recentPageSize),
+  });
+
+  if (recentKindFilter.value !== "ALL") {
+    params.set("recentKind", recentKindFilter.value);
+  }
+
+  if (recentVerdictFilter.value !== "ALL") {
+    params.set("recentVerdict", recentVerdictFilter.value);
+  }
+
+  return params.toString();
+}
 
 const { data, refresh, status } = await useAsyncData(
   "admin-judging-overview",
   () =>
     useApi<any>(
-      `/admin/submissions/judging?recentPage=${recentPage.value}&recentPageSize=${recentPageSize}`,
+      `/admin/submissions/judging?${buildJudgingQueryString()}`,
     ),
-  {
-    watch: [recentPage],
-  },
 );
 
 const counts = computed(
@@ -132,8 +168,8 @@ async function submitAllRejudge() {
   if (
     !window.confirm(
       text(
-        "완료/실패 상태의 모든 제출을 다시 채점합니다. 계속할까요?",
-        "Rejudge every completed or failed submission. Continue?",
+        "완료/실패 상태의 일반 제출만 다시 채점합니다. 검증 제출은 제외됩니다. 계속할까요?",
+        "Rejudge every completed or failed normal submission. Verification submissions are excluded. Continue?",
       ),
     )
   ) {
@@ -147,7 +183,7 @@ async function submitAllRejudge() {
       method: "POST",
     });
     rejudgeMessage.value = formatRejudgeStartedMessage(
-      text("전체 제출", "all submissions"),
+      text("일반 제출 전체", "all normal submissions"),
       response,
     );
     await refresh();
@@ -273,12 +309,8 @@ function connectJudgingStream() {
   }
 
   stopJudgingStream();
-  const params = new URLSearchParams({
-    recentPage: String(recentPage.value),
-    recentPageSize: String(recentPageSize),
-  });
   stopJudgingEvents = connectSse(
-    `/admin/submissions/judging/events?${params.toString()}`,
+    `/admin/submissions/judging/events?${buildJudgingQueryString()}`,
     {
       "judge.snapshot": applyJudgingEvent,
     },
@@ -286,6 +318,16 @@ function connectJudgingStream() {
 }
 
 watch(recentPage, async () => {
+  await refresh();
+  connectJudgingStream();
+});
+
+watch([recentKindFilter, recentVerdictFilter], async () => {
+  if (recentPage.value !== 1) {
+    recentPage.value = 1;
+    return;
+  }
+
   await refresh();
   connectJudgingStream();
 });
@@ -392,8 +434,8 @@ onBeforeUnmount(() => {
           <div class="ui-card-description">
             {{
               text(
-                "완료/실패 상태의 모든 제출을 다시 채점합니다. 실행 전에 확인 알림이 한 번 표시됩니다.",
-                "Rejudge every completed or failed submission. A confirmation prompt is shown before starting.",
+                "완료/실패 상태의 일반 제출만 다시 채점합니다. 검증 제출은 제외됩니다.",
+                "Rejudge every completed or failed normal submission. Verification submissions are excluded.",
               )
             }}
           </div>
@@ -570,13 +612,57 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="space-y-4">
-          <div class="flex items-center justify-between gap-3">
-            <h2 class="text-xl font-semibold">
-              {{ text("최근 완료", "Recently finished") }}
-            </h2>
-            <span class="text-sm text-muted-foreground">
-              {{ text("검증 포함", "Includes verification") }}
-            </span>
+          <div
+            class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div>
+              <h2 class="text-xl font-semibold">
+                {{ text("최근 완료", "Recently finished") }}
+              </h2>
+              <p class="mt-1 text-sm text-muted-foreground">
+                {{
+                  text(
+                    "검증 여부와 판정으로 최근 완료 채점을 필터링합니다.",
+                    "Filter recently finished judging by kind and verdict.",
+                  )
+                }}
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <label class="sr-only" for="recent-kind-filter">
+                {{ text("제출 종류", "Submission kind") }}
+              </label>
+              <select
+                id="recent-kind-filter"
+                v-model="recentKindFilter"
+                class="ui-select w-full sm:w-36"
+              >
+                <option
+                  v-for="option in recentKindOptions"
+                  :key="option.value"
+                  :value="option.value"
+                >
+                  {{ option.label }}
+                </option>
+              </select>
+
+              <label class="sr-only" for="recent-verdict-filter">
+                {{ text("판정", "Verdict") }}
+              </label>
+              <select
+                id="recent-verdict-filter"
+                v-model="recentVerdictFilter"
+                class="ui-select w-full sm:w-44"
+              >
+                <option
+                  v-for="option in recentVerdictOptions"
+                  :key="option.value"
+                  :value="option.value"
+                >
+                  {{ option.label }}
+                </option>
+              </select>
+            </div>
           </div>
 
           <div class="space-y-3">

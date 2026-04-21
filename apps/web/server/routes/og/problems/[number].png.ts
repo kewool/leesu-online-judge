@@ -1,9 +1,9 @@
 import { defineEventHandler, getQuery, getRequestURL, setHeader } from 'h3'
 import { createProblemOgPng } from '../../../utils/og-image'
 
-const imageCache = new Map<string, Buffer>()
+const imageCache = new Map<string, Promise<Buffer>>()
 
-export default defineEventHandler((event) => {
+export default defineEventHandler(async (event) => {
   const number =
     getRequestURL(event).pathname.match(/\/og\/problems\/([^/]+)\.png$/)?.[1] ??
     ''
@@ -20,5 +20,5 @@ export default defineEventHandler((event) => {
 
   setHeader(event, 'content-type', 'image/png')
   setHeader(event, 'cache-control', 'public, max-age=300, s-maxage=300')
-  return image
+  return await image
 })

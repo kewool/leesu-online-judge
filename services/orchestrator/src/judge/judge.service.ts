@@ -5284,6 +5284,10 @@ function buildRejudgeSubmissionWhere(task: {
 
   return {
     ...terminalStatusFilter,
+    kind: SubmissionKind.NORMAL,
+    problem: {
+      deletedAt: null,
+    },
     ...(task.problemId ? { problemId: task.problemId } : {}),
     submittedAt: {
       lte: task.createdAt,

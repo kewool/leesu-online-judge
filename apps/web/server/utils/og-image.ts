@@ -1,557 +1,320 @@
-import { deflateSync } from 'node:zlib'
+import sharp from 'sharp'
 
 const width = 1200
 const height = 630
 
-type Color = [number, number, number]
+type ContentOgKind = 'post' | 'workbook' | 'profile' | 'page'
+
+type CardInput = {
+  accent: string
+  eyebrow: string
+  title: string
+  subtitle: string
+  meta: string
+  footer?: string | null
+  variant?: 'problem' | 'content'
+}
 
 export function createDefaultOgPng() {
-  const raw = createCanvas()
-
-  fillCircle(raw, 1104, 94, 150, [168, 85, 247])
-  fillCircle(raw, 90, 544, 126, [20, 184, 166])
-  drawBaseCard(raw)
-  drawBrandMark(raw, 130, 128, 116)
-
-  drawText(raw, 'LEESU', 286, 130, 16, [255, 255, 255])
-  drawText(raw, 'ONLINE JUDGE', 292, 238, 7, [196, 181, 253])
-  drawText(raw, 'ALGORITHM PROBLEMS', 136, 342, 6, [226, 232, 240])
-  drawText(raw, 'SUBMISSIONS / RANKINGS / CONTEST TOOLS', 138, 404, 4, [
-    148,
-    163,
-    184,
-  ])
-
-  drawPill(raw, 742, 360, 'C++17', [20, 184, 166], 3)
-  drawPill(raw, 866, 360, 'PYTHON', [59, 130, 246], 3)
-  drawPill(raw, 1010, 360, 'FAST', [245, 158, 11], 3)
-  fillRect(raw, 136, 482, 928, 2, [99, 102, 241])
-
-  return encodePng(raw)
+  return renderDefaultCard()
 }
 
 export function createProblemOgPng(input: {
   number: string
   tier?: string | null
 }) {
-  const raw = createCanvas()
-  const problemNumber = sanitizeLabel(input.number, 12) || '0'
-  const tier = sanitizeLabel(input.tier, 18) || 'Unrated'
-  const tierColor = getTierColor(tier)
+  const problemNumber = sanitizeText(input.number, 12) || '0'
+  const tier = sanitizeText(input.tier, 18) || 'Unrated'
 
-  fillCircle(raw, 1040, 104, 176, tierColor)
-  fillCircle(raw, 84, 546, 124, [20, 184, 166])
-  drawBaseCard(raw)
-  drawBrandMark(raw, 134, 124, 92)
+  return renderCard({
+    accent: getTierColor(tier),
+    eyebrow: 'PROBLEM',
+    title: `#${problemNumber}`,
+    subtitle: tier.toUpperCase(),
+    meta: 'Tiered problem',
+    footer: 'Leesu Online Judge',
+    variant: 'problem',
+  })
+}
 
-  drawText(raw, 'PROBLEM', 260, 128, 8, [196, 181, 253])
-  drawText(raw, `#${problemNumber}`, 260, 196, 12, [255, 255, 255])
+export function createContentOgPng(input: {
+  kind: ContentOgKind
+  label: string
+  headline: string
+  detail?: string | null
+  footer?: string | null
+}) {
+  return renderCard({
+    accent: getContentColor(input.kind),
+    eyebrow: sanitizeText(input.label, 24) || 'LEESU',
+    title: sanitizeText(input.headline, 34) || 'Online Judge',
+    subtitle: sanitizeText(input.detail, 54) || 'Leesu Online Judge',
+    meta: sanitizeText(input.footer, 32) || 'Share preview',
+    footer: 'Leesu Online Judge',
+  })
+}
 
-  const badgeWidth = Math.min(820, Math.max(330, textWidth(tier, 13) + 72))
-  fillRoundedRect(raw, 136, 324, badgeWidth, 128, 34, tierColor, 0.24)
-  fillRoundedRect(raw, 136, 324, badgeWidth, 128, 34, [255, 255, 255], 0.08)
-  drawText(raw, tier.toUpperCase(), 172, 342, 13, [255, 255, 255])
+async function renderCard(input: CardInput) {
+  const svg = createCardSvg(input)
+  return await sharp(Buffer.from(svg)).png().toBuffer()
+}
 
-  const footerLabel = 'TIERED PROBLEM'
-  drawText(raw, 'LEESU ONLINE JUDGE', 140, 498, 5, [148, 163, 184])
-  drawText(
-    raw,
-    footerLabel,
-    1102 - textWidth(footerLabel, 5),
-    498,
-    5,
-    [226, 232, 240],
+async function renderDefaultCard() {
+  return await sharp(Buffer.from(createDefaultSvg())).png().toBuffer()
+}
+
+function createDefaultSvg() {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="defaultBg" x1="0" y1="0" x2="${width}" y2="${height}" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#020617"/>
+      <stop offset="0.52" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#312e81"/>
+    </linearGradient>
+    <linearGradient id="defaultCard" x1="84" y1="72" x2="1116" y2="558" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#111827"/>
+      <stop offset="0.56" stop-color="#0b1020"/>
+      <stop offset="1" stop-color="#020617"/>
+    </linearGradient>
+    <linearGradient id="defaultAccent" x1="132" y1="439" x2="672" y2="439" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#14b8a6"/>
+    </linearGradient>
+    <linearGradient id="logo" x1="12" y1="12" x2="84" y2="84" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7c3aed"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <filter id="defaultShadow" x="0" y="0" width="${width}" height="${height}" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="26" stdDeviation="28" flood-color="#020617" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <rect width="${width}" height="${height}" fill="url(#defaultBg)"/>
+  <circle cx="1058" cy="94" r="260" fill="#7c3aed" opacity="0.24"/>
+  <circle cx="88" cy="560" r="230" fill="#14b8a6" opacity="0.18"/>
+  <path d="M438 72H874L694 558H258L438 72Z" fill="#1e1b4b" opacity="0.22"/>
+  <path d="M840 72H1116L936 558H660L840 72Z" fill="#0f766e" opacity="0.10"/>
+
+  <rect x="58" y="58" width="1084" height="514" rx="40" fill="#ffffff" opacity="0.08"/>
+  <rect x="82" y="82" width="1036" height="466" rx="32" fill="url(#defaultCard)" filter="url(#defaultShadow)"/>
+  <rect x="100" y="100" width="1000" height="430" rx="26" stroke="#ffffff" stroke-opacity="0.09" stroke-width="1"/>
+
+  ${renderLogo(132, 108, 86)}
+  <text x="238" y="154" fill="#f8fafc" font-family="${fontStack()}" font-size="48" font-weight="900" letter-spacing="1">LEESU</text>
+  <text x="241" y="187" fill="#c4b5fd" font-family="${fontStack()}" font-size="20" font-weight="800" letter-spacing="6">ONLINE JUDGE</text>
+
+  <text x="132" y="316" fill="#f8fafc" font-family="${fontStack()}" font-size="92" font-weight="900" letter-spacing="-4">Online Judge</text>
+  <text x="136" y="388" fill="#cbd5e1" font-family="${fontStack()}" font-size="30" font-weight="700">문제를 풀고, 제출하고, 랭킹을 확인하세요.</text>
+
+  <rect x="132" y="434" width="540" height="10" rx="5" fill="url(#defaultAccent)" opacity="0.95"/>
+  <text x="136" y="498" fill="#94a3b8" font-family="${fontStack()}" font-size="22" font-weight="800" letter-spacing="0.5">Problems · Submissions · Rankings</text>
+  <text x="136" y="528" fill="#64748b" font-family="${fontStack()}" font-size="17" font-weight="700" letter-spacing="0.7">Leesu Online Judge</text>
+
+  <g transform="translate(786 157)">
+    <rect x="0" y="0" width="282" height="316" rx="34" fill="#ffffff" opacity="0.07"/>
+    <rect x="18" y="18" width="246" height="280" rx="28" stroke="#ffffff" stroke-opacity="0.12"/>
+    <circle cx="141" cy="94" r="60" fill="#8b5cf6" opacity="0.18"/>
+    <circle cx="141" cy="94" r="40" stroke="#a78bfa" stroke-width="2" opacity="0.45"/>
+    <text x="141" y="109" text-anchor="middle" fill="#f8fafc" font-family="${fontStack()}" font-size="42" font-weight="900">AC</text>
+
+    <rect x="50" y="176" width="182" height="2" rx="1" fill="#ffffff" opacity="0.13"/>
+    <rect x="55" y="210" width="48" height="52" rx="16" fill="#14b8a6" opacity="0.72"/>
+    <rect x="117" y="188" width="48" height="74" rx="16" fill="#8b5cf6" opacity="0.78"/>
+    <rect x="179" y="222" width="48" height="40" rx="16" fill="#38bdf8" opacity="0.62"/>
+    <text x="141" y="286" text-anchor="middle" fill="#cbd5e1" font-family="${fontStack()}" font-size="20" font-weight="800">Accepted</text>
+  </g>
+</svg>`
+}
+
+function createCardSvg(input: CardInput) {
+  const accent = input.accent
+  const accentSoft = hexToRgba(accent, 0.2)
+  const accentStrong = hexToRgba(accent, 0.88)
+  const isProblem = input.variant === 'problem'
+  const titleFontSize = isProblem ? 104 : fitFontSize(input.title, 88, 58, 780)
+  const title = escapeSvg(truncateForWidth(input.title, titleFontSize, 780))
+  const subtitleFontSize = fitFontSize(input.subtitle, isProblem ? 46 : 42, 28, 620)
+  const subtitle = escapeSvg(
+    truncateForWidth(input.subtitle, subtitleFontSize, 620),
+  )
+  const eyebrow = escapeSvg(input.eyebrow.toUpperCase())
+  const meta = escapeSvg(truncateForWidth(input.meta, 25, 760))
+  const footer = escapeSvg(
+    truncateForWidth(input.footer || 'Leesu Online Judge', 18, 760),
   )
 
-  drawTierBars(raw, 848, 160, tierColor)
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="${width}" y2="${height}" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#020617"/>
+      <stop offset="0.48" stop-color="#111827"/>
+      <stop offset="1" stop-color="#312e81"/>
+    </linearGradient>
+    <linearGradient id="card" x1="92" y1="82" x2="1110" y2="548" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#020617"/>
+    </linearGradient>
+    <linearGradient id="logo" x1="12" y1="12" x2="84" y2="84" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7c3aed"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="136" y1="388" x2="670" y2="388" gradientUnits="userSpaceOnUse">
+      <stop stop-color="${accent}"/>
+      <stop offset="1" stop-color="${accent}" stop-opacity="0.32"/>
+    </linearGradient>
+    <filter id="softShadow" x="0" y="0" width="${width}" height="${height}" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#020617" flood-opacity="0.42"/>
+    </filter>
+  </defs>
 
-  return encodePng(raw)
+  <rect width="${width}" height="${height}" fill="url(#bg)"/>
+  <circle cx="1060" cy="88" r="250" fill="${accent}" opacity="0.22"/>
+  <circle cx="76" cy="560" r="220" fill="#14b8a6" opacity="0.20"/>
+  <path d="M944 110C1016 138 1068 196 1090 272" stroke="${accent}" stroke-width="18" stroke-linecap="round" opacity="0.28"/>
+  <path d="M1012 118C1060 152 1094 198 1110 256" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity="0.16"/>
+
+  <rect x="58" y="58" width="1084" height="514" rx="38" fill="#ffffff" opacity="0.09"/>
+  <rect x="82" y="82" width="1036" height="466" rx="30" fill="url(#card)" filter="url(#softShadow)"/>
+  <rect x="100" y="100" width="1000" height="430" rx="24" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
+
+  ${renderLogo(136, 126, 82)}
+
+  <text x="250" y="154" fill="#c4b5fd" font-family="${fontStack()}" font-size="28" font-weight="800" letter-spacing="7">${eyebrow}</text>
+  <text x="136" y="${isProblem ? 300 : 292}" fill="#f8fafc" font-family="${fontStack()}" font-size="${titleFontSize}" font-weight="900" letter-spacing="${isProblem ? -4 : -3}">${title}</text>
+
+  <rect x="136" y="344" width="700" height="96" rx="32" fill="url(#accent)" opacity="0.96"/>
+  <rect x="136" y="344" width="700" height="96" rx="32" stroke="#ffffff" stroke-opacity="0.14"/>
+  <text x="176" y="407" fill="#ffffff" font-family="${fontStack()}" font-size="${subtitleFontSize}" font-weight="900" letter-spacing="-1">${subtitle}</text>
+
+  <text x="140" y="492" fill="#94a3b8" font-family="${fontStack()}" font-size="25" font-weight="700" letter-spacing="1.4">${meta}</text>
+  <text x="140" y="524" fill="#64748b" font-family="${fontStack()}" font-size="18" font-weight="700" letter-spacing="0.8">${footer}</text>
+
+  <g opacity="0.92">
+    <rect x="862" y="322" width="30" height="96" rx="15" fill="${accentStrong}"/>
+    <rect x="910" y="282" width="30" height="136" rx="15" fill="${accentStrong}" opacity="0.82"/>
+    <rect x="958" y="236" width="30" height="182" rx="15" fill="${accentStrong}" opacity="0.72"/>
+    <rect x="1006" y="196" width="30" height="222" rx="15" fill="${accentStrong}" opacity="0.62"/>
+    <rect x="1054" y="154" width="30" height="264" rx="15" fill="${accentStrong}" opacity="0.52"/>
+  </g>
+  <circle cx="926" cy="172" r="72" fill="${accentSoft}"/>
+  <circle cx="926" cy="172" r="42" stroke="${accent}" stroke-opacity="0.38" stroke-width="2"/>
+</svg>`
 }
 
-function createCanvas() {
-  const channels = 3
-  const stride = width * channels + 1
-  const raw = Buffer.alloc(stride * height)
-
-  for (let y = 0; y < height; y += 1) {
-    const row = y * stride
-    raw[row] = 0
-
-    for (let x = 0; x < width; x += 1) {
-      const t = x / (width - 1)
-      const glowA = Math.max(0, 1 - distance(x, y, 980, 88) / 560)
-      const glowB = Math.max(0, 1 - distance(x, y, 170, 560) / 420)
-      const offset = row + 1 + x * channels
-      raw[offset] = clampColor(10 + 30 * t + 90 * glowA + 20 * glowB)
-      raw[offset + 1] = clampColor(16 + 14 * t + 22 * glowA + 54 * glowB)
-      raw[offset + 2] = clampColor(30 + 64 * t + 126 * glowA + 78 * glowB)
-    }
-  }
-
-  return raw
-}
-
-function drawBaseCard(raw: Buffer) {
-  fillRoundedRect(raw, 58, 58, 1084, 514, 36, [255, 255, 255], 0.1)
-  fillRoundedRect(raw, 82, 82, 1036, 466, 28, [5, 10, 24], 0.82)
-  fillRoundedRect(raw, 98, 98, 1004, 434, 22, [15, 23, 42], 0.64)
-}
-
-function drawBrandMark(raw: Buffer, x: number, y: number, size: number) {
+function renderLogo(x: number, y: number, size: number) {
   const scale = size / 96
-  fillRoundedGradientRect(
-    raw,
-    x + Math.round(10 * scale),
-    y + Math.round(10 * scale),
-    Math.round(76 * scale),
-    Math.round(76 * scale),
-    Math.round(24 * scale),
-    [124, 58, 237],
-    [168, 85, 247],
-  )
-  fillLeesuL(raw, x, y, scale, [255, 255, 255])
-  drawThickLine(
-    raw,
-    x + 54 * scale,
-    y + 28 * scale,
-    x + 67 * scale,
-    y + 38.5 * scale,
-    6 * scale,
-    [255, 255, 255],
-  )
-  drawThickLine(
-    raw,
-    x + 67 * scale,
-    y + 38.5 * scale,
-    x + 54 * scale,
-    y + 49 * scale,
-    6 * scale,
-    [255, 255, 255],
-  )
+
+  return `<g transform="translate(${x} ${y}) scale(${scale})">
+    <rect x="10" y="10" width="76" height="76" rx="24" fill="url(#logo)"/>
+    <path d="M31 28C31 24.6863 33.6863 22 37 22H43V58H63V64C63 67.3137 60.3137 70 57 70H37C33.6863 70 31 67.3137 31 64V28Z" fill="white"/>
+    <path d="M54 28L67 38.5L54 49" stroke="white" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>`
 }
 
-function drawTierBars(raw: Buffer, x: number, y: number, color: Color) {
-  for (let index = 0; index < 5; index += 1) {
-    const barHeight = 46 + index * 24
-    fillRoundedRect(
-      raw,
-      x + index * 44,
-      y + 190 - barHeight,
-      26,
-      barHeight,
-      13,
-      color,
-      0.2 + index * 0.08,
-    )
-  }
+function fontStack() {
+  return 'Noto Sans CJK KR, Noto Sans KR, DejaVu Sans, sans-serif'
 }
 
-function drawPill(
-  raw: Buffer,
-  x: number,
-  y: number,
-  label: string,
-  color: Color,
-  scale: number,
-) {
-  const pillWidth = textWidth(label, scale) + 40
-  fillRoundedRect(raw, x, y, pillWidth, 52, 26, color, 0.22)
-  drawText(raw, label, x + 20, y + 16, scale, [226, 232, 240])
-}
-
-function fillLeesuL(
-  raw: Buffer,
-  x: number,
-  y: number,
-  scale: number,
-  color: Color,
-) {
-  const minX = Math.floor(x + 30 * scale)
-  const maxX = Math.ceil(x + 64 * scale)
-  const minY = Math.floor(y + 21 * scale)
-  const maxY = Math.ceil(y + 71 * scale)
-
-  for (let py = minY; py <= maxY; py += 1) {
-    const logoY = (py + 0.5 - y) / scale
-    let left: number | null = null
-    let right: number | null = null
-
-    if (logoY >= 22 && logoY < 28) {
-      const dy = logoY - 28
-      left = 37 - Math.sqrt(Math.max(0, 36 - dy * dy))
-      right = 43
-    } else if (logoY >= 28 && logoY < 58) {
-      left = 31
-      right = 43
-    } else if (logoY >= 58 && logoY < 64) {
-      left = 31
-      right = 63
-    } else if (logoY >= 64 && logoY <= 70) {
-      const dy = logoY - 64
-      left = 37 - Math.sqrt(Math.max(0, 36 - dy * dy))
-      right = 57 + Math.sqrt(Math.max(0, 36 - dy * dy))
-    }
-
-    if (left === null || right === null) continue
-
-    for (let px = minX; px <= maxX; px += 1) {
-      const logoX = (px + 0.5 - x) / scale
-      if (logoX < left || logoX > right) continue
-      setPixel(raw, px, py, color)
-    }
-  }
-}
-
-function drawThickLine(
-  raw: Buffer,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  thickness: number,
-  color: Color,
-) {
-  const radius = thickness / 2
-  const minX = Math.floor(Math.min(x1, x2) - radius)
-  const maxX = Math.ceil(Math.max(x1, x2) + radius)
-  const minY = Math.floor(Math.min(y1, y2) - radius)
-  const maxY = Math.ceil(Math.max(y1, y2) + radius)
-  const dx = x2 - x1
-  const dy = y2 - y1
-  const lengthSquared = dx * dx + dy * dy
-
-  for (let py = minY; py <= maxY; py += 1) {
-    for (let px = minX; px <= maxX; px += 1) {
-      const t =
-        lengthSquared === 0
-          ? 0
-          : Math.max(
-              0,
-              Math.min(
-                1,
-                ((px + 0.5 - x1) * dx + (py + 0.5 - y1) * dy) /
-                  lengthSquared,
-              ),
-            )
-      const closestX = x1 + dx * t
-      const closestY = y1 + dy * t
-      const distanceX = px + 0.5 - closestX
-      const distanceY = py + 0.5 - closestY
-      if (distanceX * distanceX + distanceY * distanceY > radius * radius) {
-        continue
-      }
-      setPixel(raw, px, py, color)
-    }
-  }
-}
-
-function fillRect(
-  raw: Buffer,
-  x: number,
-  y: number,
-  rectWidth: number,
-  rectHeight: number,
-  color: Color,
-) {
-  const channels = 3
-  const stride = width * channels + 1
-  const maxY = Math.min(height, y + rectHeight)
-  const maxX = Math.min(width, x + rectWidth)
-
-  for (let py = Math.max(0, y); py < maxY; py += 1) {
-    const row = py * stride
-    for (let px = Math.max(0, x); px < maxX; px += 1) {
-      const offset = row + 1 + px * channels
-      raw[offset] = color[0]
-      raw[offset + 1] = color[1]
-      raw[offset + 2] = color[2]
-    }
-  }
-}
-
-function fillRoundedRect(
-  raw: Buffer,
-  x: number,
-  y: number,
-  rectWidth: number,
-  rectHeight: number,
-  radius: number,
-  color: Color,
-  alpha = 1,
-) {
-  const channels = 3
-  const stride = width * channels + 1
-  const maxY = Math.min(height, y + rectHeight)
-  const maxX = Math.min(width, x + rectWidth)
-
-  for (let py = Math.max(0, y); py < maxY; py += 1) {
-    const row = py * stride
-    for (let px = Math.max(0, x); px < maxX; px += 1) {
-      const dx = Math.max(
-        x + radius - px,
-        0,
-        px - (x + rectWidth - radius - 1),
-      )
-      const dy = Math.max(
-        y + radius - py,
-        0,
-        py - (y + rectHeight - radius - 1),
-      )
-      if (dx * dx + dy * dy > radius * radius) continue
-
-      blendPixel(raw, row + 1 + px * channels, color, alpha)
-    }
-  }
-}
-
-function fillRoundedGradientRect(
-  raw: Buffer,
-  x: number,
-  y: number,
-  rectWidth: number,
-  rectHeight: number,
-  radius: number,
-  from: Color,
-  to: Color,
-) {
-  const maxY = Math.min(height, y + rectHeight)
-  const maxX = Math.min(width, x + rectWidth)
-
-  for (let py = Math.max(0, y); py < maxY; py += 1) {
-    for (let px = Math.max(0, x); px < maxX; px += 1) {
-      const dx = Math.max(
-        x + radius - px,
-        0,
-        px - (x + rectWidth - radius - 1),
-      )
-      const dy = Math.max(
-        y + radius - py,
-        0,
-        py - (y + rectHeight - radius - 1),
-      )
-      if (dx * dx + dy * dy > radius * radius) continue
-
-      const t =
-        ((px - x) / Math.max(1, rectWidth) +
-          (py - y) / Math.max(1, rectHeight)) /
-        2
-      setPixel(raw, px, py, [
-        clampColor(from[0] * (1 - t) + to[0] * t),
-        clampColor(from[1] * (1 - t) + to[1] * t),
-        clampColor(from[2] * (1 - t) + to[2] * t),
-      ])
-    }
-  }
-}
-
-function fillCircle(
-  raw: Buffer,
-  cx: number,
-  cy: number,
-  radius: number,
-  color: Color,
-) {
-  const channels = 3
-  const stride = width * channels + 1
-  const maxY = Math.min(height, cy + radius)
-  const maxX = Math.min(width, cx + radius)
-  const radiusSquared = radius * radius
-
-  for (let y = Math.max(0, cy - radius); y < maxY; y += 1) {
-    const row = y * stride
-    for (let x = Math.max(0, cx - radius); x < maxX; x += 1) {
-      const dx = x - cx
-      const dy = y - cy
-      const distanceSquared = dx * dx + dy * dy
-      if (distanceSquared > radiusSquared) continue
-
-      const alpha = Math.max(0, 1 - distanceSquared / radiusSquared) * 0.38
-      blendPixel(raw, row + 1 + x * channels, color, alpha)
-    }
-  }
-}
-
-function setPixel(raw: Buffer, x: number, y: number, color: Color) {
-  if (x < 0 || x >= width || y < 0 || y >= height) return
-
-  const channels = 3
-  const stride = width * channels + 1
-  const offset = y * stride + 1 + x * channels
-  raw[offset] = color[0]
-  raw[offset + 1] = color[1]
-  raw[offset + 2] = color[2]
-}
-
-function drawText(
-  raw: Buffer,
-  text: string,
-  x: number,
-  y: number,
-  scale: number,
-  color: Color,
-) {
-  let cursorX = x
-
-  for (const char of text.toUpperCase()) {
-    if (char === ' ') {
-      cursorX += scale * 4
-      continue
-    }
-
-    const glyph = font[char] ?? font['?']
-    for (let row = 0; row < glyph.length; row += 1) {
-      for (let column = 0; column < glyph[row].length; column += 1) {
-        if (glyph[row][column] !== '1') continue
-        fillRect(
-          raw,
-          cursorX + column * scale,
-          y + row * scale,
-          scale,
-          scale,
-          color,
-        )
-      }
-    }
-
-    cursorX += (glyph[0].length + 1) * scale
-  }
-}
-
-function textWidth(text: string, scale: number) {
-  let width = 0
-  for (const char of text.toUpperCase()) {
-    if (char === ' ') {
-      width += scale * 4
-      continue
-    }
-    const glyph = font[char] ?? font['?']
-    width += (glyph[0].length + 1) * scale
-  }
-  return width
-}
-
-function sanitizeLabel(value: unknown, maxLength: number) {
+function sanitizeText(value: unknown, maxLength: number) {
   return String(value ?? '')
-    .replace(/[^a-zA-Z0-9#+./ _-]/g, '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, maxLength)
 }
 
-function getTierColor(tier: string): Color {
+function fitFontSize(
+  value: string,
+  maxFontSize: number,
+  minFontSize: number,
+  maxWidth: number,
+) {
+  for (let fontSize = maxFontSize; fontSize >= minFontSize; fontSize -= 2) {
+    if (estimateTextWidth(value, fontSize) <= maxWidth) {
+      return fontSize
+    }
+  }
+
+  return minFontSize
+}
+
+function truncateForWidth(value: string, fontSize: number, maxWidth: number) {
+  if (estimateTextWidth(value, fontSize) <= maxWidth) {
+    return value
+  }
+
+  let output = ''
+  for (const char of value) {
+    const next = `${output}${char}...`
+    if (estimateTextWidth(next, fontSize) > maxWidth) {
+      break
+    }
+    output += char
+  }
+
+  return `${output.trimEnd()}...`
+}
+
+function estimateTextWidth(value: string, fontSize: number) {
+  let total = 0
+
+  for (const char of value) {
+    const codePoint = char.codePointAt(0) ?? 0
+    if (char === ' ') total += fontSize * 0.34
+    else if (codePoint > 0x2e80) total += fontSize * 0.92
+    else if (/[ilI1]/.test(char)) total += fontSize * 0.34
+    else if (/[mwMW]/.test(char)) total += fontSize * 0.82
+    else total += fontSize * 0.58
+  }
+
+  return total
+}
+
+function escapeSvg(value: string) {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+function getTierColor(tier: string) {
   const family = tier.trim().split(' ')[0]
-  const colors: Record<string, Color> = {
-    Bronze: [180, 83, 9],
-    Silver: [148, 163, 184],
-    Gold: [234, 179, 8],
-    Platinum: [20, 184, 166],
-    Diamond: [14, 165, 233],
-    Mithril: [37, 99, 235],
-    Astra: [99, 102, 241],
-    Paragon: [217, 70, 239],
-    Zenith: [244, 63, 94],
-    Unrated: [100, 116, 139],
+  const colors: Record<string, string> = {
+    Bronze: '#b45309',
+    Silver: '#94a3b8',
+    Gold: '#eab308',
+    Platinum: '#14b8a6',
+    Diamond: '#0ea5e9',
+    Mithril: '#2563eb',
+    Astra: '#6366f1',
+    Paragon: '#d946ef',
+    Zenith: '#f43f5e',
+    Unrated: '#64748b',
   }
 
   return colors[family] ?? colors.Unrated
 }
 
-function blendPixel(raw: Buffer, offset: number, color: Color, alpha: number) {
-  raw[offset] = clampColor(raw[offset] * (1 - alpha) + color[0] * alpha)
-  raw[offset + 1] = clampColor(raw[offset + 1] * (1 - alpha) + color[1] * alpha)
-  raw[offset + 2] = clampColor(raw[offset + 2] * (1 - alpha) + color[2] * alpha)
-}
-
-function clampColor(value: number) {
-  return Math.max(0, Math.min(255, Math.round(value)))
-}
-
-function distance(x: number, y: number, cx: number, cy: number) {
-  return Math.hypot(x - cx, y - cy)
-}
-
-function encodePng(raw: Buffer) {
-  const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(width, 0)
-  ihdr.writeUInt32BE(height, 4)
-  ihdr[8] = 8
-  ihdr[9] = 2
-  ihdr[10] = 0
-  ihdr[11] = 0
-  ihdr[12] = 0
-
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    createChunk('IHDR', ihdr),
-    createChunk('IDAT', deflateSync(raw, { level: 9 })),
-    createChunk('IEND', Buffer.alloc(0)),
-  ])
-}
-
-function createChunk(type: string, data: Buffer) {
-  const typeBuffer = Buffer.from(type, 'ascii')
-  const length = Buffer.alloc(4)
-  length.writeUInt32BE(data.length, 0)
-
-  const crc = Buffer.alloc(4)
-  crc.writeUInt32BE(crc32(Buffer.concat([typeBuffer, data])), 0)
-
-  return Buffer.concat([length, typeBuffer, data, crc])
-}
-
-function crc32(buffer: Buffer) {
-  let crc = 0xffffffff
-  for (const byte of buffer) {
-    crc ^= byte
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1))
-    }
+function getContentColor(kind: ContentOgKind) {
+  const colors: Record<ContentOgKind, string> = {
+    post: '#3b82f6',
+    workbook: '#14b8a6',
+    profile: '#d946ef',
+    page: '#6366f1',
   }
-  return (crc ^ 0xffffffff) >>> 0
+
+  return colors[kind]
 }
 
-const font: Record<string, string[]> = {
-  A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
-  B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'],
-  C: ['01111', '10000', '10000', '10000', '10000', '10000', '01111'],
-  D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
-  E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
-  F: ['11111', '10000', '10000', '11110', '10000', '10000', '10000'],
-  G: ['01111', '10000', '10000', '10111', '10001', '10001', '01111'],
-  H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
-  I: ['11111', '00100', '00100', '00100', '00100', '00100', '11111'],
-  J: ['00111', '00010', '00010', '00010', '10010', '10010', '01100'],
-  K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001'],
-  L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
-  M: ['10001', '11011', '10101', '10101', '10001', '10001', '10001'],
-  N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
-  O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
-  P: ['11110', '10001', '10001', '11110', '10000', '10000', '10000'],
-  Q: ['01110', '10001', '10001', '10001', '10101', '10010', '01101'],
-  R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
-  S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
-  T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
-  U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
-  V: ['10001', '10001', '10001', '10001', '10001', '01010', '00100'],
-  W: ['10001', '10001', '10001', '10101', '10101', '10101', '01010'],
-  X: ['10001', '10001', '01010', '00100', '01010', '10001', '10001'],
-  Y: ['10001', '10001', '01010', '00100', '00100', '00100', '00100'],
-  Z: ['11111', '00001', '00010', '00100', '01000', '10000', '11111'],
-  '0': ['01110', '10001', '10011', '10101', '11001', '10001', '01110'],
-  '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
-  '2': ['01110', '10001', '00001', '00010', '00100', '01000', '11111'],
-  '3': ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
-  '4': ['00010', '00110', '01010', '10010', '11111', '00010', '00010'],
-  '5': ['11111', '10000', '10000', '11110', '00001', '00001', '11110'],
-  '6': ['01110', '10000', '10000', '11110', '10001', '10001', '01110'],
-  '7': ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
-  '8': ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
-  '9': ['01110', '10001', '10001', '01111', '00001', '00001', '01110'],
-  '#': ['01010', '01010', '11111', '01010', '11111', '01010', '01010'],
-  '+': ['00000', '00100', '00100', '11111', '00100', '00100', '00000'],
-  '/': ['00001', '00001', '00010', '00100', '01000', '10000', '10000'],
-  '.': ['00000', '00000', '00000', '00000', '00000', '01100', '01100'],
-  '-': ['00000', '00000', '00000', '11111', '00000', '00000', '00000'],
-  '_': ['00000', '00000', '00000', '00000', '00000', '00000', '11111'],
-  '?': ['01110', '10001', '00001', '00010', '00100', '00000', '00100'],
+function hexToRgba(hex: string, alpha: number) {
+  const normalized = hex.replace('#', '')
+  const red = Number.parseInt(normalized.slice(0, 2), 16)
+  const green = Number.parseInt(normalized.slice(2, 4), 16)
+  const blue = Number.parseInt(normalized.slice(4, 6), 16)
+
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`
 }
