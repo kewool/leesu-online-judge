@@ -321,11 +321,24 @@ function assertEcrImageTagExists(region, service, tag) {
   }
 }
 
-function buildAndPushImage(region, accountId, service, tag) {
+function assertEcrImageTagDoesNotExist(region, service, tag) {
+  const repository = SERVICE_CONFIG[service].repository
+  if (ecrImageTagExists(region, repository, tag)) {
+    throw new Error(
+      `ECR image tag already exists for ${service}: ${repository}:${tag}. ` +
+        'Use a new tag, pass --skip-build to deploy the existing image, or pass --allow-image-tag-overwrite intentionally.',
+    )
+  }
+}
+
+function buildAndPushImage(region, accountId, service, tag, options = {}) {
   const config = SERVICE_CONFIG[service]
   const image = `${accountId}.dkr.ecr.${region}.amazonaws.com/${config.repository}:${tag}`
 
   ensureEcrRepository(region, config.repository)
+  if (!options.allowImageTagOverwrite) {
+    assertEcrImageTagDoesNotExist(region, service, tag)
+  }
 
   if (config.domjudgeImage) {
     const buildNamespace = `${accountId}.dkr.ecr.${region}.amazonaws.com/loj/domjudge-build`
@@ -1369,6 +1382,7 @@ Options:
   --fastrunner-cpu-affinity CPU affinity list passed to fastrunner (default: 0,1,2,3)
   --retire-domjudge     Scale domjudge-server and domjudge-judgehost to 0 before fastrunner rollout
   --skip-build          Skip docker build/push
+  --allow-image-tag-overwrite Allow docker push to overwrite an existing ECR tag
   --skip-migrate        Skip ECS migration task
   --allow-contract      Allow unapplied contract migrations after safety check
   --no-wait             Do not wait for services to become stable
@@ -1383,6 +1397,7 @@ const judgeCluster = readArg('--judge-cluster', DEFAULT_JUDGE_CLUSTER)
 const tag = readArg('--tag', process.env.IMAGE_TAG ?? defaultTag())
 const services = parseServices(readArg('--services', process.env.ECS_DEPLOY_SERVICES))
 const shouldBuild = !hasFlag('--skip-build')
+const allowImageTagOverwrite = hasFlag('--allow-image-tag-overwrite')
 const shouldMigrate = !hasFlag('--skip-migrate')
 const shouldWait = !hasFlag('--no-wait')
 const explicitSubnets = parseList(readArg('--subnets', process.env.ECS_MIGRATE_SUBNETS))
@@ -1414,7 +1429,7 @@ if (shouldBuild) {
 
 for (const service of services) {
   images[service] = shouldBuild
-    ? buildAndPushImage(region, accountId, service, tag)
+    ? buildAndPushImage(region, accountId, service, tag, { allowImageTagOverwrite })
     : `${accountId}.dkr.ecr.${region}.amazonaws.com/${SERVICE_CONFIG[service].repository}:${tag}`
   if (!shouldBuild) {
     assertEcrImageTagExists(region, service, tag)

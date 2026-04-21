@@ -4,7 +4,10 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,8 +23,19 @@ import (
 	"github.com/ohxorud-dev/puri/infra/loj-fastrunner/internal/config"
 )
 
+const secureExecUsageTrailerMark = "@@LOJ_SECURE_EXEC_USAGE_V1"
+const secureExecUsageTokenEnv = "LOJ_SECURE_EXEC_USAGE_TOKEN"
+
 type linuxExecutor struct {
 	cfg config.Config
+}
+
+type secureExecUsage struct {
+	Valid           bool
+	RuntimeMs       int64
+	CPUTimeExceeded bool
+	MaxRSSKb        int64
+	UserStderrSize  int64
 }
 
 func newPlatformExecutor(cfg config.Config) Executor {
@@ -48,13 +62,9 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 		return ExecResult{}, fmt.Errorf("prepare sandbox tmpdir: %w", err)
 	}
 
-	command := wrapWithSecureExec(spec)
+	command := wrapWithSecureExec(spec, executor.cfg.TargetUsageEnabled)
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
-	// loj-secure-exec receives the real sandbox work dir via --work-dir and
-	// performs the chdir after setting up its mount namespace. Starting the
-	// wrapper from "/" avoids conflating wrapper exec failures with pre-exec
-	// chdir failures on host bind mounts.
-	cmd.Dir = "/"
+	cmd.Dir = spec.Dir
 	cmd.Env = []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 		"HOME=" + spec.Dir,
@@ -66,6 +76,16 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	}
 	if !spec.SeccompEnabled {
 		cmd.Env = append(cmd.Env, "LOJ_SECURE_EXEC_SECCOMP=0")
+	}
+	usageToken := ""
+	if executor.cfg.TargetUsageEnabled {
+		token, err := newSecureExecUsageToken()
+		if err != nil {
+			return ExecResult{}, err
+		}
+		usageToken = token
+		cmd.Env = append(cmd.Env, "LOJ_SECURE_EXEC_USAGE_TRAILER=1")
+		cmd.Env = append(cmd.Env, secureExecUsageTokenEnv+"="+usageToken)
 	}
 
 	if spec.StdinPath != "" {
@@ -136,12 +156,24 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	cpuTicker := time.NewTicker(5 * time.Millisecond)
 	defer cpuTicker.Stop()
 
-	waitErr := waitWithLimits(ctx, waitDone, wallTimer.C, cpuTicker.C, cg, spec.CPUTimeLimitMs, spec.MemoryLimitKb, kill, &result)
+	cpuLimitForKillMs := spec.CPUTimeLimitMs
+	if executor.cfg.TargetUsageEnabled {
+		cpuLimitForKillMs = cgroupEnforcementCPUTimeLimitMs(spec.CPUTimeLimitMs)
+	}
+	waitErr := waitWithLimits(ctx, waitDone, wallTimer.C, cpuTicker.C, cg, cpuLimitForKillMs, spec.MemoryLimitKb, kill, &result)
+	usage := secureExecUsage{}
+	if usageToken != "" {
+		usage, _ = parseSecureExecUsageTrailer(stderrFile, usageToken)
+	}
 	stdout, err := readLimitedFile(stdoutFile, stdoutLimit)
 	if err != nil {
 		return result, err
 	}
-	stderr, err := readLimitedFile(stderrFile, stderrLimit)
+	stderrLogicalSize := int64(-1)
+	if usage.Valid {
+		stderrLogicalSize = usage.UserStderrSize
+	}
+	stderr, err := readLimitedFileWithLogicalSize(stderrFile, stderrLimit, stderrLogicalSize)
 	if err != nil {
 		return result, err
 	}
@@ -160,15 +192,21 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	if cpuRuntimeMs, err := cg.CPURuntimeMs(); err == nil {
 		result.RuntimeMs = cpuRuntimeMs
 	}
-	if memoryKb, err := cg.MemoryPeakKb(); err == nil && memoryKb > result.MemoryKb {
-		result.MemoryKb = memoryKb
+	if usage.Valid {
+		result.RuntimeMs = usage.RuntimeMs
+		result.CPUTimeExceeded = usage.CPUTimeExceeded || (spec.CPUTimeLimitMs > 0 && usage.RuntimeMs > spec.CPUTimeLimitMs)
+	}
+	enforcementMemoryKb := result.MemoryKb
+	if memoryKb, err := cg.MemoryPeakKb(); err == nil && memoryKb > enforcementMemoryKb {
+		enforcementMemoryKb = memoryKb
 	}
 	if exceeded, err := cg.MemoryExceeded(); err == nil && exceeded {
 		result.MemoryExceeded = true
 	}
-	if spec.MemoryLimitKb > 0 && result.MemoryKb > int64(spec.MemoryLimitKb) {
+	if spec.MemoryLimitKb > 0 && enforcementMemoryKb > int64(spec.MemoryLimitKb) {
 		result.MemoryExceeded = true
 	}
+	result.MemoryKb = enforcementMemoryKb
 
 	if result.Canceled {
 		return result, context.Canceled
@@ -184,7 +222,7 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	return result, nil
 }
 
-func wrapWithSecureExec(spec ExecSpec) []string {
+func wrapWithSecureExec(spec ExecSpec, targetUsageEnabled bool) []string {
 	fileSizeLimitBytes := int64(spec.OutputLimitKb) * 1024
 	if fileSizeLimitBytes < 1024*1024 {
 		fileSizeLimitBytes = 1024 * 1024
@@ -205,8 +243,11 @@ func wrapWithSecureExec(spec ExecSpec) []string {
 		"--rlimit-fsize=" + strconv.FormatInt(fileSizeLimitBytes, 10),
 		"--rlimit-nofile=1024",
 		"--rlimit-cpu=" + strconv.FormatInt(cpuLimitSeconds, 10),
-		"--",
 	}
+	if targetUsageEnabled && spec.CPUTimeLimitMs > 0 {
+		args = append(args, "--cpu-time-limit-ms="+strconv.FormatInt(spec.CPUTimeLimitMs, 10))
+	}
+	args = append(args, "--")
 	return append(args, spec.Command...)
 }
 
@@ -218,6 +259,28 @@ func seccompPolicy(spec ExecSpec) string {
 		return "runtime"
 	}
 	return "none"
+}
+
+func cgroupEnforcementCPUTimeLimitMs(limitMs int64) int64 {
+	if limitMs <= 0 {
+		return limitMs
+	}
+	slackMs := limitMs / 10
+	if slackMs < 50 {
+		slackMs = 50
+	}
+	if slackMs > 500 {
+		slackMs = 500
+	}
+	return limitMs + slackMs
+}
+
+func newSecureExecUsageToken() (string, error) {
+	var token [16]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return "", fmt.Errorf("generate secure-exec usage token: %w", err)
+	}
+	return hex.EncodeToString(token[:]), nil
 }
 
 func formatStatForError(info os.FileInfo, err error) string {
@@ -275,6 +338,10 @@ type outputCapture struct {
 }
 
 func readLimitedFile(file *os.File, limit int64) (outputCapture, error) {
+	return readLimitedFileWithLogicalSize(file, limit, -1)
+}
+
+func readLimitedFileWithLogicalSize(file *os.File, limit int64, logicalSize int64) (outputCapture, error) {
 	if limit < 0 {
 		limit = 0
 	}
@@ -283,17 +350,131 @@ func readLimitedFile(file *os.File, limit int64) (outputCapture, error) {
 	if err != nil {
 		return outputCapture{}, err
 	}
-	exceeded := info.Size() > limit
+	size := info.Size()
+	if logicalSize >= 0 && logicalSize < size {
+		size = logicalSize
+	}
+	exceeded := size > limit
 
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return outputCapture{}, err
 	}
 
-	content, err := io.ReadAll(io.LimitReader(file, limit))
+	readLimit := limit
+	if size < readLimit {
+		readLimit = size
+	}
+	content, err := io.ReadAll(io.LimitReader(file, readLimit))
 	if err != nil {
 		return outputCapture{}, err
 	}
 	return outputCapture{Value: string(content), Exceeded: exceeded}, nil
+}
+
+func parseSecureExecUsageTrailer(file *os.File, expectedToken string) (secureExecUsage, error) {
+	if expectedToken == "" {
+		return secureExecUsage{}, nil
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return secureExecUsage{}, err
+	}
+	size := info.Size()
+	if size == 0 {
+		return secureExecUsage{}, nil
+	}
+
+	tailSize := int64(4096)
+	if size < tailSize {
+		tailSize = size
+	}
+	tail := make([]byte, tailSize)
+	startOffset := size - tailSize
+	if _, err := file.ReadAt(tail, startOffset); err != nil && !errors.Is(err, io.EOF) {
+		return secureExecUsage{}, err
+	}
+
+	markerIndex := bytes.LastIndex(tail, []byte(secureExecUsageTrailerMark))
+	if markerIndex < 0 {
+		return secureExecUsage{}, nil
+	}
+
+	afterMarker := tail[markerIndex:]
+	lineEnd := bytes.IndexByte(afterMarker, '\n')
+	if lineEnd < 0 {
+		return secureExecUsage{}, nil
+	}
+	for _, b := range afterMarker[lineEnd+1:] {
+		if b != '\n' && b != '\r' && b != ' ' && b != '\t' {
+			return secureExecUsage{}, nil
+		}
+	}
+
+	line := string(afterMarker[:lineEnd])
+	usage, err := parseSecureExecUsageLine(line, expectedToken)
+	if err != nil {
+		return secureExecUsage{}, err
+	}
+	if !usage.Valid {
+		return secureExecUsage{}, nil
+	}
+
+	trailerStart := startOffset + int64(markerIndex)
+	if trailerStart > 0 {
+		var previous [1]byte
+		if _, err := file.ReadAt(previous[:], trailerStart-1); err == nil && previous[0] == '\n' {
+			trailerStart--
+		}
+	}
+	usage.UserStderrSize = trailerStart
+	return usage, nil
+}
+
+func parseSecureExecUsageLine(line string, expectedToken string) (secureExecUsage, error) {
+	fields := strings.Fields(line)
+	if len(fields) == 0 || fields[0] != secureExecUsageTrailerMark {
+		return secureExecUsage{}, fmt.Errorf("invalid secure-exec usage trailer")
+	}
+
+	usage := secureExecUsage{}
+	runtimeSeen := false
+	tokenSeen := false
+	for _, field := range fields[1:] {
+		key, value, ok := strings.Cut(field, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "token":
+			if value != expectedToken {
+				return secureExecUsage{}, nil
+			}
+			tokenSeen = true
+		case "runtime_usec":
+			runtimeUsec, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return secureExecUsage{}, err
+			}
+			usage.RuntimeMs = runtimeUsec / 1000
+			runtimeSeen = true
+		case "maxrss_kb":
+			maxRSSKb, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return secureExecUsage{}, err
+			}
+			usage.MaxRSSKb = maxRSSKb
+		case "cpu_exceeded":
+			usage.CPUTimeExceeded = value == "1" || strings.EqualFold(value, "true")
+		}
+	}
+	if !runtimeSeen {
+		return secureExecUsage{}, fmt.Errorf("secure-exec usage trailer missing runtime_usec")
+	}
+	if !tokenSeen {
+		return secureExecUsage{}, nil
+	}
+	usage.Valid = true
+	return usage, nil
 }
 
 func fillExitStatus(result *ExecResult, state *os.ProcessState) {

@@ -34,6 +34,7 @@ type Config struct {
 	NetworkDisabled      bool   `json:"networkDisabled"`
 	RequireCgroupV2      bool   `json:"requireCgroupV2"`
 	RequireTmpfsWorkdir  bool   `json:"requireTmpfsWorkdir"`
+	TargetUsageEnabled   bool   `json:"targetUsageEnabled"`
 	CPUAffinity          []int  `json:"cpuAffinity"`
 }
 
@@ -60,6 +61,7 @@ func Load() (Config, error) {
 		NetworkDisabled:      envBool("FAST_RUNNER_NETWORK_DISABLED", true),
 		RequireCgroupV2:      envBool("FAST_RUNNER_REQUIRE_CGROUP_V2", true),
 		RequireTmpfsWorkdir:  envBool("FAST_RUNNER_REQUIRE_TMPFS_WORKDIR", true),
+		TargetUsageEnabled:   envBool("FAST_RUNNER_TARGET_USAGE_ENABLED", true),
 	}
 
 	cpuAffinity, err := envCPUList("FAST_RUNNER_CPU_AFFINITY")

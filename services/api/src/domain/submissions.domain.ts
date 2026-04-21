@@ -1704,7 +1704,9 @@ function serializeSubmission(
       submission.memoryKb,
       submission.verdict,
     ),
-    compilerOutput: submission.compilerOutput,
+    compilerOutput: canViewCompilerOutput(submission, currentUser)
+      ? submission.compilerOutput
+      : null,
     stdoutPreview: null,
     stderrPreview: null,
     submittedAt: submission.submittedAt,
@@ -1956,6 +1958,27 @@ function canViewSubmission(
   }
 
   return currentUser.sub === submission.userId;
+}
+
+function canViewCompilerOutput(
+  submission: {
+    userId: string;
+    verdict: SubmissionVerdict;
+  },
+  currentUser?: AuthenticatedUser,
+) {
+  if (!currentUser) {
+    return false;
+  }
+
+  if (isStaffUser(currentUser)) {
+    return true;
+  }
+
+  return (
+    currentUser.sub === submission.userId &&
+    submission.verdict === SubmissionVerdict.COMPILATION_ERROR
+  );
 }
 
 function parseOptionalProblemNumber(value: string | undefined) {

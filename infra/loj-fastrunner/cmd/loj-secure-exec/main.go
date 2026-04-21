@@ -15,6 +15,11 @@ import (
 )
 
 const (
+	usageStartFDEnv  = "LOJ_SECURE_EXEC_USAGE_START_FD"
+	usageTokenEnv    = "LOJ_SECURE_EXEC_USAGE_TOKEN"
+	usageTrailerEnv  = "LOJ_SECURE_EXEC_USAGE_TRAILER"
+	usageTrailerMark = "@@LOJ_SECURE_EXEC_USAGE_V1"
+
 	prSetNoNewPrivs = 38
 	prSetDumpable   = 4
 	prSetSeccomp    = 22
@@ -283,8 +288,16 @@ type options struct {
 	rlimitFsize  uint64
 	rlimitNofile uint64
 	rlimitCPU    uint64
+	cpuLimitMs   uint64
 	child        bool
 	command      []string
+}
+
+type cpuUsage struct {
+	userUsec    int64
+	systemUsec  int64
+	runtimeUsec int64
+	maxRSSKb    int64
 }
 
 type execveGuard struct {
@@ -436,6 +449,23 @@ func parseOptions(args []string) (options, error) {
 			}
 			opts.rlimitCPU = value
 			args = args[1:]
+		case arg == "--cpu-time-limit-ms":
+			if len(args) < 2 {
+				return options{}, fmt.Errorf("--cpu-time-limit-ms requires a value")
+			}
+			value, err := parseUint64(args[1])
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --cpu-time-limit-ms: %w", err)
+			}
+			opts.cpuLimitMs = value
+			args = args[2:]
+		case strings.HasPrefix(arg, "--cpu-time-limit-ms="):
+			value, err := parseUint64(strings.TrimPrefix(arg, "--cpu-time-limit-ms="))
+			if err != nil {
+				return options{}, fmt.Errorf("invalid --cpu-time-limit-ms: %w", err)
+			}
+			opts.cpuLimitMs = value
+			args = args[1:]
 		case arg == "--sandbox-child":
 			opts.child = true
 			args = args[1:]
@@ -486,17 +516,46 @@ func runSupervisor(opts options) (int, error) {
 	command.Env = os.Environ()
 	command.Dir = opts.workDir
 
+	usageToken := os.Getenv(usageTokenEnv)
+	usageEnabled := os.Getenv(usageTrailerEnv) == "1" && usageToken != ""
+	var usageStartReader *os.File
+	var usageStartWriter *os.File
+	if usageEnabled {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			return 127, fmt.Errorf("create usage pipe: %w", err)
+		}
+		usageStartReader = reader
+		usageStartWriter = writer
+		command.ExtraFiles = []*os.File{usageStartWriter}
+		command.Env = append(command.Env, usageStartFDEnv+"=3")
+	}
+
 	if err := command.Start(); err != nil {
+		closeUsagePipe(usageStartReader, usageStartWriter)
 		return 127, fmt.Errorf("start sandbox child: %w", err)
+	}
+	if usageStartWriter != nil {
+		_ = usageStartWriter.Close()
+		usageStartWriter = nil
 	}
 
 	if err := dropPrivileges(opts.uid, opts.gid); err != nil {
 		_ = command.Process.Kill()
 		_ = command.Wait()
+		closeUsagePipe(usageStartReader, usageStartWriter)
 		return 127, err
 	}
 
 	waitErr := command.Wait()
+	if usageEnabled {
+		total := usageFromProcessState(command.ProcessState)
+		startUsage, _ := readUsageStart(usageStartReader)
+		target := subtractUsage(total, startUsage)
+		cpuExceeded := opts.cpuLimitMs > 0 && uint64(target.runtimeUsec) > opts.cpuLimitMs*1000
+		writeUsageTrailer(os.Stderr, target, cpuExceeded, usageToken)
+	}
+	closeUsagePipe(usageStartReader, usageStartWriter)
 	return exitCodeFromWaitError(waitErr), nil
 }
 
@@ -516,6 +575,9 @@ func childArgs(opts options) []string {
 	}
 	if opts.rlimitCPU > 0 {
 		args = append(args, "--rlimit-cpu="+strconv.FormatUint(opts.rlimitCPU, 10))
+	}
+	if opts.cpuLimitMs > 0 {
+		args = append(args, "--cpu-time-limit-ms="+strconv.FormatUint(opts.cpuLimitMs, 10))
 	}
 	args = append(args, "--")
 	return append(args, opts.command...)
@@ -539,7 +601,7 @@ func runChild(opts options) error {
 		return err
 	}
 
-	binaryPtr, argvPtrs, envPtrs, guard, err := prepareExecve(binary, opts.command, os.Environ())
+	binaryPtr, argvPtrs, envPtrs, guard, err := prepareExecve(binary, opts.command, targetEnvironment(os.Environ()))
 	if err != nil {
 		return err
 	}
@@ -561,10 +623,27 @@ func runChild(opts options) error {
 		}
 	}
 
+	if err := emitUsageStartIfRequested(); err != nil {
+		return err
+	}
+
 	if err := rawExecve(binary, binaryPtr, argvPtrs, envPtrs, guard); err != nil {
 		return err
 	}
 	return nil
+}
+
+func targetEnvironment(env []string) []string {
+	filtered := env[:0]
+	for _, item := range env {
+		if strings.HasPrefix(item, usageStartFDEnv+"=") ||
+			strings.HasPrefix(item, usageTokenEnv+"=") ||
+			strings.HasPrefix(item, usageTrailerEnv+"=") {
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	return filtered
 }
 
 func applyRlimits(opts options) error {
@@ -619,6 +698,147 @@ func rawExecve(binary string, binaryPtr *byte, argvPtrs []*byte, envPtrs []*byte
 		return fmt.Errorf("exec %s: %w", binary, errno)
 	}
 	return nil
+}
+
+func emitUsageStartIfRequested() error {
+	value := os.Getenv(usageStartFDEnv)
+	if value == "" {
+		return nil
+	}
+	fd, err := strconv.Atoi(value)
+	if err != nil {
+		return fmt.Errorf("invalid %s: %w", usageStartFDEnv, err)
+	}
+	usage, err := currentSelfUsage()
+	if err != nil {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), "loj-secure-exec-usage-start")
+	if file == nil {
+		return fmt.Errorf("open usage start fd %d", fd)
+	}
+	_, writeErr := fmt.Fprintf(file, "%d %d %d\n", usage.userUsec, usage.systemUsec, usage.maxRSSKb)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return fmt.Errorf("write usage start: %w", writeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close usage start: %w", closeErr)
+	}
+	return nil
+}
+
+func currentSelfUsage() (cpuUsage, error) {
+	var usage syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
+		return cpuUsage{}, fmt.Errorf("get self rusage: %w", err)
+	}
+	return usageFromRusage(&usage), nil
+}
+
+func usageFromProcessState(state *os.ProcessState) cpuUsage {
+	if state == nil {
+		return cpuUsage{}
+	}
+	usage, ok := state.SysUsage().(*syscall.Rusage)
+	if !ok || usage == nil {
+		return cpuUsage{}
+	}
+	return usageFromRusage(usage)
+}
+
+func usageFromRusage(usage *syscall.Rusage) cpuUsage {
+	userUsec := usage.Utime.Sec*1_000_000 + int64(usage.Utime.Usec)
+	systemUsec := usage.Stime.Sec*1_000_000 + int64(usage.Stime.Usec)
+	return cpuUsage{
+		userUsec:    userUsec,
+		systemUsec:  systemUsec,
+		runtimeUsec: userUsec + systemUsec,
+		maxRSSKb:    usage.Maxrss,
+	}
+}
+
+func readUsageStart(file *os.File) (cpuUsage, error) {
+	if file == nil {
+		return cpuUsage{}, nil
+	}
+	buffer := make([]byte, 128)
+	n, readErr := file.Read(buffer)
+	if readErr != nil && n == 0 {
+		return cpuUsage{}, readErr
+	}
+	return parseUsageStart(string(buffer[:n]))
+}
+
+func parseUsageStart(value string) (cpuUsage, error) {
+	fields := strings.Fields(value)
+	if len(fields) < 2 {
+		return cpuUsage{}, fmt.Errorf("usage start payload is incomplete")
+	}
+	userUsec, err := strconv.ParseInt(fields[0], 10, 64)
+	if err != nil {
+		return cpuUsage{}, err
+	}
+	systemUsec, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil {
+		return cpuUsage{}, err
+	}
+	maxRSSKb := int64(0)
+	if len(fields) >= 3 {
+		maxRSSKb, _ = strconv.ParseInt(fields[2], 10, 64)
+	}
+	return cpuUsage{
+		userUsec:    userUsec,
+		systemUsec:  systemUsec,
+		runtimeUsec: userUsec + systemUsec,
+		maxRSSKb:    maxRSSKb,
+	}, nil
+}
+
+func subtractUsage(total cpuUsage, start cpuUsage) cpuUsage {
+	userUsec := total.userUsec - start.userUsec
+	if userUsec < 0 {
+		userUsec = 0
+	}
+	systemUsec := total.systemUsec - start.systemUsec
+	if systemUsec < 0 {
+		systemUsec = 0
+	}
+	return cpuUsage{
+		userUsec:    userUsec,
+		systemUsec:  systemUsec,
+		runtimeUsec: userUsec + systemUsec,
+		maxRSSKb:    total.maxRSSKb,
+	}
+}
+
+func writeUsageTrailer(file *os.File, usage cpuUsage, cpuExceeded bool, token string) {
+	if file == nil {
+		return
+	}
+	exceeded := "0"
+	if cpuExceeded {
+		exceeded = "1"
+	}
+	_, _ = fmt.Fprintf(
+		file,
+		"\n%s token=%s runtime_usec=%d user_usec=%d system_usec=%d maxrss_kb=%d cpu_exceeded=%s\n",
+		usageTrailerMark,
+		token,
+		usage.runtimeUsec,
+		usage.userUsec,
+		usage.systemUsec,
+		usage.maxRSSKb,
+		exceeded,
+	)
+}
+
+func closeUsagePipe(files ...*os.File) {
+	for _, file := range files {
+		if file != nil {
+			_ = file.Close()
+		}
+	}
 }
 
 func prepareSandbox(opts options) error {
