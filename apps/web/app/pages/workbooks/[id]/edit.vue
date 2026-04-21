@@ -267,16 +267,13 @@ async function handleSubmit() {
                     {{ index + 1 }}
                   </div>
                   <div class="min-w-0">
-                    <div class="font-medium">#{{ problem.number }} {{ problem.title }}</div>
+                    <div class="flex min-w-0 flex-wrap items-center gap-2 font-medium">
+                      <span class="break-keep [overflow-wrap:anywhere]">#{{ problem.number }} {{ problem.title }}</span>
+                      <ProblemTierBadge :tier="problem.problemTier" />
+                    </div>
                   </div>
                 </div>
                 <div class="flex items-center gap-2">
-                  <span
-                    v-if="hasProblemTier(problem.problemTier)"
-                    :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
-                  >
-                    {{ problem.problemTier }}
-                  </span>
                   <button
                     type="button"
                     class="ui-button ui-button-outline ui-button-size-sm"
@@ -318,24 +315,20 @@ async function handleSubmit() {
                   <tr class="border-b">
                     <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">번호</th>
                     <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">제목</th>
-                    <th class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground">티어</th>
                     <th class="h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground">추가</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-if="searchResults.length === 0">
-                    <td colspan="4" class="py-8 text-center text-muted-foreground">표시할 문제가 없습니다.</td>
+                    <td colspan="3" class="py-8 text-center text-muted-foreground">표시할 문제가 없습니다.</td>
                   </tr>
                   <tr v-for="problem in searchResults" :key="problem.number" class="border-b">
                     <td class="p-4 align-middle font-mono text-sm">#{{ problem.number }}</td>
-                    <td class="p-4 align-middle">{{ problem.title }}</td>
                     <td class="p-4 align-middle">
-                      <span
-                        v-if="hasProblemTier(problem.problemTier)"
-                        :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
-                      >
-                        {{ problem.problemTier }}
-                      </span>
+                      <div class="flex min-w-0 flex-wrap items-center gap-2">
+                        <span class="break-keep [overflow-wrap:anywhere]">{{ problem.title }}</span>
+                        <ProblemTierBadge :tier="problem.problemTier" />
+                      </div>
                     </td>
                     <td class="p-4 text-right align-middle">
                       <button

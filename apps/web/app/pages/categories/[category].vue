@@ -242,7 +242,6 @@ function clearFilters() {
               <th v-if="user" class="h-12 w-16 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('상태', 'Status') }}</th>
               <th class="h-12 w-20 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('번호', 'No.') }}</th>
               <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('제목', 'Title') }}</th>
-              <th class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('티어', 'Tier') }}</th>
               <th class="hidden h-12 w-32 px-4 text-left align-middle font-medium text-muted-foreground md:table-cell">{{ text('정답률', 'Rate') }}</th>
             </tr>
           </thead>
@@ -258,17 +257,12 @@ function clearFilters() {
               </td>
               <td class="p-4 align-middle font-mono text-sm">{{ problem.number }}</td>
               <td class="p-4 align-middle">
-                <NuxtLink :to="`/problems/${problem.number}`" class="font-medium hover:underline">
-                  {{ problem.title }}
-                </NuxtLink>
-              </td>
-              <td class="p-4 align-middle">
-                <span
-                  v-if="hasProblemTier(problem.problemTier)"
-                  :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
-                >
-                  {{ problem.problemTier }}
-                </span>
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
+                  <NuxtLink :to="`/problems/${problem.number}`" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                    {{ problem.title }}
+                  </NuxtLink>
+                  <ProblemTierBadge :tier="problem.problemTier" />
+                </div>
               </td>
               <td class="hidden p-4 align-middle text-muted-foreground md:table-cell">
                 {{

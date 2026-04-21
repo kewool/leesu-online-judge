@@ -40,9 +40,13 @@ const canReport = computed(() => !!user.value && !!post.value?.viewerCanReport)
 const reportStatus = computed(() => post.value?.viewerReportStatus ?? null)
 
 const commentText = ref('')
+const editingCommentId = ref<string | null>(null)
+const editingCommentText = ref('')
 const reportReason = ref('')
 const showReportForm = ref(false)
 const isSubmitting = ref(false)
+const isCommentSaving = ref(false)
+const deletingCommentId = ref<string | null>(null)
 const isDeleting = ref(false)
 const isReporting = ref(false)
 const isLikeSaving = ref(false)
@@ -87,6 +91,76 @@ async function addComment() {
     error.value = text('댓글 등록에 실패했습니다.', 'Failed to add the comment.')
   } finally {
     isSubmitting.value = false
+  }
+}
+
+function canManageComment(comment: any) {
+  if (comment.canEdit || comment.canDelete) return true
+  if (!user.value) return false
+
+  return (
+    user.value.id === comment.author?.id ||
+    user.value.role === 'ADMIN' ||
+    user.value.role === 'MODERATOR'
+  )
+}
+
+function startEditComment(comment: any) {
+  editingCommentId.value = comment.id
+  editingCommentText.value = comment.contentMd
+  error.value = ''
+}
+
+function cancelEditComment() {
+  editingCommentId.value = null
+  editingCommentText.value = ''
+}
+
+async function updateComment(comment: any) {
+  if (!editingCommentText.value.trim() || isCommentSaving.value) return
+
+  isCommentSaving.value = true
+  error.value = ''
+
+  try {
+    await useApi(`/posts/${route.params.id}/comments/${comment.id}`, {
+      method: 'PATCH',
+      body: {
+        contentMd: editingCommentText.value,
+      },
+    })
+    cancelEditComment()
+    await refresh()
+  } catch {
+    error.value = text('댓글 수정에 실패했습니다.', 'Failed to update the comment.')
+  } finally {
+    isCommentSaving.value = false
+  }
+}
+
+async function deleteComment(comment: any) {
+  if (
+    !import.meta.client ||
+    !window.confirm(text('이 댓글을 삭제하시겠습니까?', 'Delete this comment?'))
+  ) {
+    return
+  }
+
+  deletingCommentId.value = comment.id
+  error.value = ''
+
+  try {
+    await useApi(`/posts/${route.params.id}/comments/${comment.id}`, {
+      method: 'DELETE',
+    })
+    if (editingCommentId.value === comment.id) {
+      cancelEditComment()
+    }
+    await refresh()
+  } catch {
+    error.value = text('댓글 삭제에 실패했습니다.', 'Failed to delete the comment.')
+  } finally {
+    deletingCommentId.value = null
   }
 }
 
@@ -358,14 +432,66 @@ async function toggleLike() {
         <div v-else class="space-y-4">
           <div v-for="comment in post.comments" :key="comment.id" class="border border-border p-4">
             <div class="mb-2 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-              <NuxtLink :to="`/profile/${comment.author.handle}`" class="font-medium hover:underline">
-                {{ comment.author.displayName }}
-              </NuxtLink>
-              <span class="text-xs text-muted-foreground">
-                {{ formatDateTime(comment.createdAt) }}
-              </span>
+              <div class="flex min-w-0 flex-wrap items-center gap-2">
+                <NuxtLink :to="`/profile/${comment.author.handle}`" class="font-medium hover:underline">
+                  {{ comment.author.displayName }}
+                </NuxtLink>
+                <span class="text-xs text-muted-foreground">
+                  {{ formatDateTime(comment.createdAt) }}
+                </span>
+                <span
+                  v-if="comment.updatedAt !== comment.createdAt"
+                  class="text-xs text-muted-foreground"
+                >
+                  {{ text('수정됨', 'Edited') }}
+                </span>
+              </div>
+              <div v-if="canManageComment(comment)" class="flex items-center gap-2">
+                <button
+                  v-if="editingCommentId !== comment.id"
+                  type="button"
+                  class="ui-button ui-button-ghost ui-button-size-sm"
+                  @click="startEditComment(comment)"
+                >
+                  <Edit class="h-4 w-4" />
+                  {{ text('수정', 'Edit') }}
+                </button>
+                <button
+                  type="button"
+                  class="ui-button ui-button-ghost ui-button-size-sm text-destructive hover:text-destructive"
+                  :disabled="deletingCommentId === comment.id"
+                  @click="deleteComment(comment)"
+                >
+                  <Trash2 class="h-4 w-4" />
+                  {{ deletingCommentId === comment.id ? text('삭제 중...', 'Deleting...') : text('삭제', 'Delete') }}
+                </button>
+              </div>
             </div>
-            <div class="whitespace-pre-wrap text-sm">{{ comment.contentMd }}</div>
+            <div v-if="editingCommentId === comment.id" class="space-y-2">
+              <textarea
+                v-model="editingCommentText"
+                class="ui-textarea min-h-[100px]"
+              />
+              <div class="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  class="ui-button ui-button-outline ui-button-size-sm"
+                  :disabled="isCommentSaving"
+                  @click="cancelEditComment"
+                >
+                  {{ text('취소', 'Cancel') }}
+                </button>
+                <button
+                  type="button"
+                  class="ui-button ui-button-default ui-button-size-sm"
+                  :disabled="isCommentSaving || !editingCommentText.trim()"
+                  @click="updateComment(comment)"
+                >
+                  {{ isCommentSaving ? text('저장 중...', 'Saving...') : text('저장', 'Save') }}
+                </button>
+              </div>
+            </div>
+            <div v-else class="whitespace-pre-wrap text-sm">{{ comment.contentMd }}</div>
           </div>
         </div>
       </section>

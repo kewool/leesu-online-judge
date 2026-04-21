@@ -367,16 +367,13 @@ function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
                   {{ text('해결', 'Solved') }}
                 </span>
               </div>
-              <span
-                v-if="hasProblemTier(problem.problemTier)"
-                :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
-              >
-                {{ problem.problemTier }}
-              </span>
             </div>
 
-            <div class="break-keep text-base font-semibold leading-6 [overflow-wrap:anywhere]">
-              {{ problem.title }}
+            <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span class="break-keep text-base font-semibold leading-6 [overflow-wrap:anywhere]">
+                {{ problem.title }}
+              </span>
+              <ProblemTierBadge :tier="problem.problemTier" />
             </div>
 
             <div v-if="getJudgeStrategyBadge(problem)" class="mt-2">
@@ -443,29 +440,20 @@ function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
                 </td>
                 <td class="p-4 align-middle font-mono text-sm">{{ problem.number }}</td>
                 <td class="p-4 align-middle">
-                  <div class="flex items-center justify-between gap-3">
-                    <div class="min-w-0 flex-1">
-                      <div class="flex min-w-0 flex-wrap items-center gap-2">
-                        <NuxtLink :to="`/problems/${problem.number}`" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
-                          {{ problem.title }}
-                        </NuxtLink>
-                        <span
-                          v-if="getJudgeStrategyBadge(problem)"
-                          :class="[
-                            'ui-badge ui-badge-outline text-[11px] font-semibold uppercase tracking-wide',
-                            getJudgeStrategyBadge(problem)?.className,
-                          ]"
-                          :title="getJudgeStrategyBadge(problem)?.label"
-                        >
-                          {{ getJudgeStrategyBadge(problem)?.shortLabel }}
-                        </span>
-                      </div>
-                    </div>
+                  <div class="flex min-w-0 flex-wrap items-center gap-2">
+                    <NuxtLink :to="`/problems/${problem.number}`" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                      {{ problem.title }}
+                    </NuxtLink>
+                    <ProblemTierBadge :tier="problem.problemTier" />
                     <span
-                      v-if="hasProblemTier(problem.problemTier)"
-                      :class="['ui-badge ui-badge-outline', getTierClass(problem.problemTier)]"
+                      v-if="getJudgeStrategyBadge(problem)"
+                      :class="[
+                        'ui-badge ui-badge-outline text-[11px] font-semibold uppercase tracking-wide',
+                        getJudgeStrategyBadge(problem)?.className,
+                      ]"
+                      :title="getJudgeStrategyBadge(problem)?.label"
                     >
-                      {{ problem.problemTier }}
+                      {{ getJudgeStrategyBadge(problem)?.shortLabel }}
                     </span>
                   </div>
                 </td>

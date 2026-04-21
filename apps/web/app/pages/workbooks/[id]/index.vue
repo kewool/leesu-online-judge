@@ -203,12 +203,11 @@ async function deleteWorkbook() {
               <th class="h-12 w-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('상태', 'Status') }}</th>
               <th class="h-12 w-16 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('번호', 'No.') }}</th>
               <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('제목', 'Title') }}</th>
-              <th class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('티어', 'Tier') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="workbookProblems.length === 0">
-              <td colspan="4" class="py-8 text-center text-muted-foreground">{{ text('문제집에 등록된 문제가 없습니다.', 'There are no problems in this workbook.') }}</td>
+              <td colspan="3" class="py-8 text-center text-muted-foreground">{{ text('문제집에 등록된 문제가 없습니다.', 'There are no problems in this workbook.') }}</td>
             </tr>
             <tr
               v-for="item in workbookProblems"
@@ -220,17 +219,12 @@ async function deleteWorkbook() {
               </td>
               <td class="p-4 align-middle font-mono text-sm text-muted-foreground">#{{ item.problem.number }}</td>
               <td class="p-4 align-middle">
-                <NuxtLink :to="`/problems/${item.problem.number}`" class="font-medium hover:underline">
-                  {{ item.problem.title }}
-                </NuxtLink>
-              </td>
-              <td class="p-4 align-middle">
-                <span
-                  v-if="hasProblemTier(item.problem.problemTier)"
-                  :class="['ui-badge ui-badge-outline', getTierClass(item.problem.problemTier)]"
-                >
-                  {{ item.problem.problemTier }}
-                </span>
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
+                  <NuxtLink :to="`/problems/${item.problem.number}`" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                    {{ item.problem.title }}
+                  </NuxtLink>
+                  <ProblemTierBadge :tier="item.problem.problemTier" />
+                </div>
               </td>
             </tr>
           </tbody>

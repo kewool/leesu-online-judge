@@ -112,6 +112,11 @@ class CreateCommentDto {
   contentMd!: string;
 }
 
+class UpdateCommentDto {
+  @IsString()
+  contentMd!: string;
+}
+
 class CreatePostReportDto {
   @IsString()
   @MaxLength(1000)
@@ -861,7 +866,7 @@ export class BoardsService {
 
       return {
         post: serializePost(post, {
-          comments: post.comments.map((comment) => serializeComment(comment)),
+          comments: post.comments.map((comment) => serializeComment(comment, user)),
           viewerReportStatus: post.reports?.[0]?.status ?? null,
           viewerReportedAt: post.reports?.[0]?.createdAt ?? null,
         }, user),
@@ -1036,8 +1041,118 @@ export class BoardsService {
       },
     });
 
-      return { comment: serializeComment(comment) };
+      return { comment: serializeComment(comment, actor) };
     }
+
+  async updateComment(
+    postIdValue: string,
+    commentId: string,
+    actor: AuthenticatedUser | undefined,
+    dto: UpdateCommentDto,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    await this.assertCanWriteBoard(actor.sub);
+
+    const contentMd = dto.contentMd.trim();
+    if (!contentMd) {
+      throw new BadRequestException('Comment content is required.');
+    }
+
+    const postId = parseNumericPostId(postIdValue);
+    const comment = await this.prisma.comment.findFirst({
+      where: {
+        id: commentId,
+        postId,
+      },
+      select: {
+        id: true,
+        authorId: true,
+        post: {
+          select: {
+            board: {
+              select: boardWriteAccessSelect(actor.sub),
+            },
+          },
+        },
+      },
+    });
+
+    if (!comment) {
+      throw new NotFoundException('Comment does not exist.');
+    }
+
+    if (!canManageComment(comment, actor)) {
+      throw new ForbiddenException('You do not have permission to update this comment.');
+    }
+
+    this.assertCanPostToBoard(actor, comment.post.board);
+
+    const updated = await this.prisma.comment.update({
+      where: { id: comment.id },
+      data: { contentMd },
+      include: {
+        author: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+      },
+    });
+
+    return { comment: serializeComment(updated, actor) };
+  }
+
+  async deleteComment(
+    postIdValue: string,
+    commentId: string,
+    actor: AuthenticatedUser | undefined,
+  ) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    await this.assertCanWriteBoard(actor.sub);
+
+    const postId = parseNumericPostId(postIdValue);
+    const comment = await this.prisma.comment.findFirst({
+      where: {
+        id: commentId,
+        postId,
+      },
+      select: {
+        id: true,
+        authorId: true,
+        post: {
+          select: {
+            board: {
+              select: boardWriteAccessSelect(actor.sub),
+            },
+          },
+        },
+      },
+    });
+
+    if (!comment) {
+      throw new NotFoundException('Comment does not exist.');
+    }
+
+    if (!canManageComment(comment, actor)) {
+      throw new ForbiddenException('You do not have permission to delete this comment.');
+    }
+
+    this.assertCanPostToBoard(actor, comment.post.board);
+
+    await this.prisma.comment.delete({
+      where: { id: comment.id },
+    });
+
+    return { deleted: true };
+  }
 
   async createPostReport(
     postIdValue: string,
@@ -1541,7 +1656,7 @@ export class BoardsService {
 
     return {
       post: serializePost(updated, {
-        comments: updated.comments.map((comment) => serializeComment(comment)),
+        comments: updated.comments.map((comment) => serializeComment(comment, actor)),
       }, actor),
     };
   }
@@ -1985,6 +2100,25 @@ export class BoardsController {
     return this.boardsService.createComment(id, user, dto);
   }
 
+  @Patch('posts/:id/comments/:commentId')
+  async updateComment(
+    @Param('id') id: string,
+    @Param('commentId') commentId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Body() dto: UpdateCommentDto,
+  ) {
+    return this.boardsService.updateComment(id, commentId, user, dto);
+  }
+
+  @Delete('posts/:id/comments/:commentId')
+  async deleteComment(
+    @Param('id') id: string,
+    @Param('commentId') commentId: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.boardsService.deleteComment(id, commentId, user);
+  }
+
   @Post('posts/:id/reports')
   async createPostReport(
     @Param('id') id: string,
@@ -2364,14 +2498,31 @@ function serializeComment(comment: {
   createdAt: Date;
   updatedAt: Date;
   author: { id: string; handle: string; displayName: string };
-}) {
+}, viewer?: AuthenticatedUser) {
   return {
     id: comment.id,
     contentMd: comment.contentMd,
     createdAt: comment.createdAt,
     updatedAt: comment.updatedAt,
     author: comment.author,
+    canEdit: canManageComment({ authorId: comment.author.id }, viewer),
+    canDelete: canManageComment({ authorId: comment.author.id }, viewer),
   };
+}
+
+function canManageComment(
+  comment: { authorId: string },
+  viewer?: AuthenticatedUser,
+) {
+  if (!viewer) {
+    return false;
+  }
+
+  return (
+    viewer.sub === comment.authorId ||
+    viewer.role === UserRole.ADMIN ||
+    viewer.role === UserRole.MODERATOR
+  );
 }
 
 function serializePostReport(
