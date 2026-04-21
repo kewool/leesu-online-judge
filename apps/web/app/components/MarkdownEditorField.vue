@@ -7,6 +7,7 @@ const props = withDefaults(
     placeholder?: string
     minHeightClass?: string
     required?: boolean
+    enableMath?: boolean
     uploadImage?: ((file: File) => Promise<string>) | null
   }>(),
   {
@@ -14,6 +15,7 @@ const props = withDefaults(
     placeholder: '',
     minHeightClass: 'min-h-[160px]',
     required: false,
+    enableMath: false,
     uploadImage: null,
   },
 )
@@ -24,7 +26,7 @@ const emit = defineEmits<{
 
 const { text } = useLocale()
 const mode = ref<'write' | 'preview'>('write')
-const previewHtml = computed(() => useMarkdown(props.modelValue))
+const previewHtml = computed(() => useMarkdown(props.modelValue, { math: props.enableMath }))
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const isUploading = ref(false)

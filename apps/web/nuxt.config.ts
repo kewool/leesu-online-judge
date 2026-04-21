@@ -7,7 +7,7 @@ const immutableAssetHeaders = { 'cache-control': 'public, max-age=31536000, immu
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
-  css: ['~/assets/styles/main.css'],
+  css: ['katex/dist/katex.min.css', '~/assets/styles/main.css'],
   routeRules: {
     '/_nuxt/**': { headers: immutableAssetHeaders },
     '/': { ssr: false, headers: noStoreHeaders },
@@ -52,7 +52,7 @@ export default defineNuxtConfig({
               return 'editor'
             }
 
-            if (id.includes('marked') || id.includes('dompurify')) {
+            if (id.includes('marked') || id.includes('dompurify') || id.includes('katex')) {
               return 'markdown'
             }
 

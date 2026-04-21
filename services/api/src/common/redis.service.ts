@@ -39,7 +39,13 @@ export class AppRedisService implements OnModuleDestroy {
         return;
       }
 
-      void handler(JSON.parse(body) as T);
+      try {
+        void Promise.resolve(handler(JSON.parse(body) as T)).catch(
+          () => undefined,
+        );
+      } catch {
+        // Ignore malformed pub/sub payloads; they should not break the subscriber.
+      }
     });
   }
 

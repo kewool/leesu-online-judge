@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { apiConfig } from '../common/config';
 import { AppRedisService } from '../common/redis.service';
+import { RealtimeEventsService } from '../common/realtime-events.service';
 import { RealtimeGateway } from '../common/realtime.gateway';
 import { StorageService } from '../common/storage.service';
 
@@ -12,7 +13,18 @@ import { StorageService } from '../common/storage.service';
       secret: apiConfig.jwt.accessSecret,
     }),
   ],
-  providers: [AppRedisService, RealtimeGateway, StorageService],
-  exports: [AppRedisService, JwtModule, RealtimeGateway, StorageService],
+  providers: [
+    AppRedisService,
+    RealtimeGateway,
+    RealtimeEventsService,
+    StorageService,
+  ],
+  exports: [
+    AppRedisService,
+    JwtModule,
+    RealtimeGateway,
+    RealtimeEventsService,
+    StorageService,
+  ],
 })
 export class InfraModule {}

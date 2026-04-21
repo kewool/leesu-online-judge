@@ -14,10 +14,11 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UnauthorizedException,
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { StorageService } from '../common/storage.service';
 import {
   ProblemJudgeDataStatus,
@@ -49,6 +50,7 @@ import { apiConfig } from '../common/config';
 import { SUPPORTED_LANGUAGES } from '../common/languages';
 import { MainPrismaService } from '../common/prisma.service';
 import { AppRedisService } from '../common/redis.service';
+import { RealtimeEventsService } from '../common/realtime-events.service';
 import {
   getRestrictionErrorMessage,
   getRestrictionSnapshot,
@@ -1317,7 +1319,10 @@ export class SubmissionsService {
 
 @Controller()
 export class SubmissionsController {
-  constructor(private readonly submissionsService: SubmissionsService) {}
+  constructor(
+    private readonly submissionsService: SubmissionsService,
+    private readonly realtimeEvents: RealtimeEventsService,
+  ) {}
 
   @Public()
   @Get('languages')
@@ -1353,10 +1358,122 @@ export class SubmissionsController {
     return this.submissionsService.detail(id, user);
   }
 
+  @Get('submissions/:id/events')
+  async submissionEvents(
+    @Param('id') id: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+    @Res() response: Response,
+  ) {
+    const initialPayload = await this.submissionsService.detail(id, user);
+    setupSseResponse(response);
+    let closed = false;
+    let sending = false;
+    let pending = false;
+
+    const sendSnapshot = async (event: string) => {
+      if (closed) {
+        return;
+      }
+      if (sending) {
+        pending = true;
+        return;
+      }
+
+      sending = true;
+      try {
+        const payload = await this.submissionsService.detail(id, user);
+        writeSse(response, event, payload);
+      } catch (error) {
+        writeSse(response, 'submission.error', {
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Failed to load submission.',
+        });
+      } finally {
+        sending = false;
+        if (pending) {
+          pending = false;
+          void sendSnapshot('submission.progress');
+        }
+      }
+    };
+
+    writeSse(response, 'submission.snapshot', initialPayload);
+    const heartbeat = setInterval(() => writeSseComment(response, 'ping'), 25000);
+    const unsubscribe = this.realtimeEvents.subscribeSubmission(id, (event) => {
+      void sendSnapshot(
+        event.type === 'submission.updated'
+          ? 'submission.finished'
+          : 'submission.progress',
+      );
+    });
+
+    response.on('close', () => {
+      closed = true;
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
+  }
+
   @Roles('ADMIN', 'MODERATOR')
   @Get('admin/submissions/judging')
   async judgingOverview(@Query() query: Record<string, string | undefined>) {
     return this.submissionsService.listAdminJudgingOverview(query);
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
+  @Get('admin/submissions/judging/events')
+  async judgingEvents(
+    @Query() query: Record<string, string | undefined>,
+    @Res() response: Response,
+  ) {
+    setupSseResponse(response);
+    let closed = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const sendSnapshot = async (event: string) => {
+      if (closed) {
+        return;
+      }
+
+      try {
+        const payload =
+          await this.submissionsService.listAdminJudgingOverview(query);
+        writeSse(response, event, payload);
+      } catch (error) {
+        writeSse(response, 'judge.error', {
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Failed to load judging overview.',
+        });
+      }
+    };
+
+    const scheduleSnapshot = () => {
+      if (closed || refreshTimer) {
+        return;
+      }
+
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        void sendSnapshot('judge.snapshot');
+      }, 150);
+    };
+
+    await sendSnapshot('judge.snapshot');
+    const heartbeat = setInterval(() => writeSseComment(response, 'ping'), 25000);
+    const unsubscribe = this.realtimeEvents.subscribeAdminJudge(scheduleSnapshot);
+
+    response.on('close', () => {
+      closed = true;
+      if (refreshTimer) {
+        clearTimeout(refreshTimer);
+      }
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
   }
 
   @Roles('ADMIN', 'MODERATOR')
@@ -1452,6 +1569,32 @@ function serializeSubmission(
       memoryKb: serializeSubmissionMemoryKb(item.memoryKb, item.verdict),
     })),
   };
+}
+
+function setupSseResponse(response: Response) {
+  response.status(200);
+  response.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  response.setHeader('Cache-Control', 'no-cache, no-transform');
+  response.setHeader('Connection', 'keep-alive');
+  response.setHeader('X-Accel-Buffering', 'no');
+  response.flushHeaders?.();
+}
+
+function writeSse(response: Response, event: string, data: unknown) {
+  if (response.destroyed) {
+    return;
+  }
+
+  response.write(`event: ${event}\n`);
+  response.write(`data: ${JSON.stringify(data)}\n\n`);
+}
+
+function writeSseComment(response: Response, comment: string) {
+  if (response.destroyed) {
+    return;
+  }
+
+  response.write(`: ${comment}\n\n`);
 }
 
 function serializeJudgeAttempt(

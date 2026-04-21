@@ -230,16 +230,22 @@ watchEffect(() => {
   noteSaved.value = true
 })
 
-const statementHtml = computed(() => useMarkdown(problem.value?.description ?? problem.value?.statementMd ?? ''))
-const inputHtml = computed(() => useMarkdown(problem.value?.inputDescription ?? problem.value?.inputSpecMd ?? ''))
-const outputHtml = computed(() => useMarkdown(problem.value?.outputDescription ?? problem.value?.outputSpecMd ?? ''))
+const statementHtml = computed(() =>
+  useMarkdown(problem.value?.description ?? problem.value?.statementMd ?? '', { math: true }),
+)
+const inputHtml = computed(() =>
+  useMarkdown(problem.value?.inputDescription ?? problem.value?.inputSpecMd ?? '', { math: true }),
+)
+const outputHtml = computed(() =>
+  useMarkdown(problem.value?.outputDescription ?? problem.value?.outputSpecMd ?? '', { math: true }),
+)
 const hasInputDescription = computed(() =>
   !!(problem.value?.inputDescription ?? problem.value?.inputSpecMd ?? '').trim(),
 )
 const hasOutputDescription = computed(() =>
   !!(problem.value?.outputDescription ?? problem.value?.outputSpecMd ?? '').trim(),
 )
-const constraintHtml = computed(() => useMarkdown(problem.value?.constraintMd ?? ''))
+const constraintHtml = computed(() => useMarkdown(problem.value?.constraintMd ?? '', { math: true }))
 
 async function reloadProblem() {
   problemData.value = await useApi<any>(`/problems/${problemNumber.value}`)
@@ -789,7 +795,7 @@ async function toggleBookmark() {
               <div
                 v-if="example.explanation"
                 class="ui-markdown border-t border-border p-4 text-sm text-muted-foreground"
-                v-html="useMarkdown(example.explanation)"
+                v-html="useMarkdown(example.explanation, { math: true })"
               >
               </div>
             </div>

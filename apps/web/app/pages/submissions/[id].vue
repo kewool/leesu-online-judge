@@ -17,6 +17,7 @@ const {
   getVerdictClass,
   getVerdictLabel,
 } = useUi();
+const { connectSse } = useSseStream();
 
 const submissionId = computed(() => String(route.params.id ?? ""));
 
@@ -108,21 +109,35 @@ const sourceLineCount = computed(() =>
     : 0,
 );
 
-let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let stopSubmissionEvents: (() => void) | null = null;
 
-function scheduleRefresh() {
-  if (refreshTimer) {
-    clearTimeout(refreshTimer);
-  }
+function stopSubmissionStream() {
+  stopSubmissionEvents?.();
+  stopSubmissionEvents = null;
+}
 
-  if (!isSubmissionPending.value) {
+function applySubmissionEvent(payload: any) {
+  if (!payload?.submission) {
     return;
   }
 
-  refreshTimer = setTimeout(async () => {
-    await refresh();
-    scheduleRefresh();
-  }, 500);
+  data.value = payload;
+  if (!isSubmissionPending.value) {
+    stopSubmissionStream();
+  }
+}
+
+function connectSubmissionStream(id: string) {
+  if (!import.meta.client) {
+    return;
+  }
+
+  stopSubmissionStream();
+  stopSubmissionEvents = connectSse(`/submissions/${id}/events`, {
+    "submission.snapshot": applySubmissionEvent,
+    "submission.progress": applySubmissionEvent,
+    "submission.finished": applySubmissionEvent,
+  });
 }
 
 function caseOutputKey(item: any) {
@@ -161,17 +176,19 @@ function getCaseDisplayNumber(item: any) {
 }
 
 watch(
-  isSubmissionPending,
-  () => {
-    scheduleRefresh();
+  () => [submissionId.value, isSubmissionPending.value] as const,
+  ([id, pending]) => {
+    if (pending) {
+      connectSubmissionStream(id);
+    } else {
+      stopSubmissionStream();
+    }
   },
   { immediate: true },
 );
 
 onBeforeUnmount(() => {
-  if (refreshTimer) {
-    clearTimeout(refreshTimer);
-  }
+  stopSubmissionStream();
 });
 </script>
 

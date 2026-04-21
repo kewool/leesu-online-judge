@@ -28,6 +28,7 @@ const {
   getVerdictClass,
   getVerdictLabel,
 } = useUi();
+const { connectSse } = useSseStream();
 
 await fetchMe();
 
@@ -119,48 +120,56 @@ watch(languageKey, (value) => {
   }
 });
 
-async function pollSubmission(id: string) {
+async function fetchSubmission(id: string) {
   const detail = await useApi<any>(`/submissions/${id}`);
   result.value = detail.submission;
   return detail.submission;
 }
 
-let resultRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+let stopResultEvents: (() => void) | null = null;
 
-function clearResultPolling() {
-  if (resultRefreshTimer) {
-    clearTimeout(resultRefreshTimer);
-    resultRefreshTimer = null;
-  }
+function stopResultStream() {
+  stopResultEvents?.();
+  stopResultEvents = null;
 }
 
-function scheduleResultPolling() {
-  clearResultPolling();
-
-  if (!isResultPending.value || !result.value?.id) {
+function applySubmissionEvent(payload: any) {
+  if (!payload?.submission) {
     return;
   }
 
-  const submissionId = result.value.id;
-  resultRefreshTimer = setTimeout(async () => {
-    try {
-      await pollSubmission(submissionId);
-    } finally {
-      scheduleResultPolling();
-    }
-  }, 500);
+  result.value = payload.submission;
+  if (!isResultPending.value) {
+    stopResultStream();
+  }
+}
+
+function connectResultStream(submissionId: string) {
+  if (!import.meta.client) {
+    return;
+  }
+
+  stopResultStream();
+  stopResultEvents = connectSse(`/submissions/${submissionId}/events`, {
+    "submission.snapshot": applySubmissionEvent,
+    "submission.progress": applySubmissionEvent,
+    "submission.finished": applySubmissionEvent,
+  });
 }
 
 watch(
-  () => [result.value?.id, isResultPending.value] as const,
-  () => {
-    scheduleResultPolling();
+  () => result.value?.id,
+  (submissionId) => {
+    if (submissionId) {
+      connectResultStream(submissionId);
+    } else {
+      stopResultStream();
+    }
   },
-  { immediate: true },
 );
 
 onBeforeUnmount(() => {
-  clearResultPolling();
+  stopResultStream();
 });
 
 async function submitCode() {
@@ -193,7 +202,7 @@ async function submitCode() {
     captchaSiteKey.value = "";
     captchaToken.value = "";
     result.value = response.submission;
-    await pollSubmission(response.submission.id);
+    await fetchSubmission(response.submission.id);
   } catch (error: any) {
     const code = error?.data?.code;
     if (code === "captcha_required" || code === "captcha_invalid") {
@@ -270,6 +279,7 @@ async function submitCode() {
                     problem.summary ||
                       problem.description ||
                       problem.statementMd,
+                    { math: true },
                   )
                 "
               />

@@ -64,7 +64,6 @@ const submissionHistoryLoading = ref<Record<string, boolean>>({})
 const submissionHistoryErrors = ref<Record<string, string>>({})
 const expandedSubmissionHistories = ref<Record<string, boolean>>({})
 
-let pollTimer: ReturnType<typeof setInterval> | null = null
 const nowMs = ref(Date.now())
 let elapsedTimer: ReturnType<typeof setInterval> | null = null
 let statusMessageTimer: ReturnType<typeof setTimeout> | null = null
@@ -83,12 +82,6 @@ watch(
   },
   { immediate: true },
 )
-
-function clearPoll() {
-  if (!pollTimer) return
-  clearInterval(pollTimer)
-  pollTimer = null
-}
 
 function clearElapsedTimer() {
   if (!elapsedTimer) return
@@ -170,19 +163,10 @@ function onSubmissionHistoryToggle(matchId: string, event: Event) {
 
 function syncPolling() {
   if (!import.meta.client) return
-  clearPoll()
   clearElapsedTimer()
 
   if (queueEntry.value || activeMatch.value) {
     nowMs.value = Date.now()
-    pollTimer = setInterval(async () => {
-      await refresh()
-
-      const matchId = activeMatch.value?.id
-      if (matchId && expandedSubmissionHistories.value[matchId]) {
-        await loadSubmissionHistory(matchId, true)
-      }
-    }, 5000)
     elapsedTimer = setInterval(() => {
       nowMs.value = Date.now()
     }, 1000)
@@ -200,6 +184,9 @@ watch(
     const nextId = next?.id ?? null
     if (!hasInitializedState.value) {
       hasInitializedState.value = true
+      if (nextId) {
+        void loadSubmissionHistory(nextId)
+      }
       return
     }
 
@@ -221,8 +208,17 @@ watch(
 onMounted(async () => {
   const socket = await connect()
 
-  socket.on('duel.updated', async () => {
+  socket.on('duel.updated', async (payload: { matchId?: string } = {}) => {
+    const previousMatchId = activeMatch.value?.id ?? payload.matchId ?? null
     await Promise.all([refresh(), fetchMe({ force: true })])
+    const matchId = activeMatch.value?.id ?? previousMatchId
+    if (matchId) {
+      expandedSubmissionHistories.value = {
+        ...expandedSubmissionHistories.value,
+        [matchId]: true,
+      }
+      await loadSubmissionHistory(matchId, true)
+    }
   })
 
   socket.on('duel.matched', async (payload: { problem?: { number?: number; title?: string } }) => {
@@ -237,7 +233,6 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  clearPoll()
   clearElapsedTimer()
   clearStatusMessageTimer()
   disconnect()

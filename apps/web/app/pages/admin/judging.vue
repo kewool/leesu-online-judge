@@ -5,6 +5,7 @@ const { user: sessionUser, fetchMe } = useSession();
 const { text } = useLocale();
 const { formatDateTime, getLanguageLabel, getVerdictClass, getVerdictLabel } =
   useUi();
+const { connectSse } = useSseStream();
 
 await fetchMe();
 
@@ -100,31 +101,50 @@ function getProgressText(item: any) {
   return fragments.join(" · ");
 }
 
-let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+let stopJudgingEvents: (() => void) | null = null;
 
-function scheduleRefresh() {
-  if (refreshTimer) {
-    clearTimeout(refreshTimer);
-  }
-
-  refreshTimer = setTimeout(async () => {
-    await refresh();
-    scheduleRefresh();
-  }, 750);
+function stopJudgingStream() {
+  stopJudgingEvents?.();
+  stopJudgingEvents = null;
 }
 
-watch(recentPage, () => {
-  scheduleRefresh();
+function applyJudgingEvent(payload: any) {
+  if (!payload) {
+    return;
+  }
+
+  data.value = payload;
+}
+
+function connectJudgingStream() {
+  if (!import.meta.client) {
+    return;
+  }
+
+  stopJudgingStream();
+  const params = new URLSearchParams({
+    recentPage: String(recentPage.value),
+    recentPageSize: String(recentPageSize),
+  });
+  stopJudgingEvents = connectSse(
+    `/admin/submissions/judging/events?${params.toString()}`,
+    {
+      "judge.snapshot": applyJudgingEvent,
+    },
+  );
+}
+
+watch(recentPage, async () => {
+  await refresh();
+  connectJudgingStream();
 });
 
 onMounted(() => {
-  scheduleRefresh();
+  connectJudgingStream();
 });
 
 onBeforeUnmount(() => {
-  if (refreshTimer) {
-    clearTimeout(refreshTimer);
-  }
+  stopJudgingStream();
 });
 </script>
 

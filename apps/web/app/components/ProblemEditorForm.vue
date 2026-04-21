@@ -336,6 +336,7 @@ function handleSubmit() {
               v-model="form.statementMd"
               min-height-class="min-h-[220px]"
               :upload-image="uploadImage"
+              enable-math
               required
             />
           </div>
@@ -348,6 +349,7 @@ function handleSubmit() {
                 v-model="form.inputSpecMd"
                 min-height-class="min-h-[160px]"
                 :upload-image="uploadImage"
+                enable-math
               />
             </div>
 
@@ -358,6 +360,7 @@ function handleSubmit() {
                 v-model="form.outputSpecMd"
                 min-height-class="min-h-[160px]"
                 :upload-image="uploadImage"
+                enable-math
                 required
               />
             </div>
@@ -370,6 +373,7 @@ function handleSubmit() {
               v-model="form.constraintMd"
               min-height-class="min-h-[120px]"
               :upload-image="uploadImage"
+              enable-math
             />
           </div>
 
@@ -390,6 +394,7 @@ function handleSubmit() {
               v-model="form.hintMd"
               min-height-class="min-h-[120px]"
               :upload-image="uploadImage"
+              enable-math
             />
           </div>
 
@@ -434,6 +439,7 @@ function handleSubmit() {
                   v-model="example.explanation"
                   min-height-class="min-h-[96px]"
                   :upload-image="uploadImage"
+                  enable-math
                 />
               </div>
             </div>

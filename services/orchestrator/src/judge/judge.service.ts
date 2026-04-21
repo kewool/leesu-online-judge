@@ -720,6 +720,25 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     return { queueDepthRaw, avgWaitMsRaw };
   }
 
+  private async publishSubmissionProgress(submissionId: string, userId: string) {
+    try {
+      await this.redis.publishEvent({
+        type: 'submission.progress',
+        userId,
+        payload: {
+          submissionId,
+          at: new Date().toISOString(),
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to publish submission progress event for ${submissionId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
   private buildSubmissionProgress(
     status: SubmissionStatus,
     judgeBatch: JudgeProgressBatch,
@@ -929,6 +948,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           },
         },
       });
+      await this.publishSubmissionProgress(submission.id, submission.userId);
 
       const judgeAttempt = await this.createJudgeAttempt({
         submission,
@@ -1660,6 +1680,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     const result = await this.pollDomjudgeResult(
       domjudgeSubmission.id,
       judgeBatchId,
+      submission.id,
+      submission.userId,
       submission.languageKey,
     );
     const finalizedCases = this.toDomjudgeFinalizedCases(manifest, result);
@@ -1716,6 +1738,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       submitted.jobId,
       {
         judgeBatchId,
+        submissionId: submission.id,
+        userId: submission.userId,
         languageKey: submission.languageKey,
         manifest,
       },
@@ -1843,11 +1867,14 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     jobId: string,
     progress?: {
       judgeBatchId: string;
+      submissionId: string;
+      userId: string;
       languageKey: string;
       manifest: ProblemManifest;
     },
   ): Promise<FastRunnerJobSnapshot> {
     const startedAt = Date.now();
+    let lastProgressPublishedAt = 0;
 
     while (true) {
       const snapshot = await this.fastRunner.getJob(jobId);
@@ -1858,6 +1885,19 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           progress.manifest,
           snapshot,
         );
+        const now = Date.now();
+        if (
+          now - lastProgressPublishedAt >= 500 ||
+          snapshot.status === 'COMPLETED' ||
+          snapshot.status === 'FAILED' ||
+          snapshot.status === 'CANCELED'
+        ) {
+          lastProgressPublishedAt = now;
+          await this.publishSubmissionProgress(
+            progress.submissionId,
+            progress.userId,
+          );
+        }
       }
       if (snapshot.status === 'COMPLETED') {
         return snapshot;
@@ -2186,6 +2226,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   private async pollDomjudgeResult(
     submissionId: string,
     judgeBatchId: string,
+    lojSubmissionId: string,
+    userId: string,
     languageKey: string,
   ): Promise<DomjudgeCompletedResult> {
     const startedAt = Date.now();
@@ -2207,6 +2249,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         judgementRuns,
         progressSnapshots,
       );
+      await this.publishSubmissionProgress(lojSubmissionId, userId);
 
       if (judgement?.judgement_type_id) {
         const runUsageById = await this.domjudgeMetadata.listRunResourceUsage(
