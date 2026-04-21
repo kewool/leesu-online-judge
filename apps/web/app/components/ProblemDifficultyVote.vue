@@ -43,6 +43,7 @@ const { text } = useLocale()
 const { formatDateTime, getProblemTierMeta, getTierClass, problemTierScale } = useUi()
 
 const activeTab = ref<'vote' | 'status'>(props.canVote ? 'vote' : 'status')
+const userSelectedTab = ref(false)
 const selectedIndex = ref(0)
 const isSaving = ref(false)
 const message = ref('')
@@ -87,11 +88,26 @@ watch(
   },
 )
 
-watch(activeTab, async (tab) => {
-  if (tab === 'status') {
-    await loadStatus()
-  }
-})
+watch(
+  () => props.canVote,
+  (canVote) => {
+    if (userSelectedTab.value) {
+      return
+    }
+
+    activeTab.value = canVote ? 'vote' : 'status'
+  },
+)
+
+watch(
+  activeTab,
+  async (tab) => {
+    if (tab === 'status') {
+      await loadStatus()
+    }
+  },
+  { immediate: true },
+)
 
 watch(statusPage, async () => {
   if (activeTab.value === 'status' || statusLoaded.value) {
@@ -140,6 +156,11 @@ function handleSliderInput(event: Event) {
     maxSelectableIndex.value,
     Math.max(0, Math.round(nextValue)),
   )
+}
+
+function selectTab(tab: 'vote' | 'status') {
+  userSelectedTab.value = true
+  activeTab.value = tab
 }
 
 async function loadStatus(force = false) {
@@ -218,7 +239,7 @@ async function submitVote() {
         <button
           type="button"
           :class="['ui-tabs-trigger', activeTab === 'vote' ? 'ui-tabs-trigger-active' : '']"
-          @click="activeTab = 'vote'"
+          @click="selectTab('vote')"
         >
           <Vote class="h-4 w-4" />
           {{ text('투표', 'Vote') }}
@@ -226,7 +247,7 @@ async function submitVote() {
         <button
           type="button"
           :class="['ui-tabs-trigger', activeTab === 'status' ? 'ui-tabs-trigger-active' : '']"
-          @click="activeTab = 'status'"
+          @click="selectTab('status')"
         >
           <BarChart3 class="h-4 w-4" />
           {{ text('투표 현황', 'Vote status') }}

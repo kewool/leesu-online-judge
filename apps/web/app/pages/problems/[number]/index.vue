@@ -36,6 +36,7 @@ const bookmarkBusy = ref(false)
 const refreshingProblemPermissions = ref(false)
 const recoveringProblem = ref(false)
 const problemRecoveryAttempted = ref(false)
+const lastViewerProblemRefreshKey = ref('')
 
 watch(problemNumber, () => {
   submissionsPage.value = 1
@@ -48,6 +49,7 @@ watch(problemNumber, () => {
   solvedSort.value = 'time'
   recoveringProblem.value = false
   problemRecoveryAttempted.value = false
+  lastViewerProblemRefreshKey.value = ''
 })
 
 watch(shortCodeLanguageKey, () => {
@@ -415,25 +417,22 @@ onMounted(async () => {
 })
 
 watch(
-  [() => user.value?.id ?? null, () => user.value?.role ?? null, loaded],
-  async ([currentUserId, currentRole, sessionLoaded], [previousUserId, previousRole]) => {
-    if (!sessionLoaded || !problem.value || refreshingProblemPermissions.value) {
+  [problemNumber, () => user.value?.id ?? null, () => user.value?.role ?? null, loaded],
+  async ([currentProblemNumber, currentUserId, currentRole, sessionLoaded]) => {
+    if (
+      import.meta.server ||
+      !sessionLoaded ||
+      !problem.value ||
+      refreshingProblemPermissions.value
+    ) {
       return
     }
 
-    const userChanged =
-      currentUserId !== previousUserId || currentRole !== previousRole
-    if (!userChanged) {
+    const refreshKey = `${currentProblemNumber}:${currentUserId ?? 'guest'}:${currentRole ?? 'guest'}`
+    if (lastViewerProblemRefreshKey.value === refreshKey) {
       return
     }
-
-    const shouldRefreshForPermissions =
-      (shouldBeAbleToEdit.value && !problem.value.canEdit) ||
-      (!shouldBeAbleToEdit.value && !!problem.value.canEdit)
-
-    if (!shouldRefreshForPermissions) {
-      return
-    }
+    lastViewerProblemRefreshKey.value = refreshKey
 
     refreshingProblemPermissions.value = true
     try {
@@ -442,6 +441,7 @@ watch(
       refreshingProblemPermissions.value = false
     }
   },
+  { immediate: true },
 )
 
 watch([problemNumber, submissionsPage], async () => {

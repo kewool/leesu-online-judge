@@ -29,6 +29,7 @@ mathMarkdown.use(
     output: 'html',
     throwOnError: false,
     strict: false,
+    nonStandard: true,
   }),
 )
 
