@@ -661,6 +661,7 @@ model Submission {
   currentJudgeAttempt          JudgeAttempt?                @relation("SubmissionCurrentJudgeAttempt", fields: [currentJudgeAttemptId], references: [id], onDelete: SetNull)
   judgeAttempts                JudgeAttempt[]               @relation("SubmissionJudgeAttempts")
   testcaseResults              SubmissionCaseResult[]
+  subtaskResults               SubmissionSubtaskResult[]
   rejudgeTaskItems             RejudgeTaskItem[]
   similarityProfile            SubmissionSimilarityProfile?
   similarityReviewsAsBaseline  SubmissionSimilarityReview[] @relation("SimilarityBaselineSubmission")
@@ -683,13 +684,25 @@ model SubmissionCaseResult {
   verdict        SubmissionVerdict
   runtimeMs      Float?
   memoryKb       Int?
-  score          Int               @default(0)
   stdoutPreview  String?           @db.Text
   stderrPreview  String?           @db.Text
   checkerMessage String?           @db.Text
   submission     Submission        @relation(fields: [submissionId], references: [id], onDelete: Cascade)
 
   @@unique([submissionId, caseIndex])
+}
+
+model SubmissionSubtaskResult {
+  submissionId String
+  subtaskIndex Int
+  title        String?
+  verdict      SubmissionVerdict
+  score        Int               @default(0)
+  maxScore     Int
+  caseIndexes  Int[]             @default([])
+  submission   Submission        @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@id([submissionId, subtaskIndex])
 }
 
 model JudgeAttempt {
@@ -726,6 +739,7 @@ model JudgeAttempt {
   rejudgeTask          RejudgeTask?             @relation(fields: [rejudgeTaskId], references: [id], onDelete: SetNull)
   triggeredBy          User?                    @relation("JudgeAttemptsTriggered", fields: [triggeredById], references: [id], onDelete: SetNull)
   cases                JudgeAttemptCaseResult[]
+  subtasks             JudgeAttemptSubtaskResult[]
 
   @@unique([submissionId, attemptNumber])
   @@index([submissionId, createdAt])
@@ -741,7 +755,6 @@ model JudgeAttemptCaseResult {
   verdict        SubmissionVerdict
   runtimeMs      Float?
   memoryKb       Int?
-  score          Int               @default(0)
   stdoutPreview  String?           @db.Text
   stderrPreview  String?           @db.Text
   checkerMessage String?           @db.Text
@@ -750,6 +763,19 @@ model JudgeAttemptCaseResult {
 
   @@unique([attemptId, caseIndex])
   @@index([attemptId, caseIndex])
+}
+
+model JudgeAttemptSubtaskResult {
+  attemptId    String
+  subtaskIndex Int
+  title        String?
+  verdict      SubmissionVerdict
+  score        Int               @default(0)
+  maxScore     Int
+  caseIndexes  Int[]             @default([])
+  attempt      JudgeAttempt      @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@id([attemptId, subtaskIndex])
 }
 
 model SubmissionSimilarityProfile {

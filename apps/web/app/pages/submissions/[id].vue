@@ -40,6 +40,7 @@ const canViewSource = computed(
   () => typeof submission.value?.sourceCode === "string",
 );
 const testcaseResults = computed(() => submission.value?.testcaseResults ?? []);
+const subtaskResults = computed(() => submission.value?.subtaskResults ?? []);
 const expandedCaseOutputKeys = ref(new Set<string>());
 const testcaseDisplayOffset = computed(() => {
   const indexes = testcaseResults.value
@@ -413,6 +414,78 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
+      <section v-if="subtaskResults.length > 0" class="ui-card">
+        <div class="ui-card-header">
+          <div class="ui-card-title">
+            {{ text("부분문제 결과", "Subtask results") }}
+          </div>
+        </div>
+        <div class="ui-card-content">
+          <div class="overflow-x-auto border border-border">
+            <table class="w-full caption-bottom text-sm">
+              <thead>
+                <tr class="border-b">
+                  <th
+                    class="h-12 w-24 px-4 text-left align-middle font-medium text-muted-foreground"
+                  >
+                    #
+                  </th>
+                  <th
+                    class="h-12 px-4 text-left align-middle font-medium text-muted-foreground"
+                  >
+                    {{ text("부분문제", "Subtask") }}
+                  </th>
+                  <th
+                    class="h-12 w-36 px-4 text-left align-middle font-medium text-muted-foreground"
+                  >
+                    {{ text("결과", "Result") }}
+                  </th>
+                  <th
+                    class="h-12 w-28 px-4 text-right align-middle font-medium text-muted-foreground"
+                  >
+                    {{ text("점수", "Score") }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="item in subtaskResults"
+                  :key="item.subtaskIndex"
+                  class="border-b transition-colors hover:bg-muted/50"
+                >
+                  <td class="p-4 align-middle font-mono">
+                    {{ item.subtaskIndex }}
+                  </td>
+                  <td class="p-4 align-middle">
+                    <div class="font-medium">
+                      {{ item.title || text("부분문제", "Subtask") }}
+                    </div>
+                    <div class="mt-1 font-mono text-xs text-muted-foreground">
+                      cases {{ item.caseIndexes.join(", ") }}
+                    </div>
+                  </td>
+                  <td class="p-4 align-middle">
+                    <span
+                      :class="[
+                        'ui-badge ui-badge-outline',
+                        getVerdictClass(null, item.verdict),
+                      ]"
+                    >
+                      {{ getVerdictLabel(null, item.verdict) }}
+                    </span>
+                  </td>
+                  <td
+                    class="p-4 text-right align-middle font-mono text-muted-foreground"
+                  >
+                    {{ item.score }} / {{ item.maxScore }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <section class="ui-card">
         <div class="ui-card-header">
           <div class="ui-card-title">
@@ -527,11 +600,6 @@ onBeforeUnmount(() => {
                     {{ text("메모리", "Memory") }}
                   </th>
                   <th
-                    class="h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground"
-                  >
-                    {{ text("점수", "Score") }}
-                  </th>
-                  <th
                     class="h-12 w-28 px-4 text-right align-middle font-medium text-muted-foreground"
                   >
                     stdout/stderr
@@ -567,11 +635,6 @@ onBeforeUnmount(() => {
                     >
                       {{ formatMemoryKb(item.memoryKb, item.verdict) }}
                     </td>
-                    <td
-                      class="p-4 text-right align-middle font-mono text-muted-foreground"
-                    >
-                      {{ item.score }}
-                    </td>
                     <td class="p-4 text-right align-middle">
                       <button
                         v-if="hasCaseOutput(item)"
@@ -594,7 +657,7 @@ onBeforeUnmount(() => {
                     v-if="hasCaseOutput(item) && isCaseOutputExpanded(item)"
                     class="border-b bg-muted/30"
                   >
-                    <td colspan="6" class="p-4">
+                    <td colspan="5" class="p-4">
                       <div class="grid gap-4 lg:grid-cols-2">
                         <div v-if="item.stdoutPreview">
                           <div

@@ -130,6 +130,15 @@ type FinalizedCase = {
   compilerOutput?: string;
 };
 
+type FinalizedSubtask = {
+  subtaskIndex: number;
+  title?: string;
+  verdict: SubmissionVerdict;
+  score: number;
+  maxScore: number;
+  caseIndexes: number[];
+};
+
 type FinalizeSubmissionOptions = {
   startedAt: Date;
   judgeAttemptId: string;
@@ -985,10 +994,15 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           manifest,
           judgedCases,
         );
+        const finalizedSubtasks = buildFinalizedSubtasks(
+          manifest,
+          judgedCases,
+        );
         const finalizeResult = await this.finalizeSubmission(
           submission,
           judgeBatch.id,
           finalizedCases,
+          finalizedSubtasks,
           {
             startedAt: judgedStartedAt,
             judgeAttemptId: judgeAttempt.id,
@@ -1278,6 +1292,11 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       where: { submissionId: submission.id },
       orderBy: { caseIndex: 'asc' },
     });
+    const visibleSubtasks =
+      await this.mainPrisma.submissionSubtaskResult.findMany({
+        where: { submissionId: submission.id },
+        orderBy: { subtaskIndex: 'asc' },
+      });
     const finishedAt = submission.finishedAt ?? new Date();
 
     await this.mainPrisma.$transaction(async (tx) => {
@@ -1337,10 +1356,23 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             verdict: item.verdict,
             runtimeMs: item.runtimeMs,
             memoryKb: item.memoryKb,
-            score: item.score,
             stdoutPreview: trimPreview(item.stdoutPreview ?? undefined),
             stderrPreview: trimPreview(item.stderrPreview ?? undefined),
             checkerMessage: trimPreview(item.checkerMessage ?? undefined),
+          })),
+        });
+      }
+
+      if (visibleSubtasks.length > 0) {
+        await tx.judgeAttemptSubtaskResult.createMany({
+          data: visibleSubtasks.map((item) => ({
+            attemptId: attempt.id,
+            subtaskIndex: item.subtaskIndex,
+            title: item.title,
+            verdict: item.verdict,
+            score: item.score,
+            maxScore: item.maxScore,
+            caseIndexes: item.caseIndexes,
           })),
         });
       }
@@ -3421,11 +3453,15 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     tx: Prisma.TransactionClient,
     attemptId: string,
     cases: FinalizedCase[],
+    subtasks: FinalizedSubtask[],
     aggregate: ReturnType<typeof aggregateVerdict>,
     finishedAt: Date,
     appliedAt: Date | null,
   ) {
     await tx.judgeAttemptCaseResult.deleteMany({
+      where: { attemptId },
+    });
+    await tx.judgeAttemptSubtaskResult.deleteMany({
       where: { attemptId },
     });
 
@@ -3437,11 +3473,24 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           verdict: item.verdict,
           runtimeMs: item.runtimeMs,
           memoryKb: item.memoryKb,
-          score: item.score,
           stdoutPreview: trimPreview(item.stdoutPreview),
           stderrPreview: trimPreview(item.stderrPreview),
           checkerMessage: trimPreview(item.checkerMessage),
           compilerOutput: trimPreview(item.compilerOutput),
+        })),
+      });
+    }
+
+    if (subtasks.length > 0) {
+      await tx.judgeAttemptSubtaskResult.createMany({
+        data: subtasks.map((item) => ({
+          attemptId,
+          subtaskIndex: item.subtaskIndex,
+          title: item.title,
+          verdict: item.verdict,
+          score: item.score,
+          maxScore: item.maxScore,
+          caseIndexes: item.caseIndexes,
         })),
       });
     }
@@ -3487,9 +3536,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     },
     judgeBatchId: string,
     cases: FinalizedCase[],
+    subtasks: FinalizedSubtask[],
     options: FinalizeSubmissionOptions,
   ): Promise<FinalizeSubmissionResult> {
-    const aggregate = aggregateVerdict(cases);
+    const aggregate = aggregateVerdict(cases, subtasks);
     const finishedAt = new Date();
 
     if (
@@ -3501,6 +3551,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           tx,
           options.judgeAttemptId,
           cases,
+          subtasks,
           aggregate,
           finishedAt,
           null,
@@ -3520,12 +3571,16 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         tx,
         options.judgeAttemptId,
         cases,
+        subtasks,
         aggregate,
         finishedAt,
         finishedAt,
       );
 
       await tx.submissionCaseResult.deleteMany({
+        where: { submissionId: submission.id },
+      });
+      await tx.submissionSubtaskResult.deleteMany({
         where: { submissionId: submission.id },
       });
 
@@ -3537,10 +3592,23 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             verdict: item.verdict,
             runtimeMs: item.runtimeMs,
             memoryKb: item.memoryKb,
-            score: item.score,
             stdoutPreview: trimPreview(item.stdoutPreview),
             stderrPreview: trimPreview(item.stderrPreview),
             checkerMessage: trimPreview(item.checkerMessage),
+          })),
+        });
+      }
+
+      if (subtasks.length > 0) {
+        await tx.submissionSubtaskResult.createMany({
+          data: subtasks.map((item) => ({
+            submissionId: submission.id,
+            subtaskIndex: item.subtaskIndex,
+            title: item.title,
+            verdict: item.verdict,
+            score: item.score,
+            maxScore: item.maxScore,
+            caseIndexes: item.caseIndexes,
           })),
         });
       }
@@ -4511,6 +4579,50 @@ function applyManifestScoringToCases(
   }));
 }
 
+function buildFinalizedSubtasks(
+  manifest: ProblemManifest,
+  cases: FinalizedCase[],
+): FinalizedSubtask[] {
+  const subtasks = normalizeManifestSubtasks(manifest);
+  if (subtasks.length === 0) {
+    return [];
+  }
+
+  const caseByIndex = new Map(cases.map((item) => [item.caseIndex, item]));
+  const firstNonAccepted = cases.find(
+    (item) => item.verdict !== SubmissionVerdict.ACCEPTED,
+  );
+
+  return subtasks.map((subtask) => {
+    const subtaskCases = subtask.caseIndexes
+      .map((caseIndex) => caseByIndex.get(caseIndex))
+      .filter((item): item is FinalizedCase => item !== undefined);
+    const firstFailedCase = subtaskCases.find(
+      (item) => item.verdict !== SubmissionVerdict.ACCEPTED,
+    );
+    const accepted =
+      subtask.caseIndexes.length > 0 &&
+      subtask.caseIndexes.every(
+        (caseIndex) =>
+          caseByIndex.get(caseIndex)?.verdict === SubmissionVerdict.ACCEPTED,
+      );
+    const verdict = accepted
+      ? SubmissionVerdict.ACCEPTED
+      : (firstFailedCase?.verdict ??
+        firstNonAccepted?.verdict ??
+        SubmissionVerdict.SYSTEM_ERROR);
+
+    return {
+      subtaskIndex: subtask.index,
+      title: subtask.title,
+      verdict,
+      score: accepted ? subtask.score : 0,
+      maxScore: subtask.score,
+      caseIndexes: [...subtask.caseIndexes],
+    };
+  });
+}
+
 function normalizeManifestSubtasks(manifest: ProblemManifest) {
   const validCaseIndexes = new Set(manifest.cases.map((testcase) => testcase.index));
   const subtasks: Array<{
@@ -4608,11 +4720,14 @@ function getCaseDisplayOffset(judgeBatch: JudgeProgressBatch) {
   return executionIndexes.includes(0) ? 1 : 0;
 }
 
-function aggregateVerdict(cases: FinalizedCase[]) {
+function aggregateVerdict(cases: FinalizedCase[], subtasks: FinalizedSubtask[] = []) {
   const firstNonAccepted = cases.find(
     (item) => item.verdict !== SubmissionVerdict.ACCEPTED,
-  );
-  const score = cases.reduce((total, item) => total + item.score, 0);
+  ) ?? subtasks.find((item) => item.verdict !== SubmissionVerdict.ACCEPTED);
+  const score =
+    subtasks.length > 0
+      ? subtasks.reduce((total, item) => total + item.score, 0)
+      : cases.reduce((total, item) => total + item.score, 0);
   const runtimeMs = maxNullable(cases.map((item) => item.runtimeMs));
   const memoryKb = maxNullable(cases.map((item) => item.memoryKb));
   const compilerOutput = cases.find(

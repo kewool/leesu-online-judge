@@ -122,6 +122,7 @@ type PublicSubmissionJudgingProgress = Omit<
 type JudgeAttemptDebugRecord = Prisma.JudgeAttemptGetPayload<{
   include: {
     cases: true;
+    subtasks: true;
     triggeredBy: {
       select: {
         id: true;
@@ -547,6 +548,9 @@ export class SubmissionsService {
         testcaseResults: {
           orderBy: { caseIndex: 'asc' },
         },
+        subtaskResults: {
+          orderBy: { subtaskIndex: 'asc' },
+        },
       },
     });
 
@@ -793,6 +797,61 @@ export class SubmissionsService {
     return { task: updatedTask ?? task, dispatch };
   }
 
+  async rejudgeAll(actor: AuthenticatedUser | undefined) {
+    if (!actor) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+    if (actor.role !== UserRole.ADMIN && actor.role !== UserRole.MODERATOR) {
+      throw new ForbiddenException(
+        'Admin or moderator permission is required.',
+      );
+    }
+
+    const task = await this.prisma.rejudgeTask.create({
+      data: {
+        createdById: actor.sub,
+        reason: 'Manual full rejudge requested by admin.',
+      },
+    });
+
+    let dispatch: unknown = null;
+    try {
+      const response = await fetch(
+        `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/rejudge/${task.id}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-internal-token': apiConfig.internalServiceToken,
+          },
+        },
+      );
+
+      if (!response.ok) {
+        await this.prisma.rejudgeTask.update({
+          where: { id: task.id },
+          data: { status: RejudgeTaskStatus.FAILED, finishedAt: new Date() },
+        });
+        throw new BadGatewayException('Failed to dispatch rejudge task.');
+      }
+      dispatch = await response.json().catch(() => null);
+    } catch (error) {
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
+      await this.prisma.rejudgeTask.update({
+        where: { id: task.id },
+        data: { status: RejudgeTaskStatus.FAILED, finishedAt: new Date() },
+      });
+      throw new BadGatewayException('Failed to dispatch rejudge task.');
+    }
+
+    const updatedTask = await this.prisma.rejudgeTask.findUnique({
+      where: { id: task.id },
+    });
+    return { task: updatedTask ?? task, dispatch };
+  }
+
   async listJudgeAttempts(id: string, actor: AuthenticatedUser | undefined) {
     if (!actor) {
       throw new UnauthorizedException('Authentication is required.');
@@ -819,6 +878,9 @@ export class SubmissionsService {
       include: {
         cases: {
           orderBy: { caseIndex: 'asc' },
+        },
+        subtasks: {
+          orderBy: { subtaskIndex: 'asc' },
         },
         triggeredBy: {
           select: {
@@ -1511,6 +1573,12 @@ export class SubmissionsController {
   }
 
   @Roles('ADMIN', 'MODERATOR')
+  @Post('admin/submissions/rejudge-all')
+  async rejudgeAll(@CurrentUser() user: AuthenticatedUser | undefined) {
+    return this.submissionsService.rejudgeAll(user);
+  }
+
+  @Roles('ADMIN', 'MODERATOR')
   @Post('admin/submissions/:id/rejudge')
   async rejudge(
     @Param('id') id: string,
@@ -1548,10 +1616,17 @@ function serializeSubmission(
       verdict: SubmissionVerdict;
       runtimeMs: number | null;
       memoryKb: number | null;
-      score: number;
       stdoutPreview: string | null;
       stderrPreview: string | null;
       checkerMessage: string | null;
+    }>;
+    subtaskResults?: Array<{
+      subtaskIndex: number;
+      title: string | null;
+      verdict: SubmissionVerdict;
+      score: number;
+      maxScore: number;
+      caseIndexes: number[];
     }>;
   },
   sourceCode?: string,
@@ -1592,6 +1667,9 @@ function serializeSubmission(
       ...item,
       runtimeMs: serializeSubmissionRuntimeMs(item.runtimeMs, item.verdict),
       memoryKb: serializeSubmissionMemoryKb(item.memoryKb, item.verdict),
+    })),
+    subtaskResults: submission.subtaskResults?.map((item) => ({
+      ...item,
     })),
   };
 }
@@ -1670,11 +1748,18 @@ function serializeJudgeAttempt(
       verdict: item.verdict,
       runtimeMs: serializeSubmissionRuntimeMs(item.runtimeMs, item.verdict),
       memoryKb: serializeSubmissionMemoryKb(item.memoryKb, item.verdict),
-      score: item.score,
       stdoutPreview: item.stdoutPreview,
       stderrPreview: item.stderrPreview,
       checkerMessage: item.checkerMessage,
       compilerOutput: item.compilerOutput,
+    })),
+    subtasks: attempt.subtasks.map((item) => ({
+      subtaskIndex: item.subtaskIndex,
+      title: item.title,
+      verdict: item.verdict,
+      score: item.score,
+      maxScore: item.maxScore,
+      caseIndexes: item.caseIndexes,
     })),
   };
 }

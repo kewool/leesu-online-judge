@@ -47,6 +47,157 @@ const counts = computed(
 const activeItems = computed(() => data.value?.activeItems ?? []);
 const recentItems = computed(() => data.value?.recentItems ?? []);
 const recentTotal = computed(() => data.value?.recentPagination?.total ?? 0);
+const rejudgeProblemNumber = ref("");
+const rejudgeSubmitting = ref(false);
+const rejudgeAllSubmitting = ref(false);
+const rejudgingSubmissionIds = ref(new Set<string>());
+const rejudgeMessage = ref("");
+const rejudgeError = ref("");
+
+function formatRejudgeStartedMessage(
+  label: string,
+  response: any,
+  fallbackCount = 0,
+) {
+  const queuedCount = Number(
+    response?.dispatch?.queued ?? response?.task?.targetCount ?? fallbackCount,
+  );
+  const taskId = response?.task?.id ? String(response.task.id) : "";
+
+  return text(
+    "{label} 재채점을 시작했습니다. 대상 제출 {count}개{taskSuffix}",
+    "Started rejudging {label}. Target submissions: {count}{taskSuffix}",
+    {
+      label,
+      count: queuedCount,
+      taskSuffix: taskId ? ` · task ${taskId}` : "",
+    },
+  );
+}
+
+async function submitProblemRejudge() {
+  const rawProblemNumber = rejudgeProblemNumber.value.trim();
+  const problemNumber = Number(rawProblemNumber);
+
+  rejudgeMessage.value = "";
+  rejudgeError.value = "";
+
+  if (!Number.isInteger(problemNumber) || problemNumber < 1) {
+    rejudgeError.value = text(
+      "올바른 문제 번호를 입력하세요.",
+      "Enter a valid problem number.",
+    );
+    return;
+  }
+
+  rejudgeSubmitting.value = true;
+
+  try {
+    const response = await useApi<any>(
+      `/admin/problems/${problemNumber}/rejudge`,
+      {
+        method: "POST",
+      },
+    );
+    const queuedCount = Number(
+      response?.dispatch?.queued ?? response?.task?.targetCount ?? 0,
+    );
+    const taskId = response?.task?.id ? String(response.task.id) : "";
+
+    rejudgeMessage.value = text(
+      "#{problemNumber}번 문제 재채점을 시작했습니다. 대상 제출 {count}개{taskSuffix}",
+      "Started rejudging problem #{problemNumber}. Target submissions: {count}{taskSuffix}",
+      {
+        problemNumber,
+        count: queuedCount,
+        taskSuffix: taskId ? ` · task ${taskId}` : "",
+      },
+    );
+    rejudgeProblemNumber.value = "";
+    await refresh();
+    connectJudgingStream();
+  } catch (error: any) {
+    rejudgeError.value =
+      error?.data?.message ??
+      text("재채점을 시작하지 못했습니다.", "Failed to start rejudging.");
+  } finally {
+    rejudgeSubmitting.value = false;
+  }
+}
+
+async function submitAllRejudge() {
+  rejudgeMessage.value = "";
+  rejudgeError.value = "";
+
+  if (
+    !window.confirm(
+      text(
+        "완료/실패 상태의 모든 제출을 다시 채점합니다. 계속할까요?",
+        "Rejudge every completed or failed submission. Continue?",
+      ),
+    )
+  ) {
+    return;
+  }
+
+  rejudgeAllSubmitting.value = true;
+
+  try {
+    const response = await useApi<any>("/admin/submissions/rejudge-all", {
+      method: "POST",
+    });
+    rejudgeMessage.value = formatRejudgeStartedMessage(
+      text("전체 제출", "all submissions"),
+      response,
+    );
+    await refresh();
+    connectJudgingStream();
+  } catch (error: any) {
+    rejudgeError.value =
+      error?.data?.message ??
+      text("전체 재채점을 시작하지 못했습니다.", "Failed to start full rejudge.");
+  } finally {
+    rejudgeAllSubmitting.value = false;
+  }
+}
+
+async function submitSingleRejudge(item: any) {
+  const submissionId = String(item?.id ?? "");
+  if (!submissionId || rejudgingSubmissionIds.value.has(submissionId)) {
+    return;
+  }
+
+  rejudgeMessage.value = "";
+  rejudgeError.value = "";
+  rejudgingSubmissionIds.value = new Set([
+    ...rejudgingSubmissionIds.value,
+    submissionId,
+  ]);
+
+  try {
+    const response = await useApi<any>(
+      `/admin/submissions/${submissionId}/rejudge`,
+      {
+        method: "POST",
+      },
+    );
+    rejudgeMessage.value = formatRejudgeStartedMessage(
+      `#${item?.problem?.number ?? "-"} ${item?.problem?.title ?? ""}`.trim(),
+      response,
+      1,
+    );
+    await refresh();
+    connectJudgingStream();
+  } catch (error: any) {
+    rejudgeError.value =
+      error?.data?.message ??
+      text("제출 재채점을 시작하지 못했습니다.", "Failed to start submission rejudge.");
+  } finally {
+    const next = new Set(rejudgingSubmissionIds.value);
+    next.delete(submissionId);
+    rejudgingSubmissionIds.value = next;
+  }
+}
 
 function getKindLabel(kind?: string) {
   if (kind === "VERIFICATION") {
@@ -179,6 +330,90 @@ onBeforeUnmount(() => {
 
       <AdminNav current="judging" />
 
+      <section class="ui-card mb-6">
+        <div class="ui-card-header">
+          <div class="ui-card-title">
+            {{ text("문제 재채점", "Problem rejudge") }}
+          </div>
+          <div class="ui-card-description">
+            {{
+              text(
+                "해당 문제의 완료/실패 상태인 모든 제출을 다시 채점합니다.",
+                "Rejudge every completed or failed submission for the selected problem.",
+              )
+            }}
+          </div>
+        </div>
+        <div class="ui-card-content space-y-4">
+          <form
+            class="flex flex-col gap-3 sm:flex-row"
+            @submit.prevent="submitProblemRejudge"
+          >
+            <label class="sr-only" for="rejudge-problem-number">
+              {{ text("문제 번호", "Problem number") }}
+            </label>
+            <input
+              id="rejudge-problem-number"
+              v-model="rejudgeProblemNumber"
+              class="ui-input sm:max-w-48"
+              inputmode="numeric"
+              min="1"
+              pattern="[0-9]*"
+              placeholder="1013"
+              type="number"
+            />
+            <button
+              class="ui-button"
+              :disabled="rejudgeSubmitting"
+              type="submit"
+            >
+              {{
+                rejudgeSubmitting
+                  ? text("재채점 시작 중...", "Starting rejudge...")
+                  : text("재채점 시작", "Start rejudge")
+              }}
+            </button>
+          </form>
+
+          <div v-if="rejudgeError" class="ui-alert ui-alert-destructive">
+            {{ rejudgeError }}
+          </div>
+          <div v-if="rejudgeMessage" class="ui-alert">
+            {{ rejudgeMessage }}
+          </div>
+        </div>
+      </section>
+
+      <section class="ui-card mb-6 border-destructive/30">
+        <div class="ui-card-header">
+          <div class="ui-card-title">
+            {{ text("전체 재채점", "Full rejudge") }}
+          </div>
+          <div class="ui-card-description">
+            {{
+              text(
+                "완료/실패 상태의 모든 제출을 다시 채점합니다. 실행 전에 확인 알림이 한 번 표시됩니다.",
+                "Rejudge every completed or failed submission. A confirmation prompt is shown before starting.",
+              )
+            }}
+          </div>
+        </div>
+        <div class="ui-card-content">
+          <button
+            type="button"
+            class="ui-button ui-button-destructive"
+            :disabled="rejudgeAllSubmitting"
+            @click="submitAllRejudge"
+          >
+            {{
+              rejudgeAllSubmitting
+                ? text("전체 재채점 시작 중...", "Starting full rejudge...")
+                : text("전체 재채점 시작", "Start full rejudge")
+            }}
+          </button>
+        </div>
+      </section>
+
       <section class="mb-6 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
         <div class="ui-card">
           <div class="ui-card-header pb-2">
@@ -297,6 +532,19 @@ onBeforeUnmount(() => {
                     >
                       {{ getVerdictLabel(item.status, item.verdict) }}
                     </span>
+                    <button
+                      v-if="item.status === 'COMPLETED' || item.status === 'FAILED'"
+                      type="button"
+                      class="ui-button ui-button-outline h-8 px-3 text-xs"
+                      :disabled="rejudgingSubmissionIds.has(item.id)"
+                      @click="submitSingleRejudge(item)"
+                    >
+                      {{
+                        rejudgingSubmissionIds.has(item.id)
+                          ? text("요청 중...", "Requesting...")
+                          : text("재채점", "Rejudge")
+                      }}
+                    </button>
                   </div>
                 </div>
 
@@ -365,6 +613,18 @@ onBeforeUnmount(() => {
                     >
                       {{ getVerdictLabel(item.status, item.verdict) }}
                     </span>
+                    <button
+                      type="button"
+                      class="ui-button ui-button-outline h-8 px-3 text-xs"
+                      :disabled="rejudgingSubmissionIds.has(item.id)"
+                      @click="submitSingleRejudge(item)"
+                    >
+                      {{
+                        rejudgingSubmissionIds.has(item.id)
+                          ? text("요청 중...", "Requesting...")
+                          : text("재채점", "Rejudge")
+                      }}
+                    </button>
                   </div>
                 </div>
 

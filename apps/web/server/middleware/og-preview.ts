@@ -132,7 +132,12 @@ async function resolveOgMeta(context: {
           ? `${stats.join(' · ')}. ${baseDescription}`
           : baseDescription,
         url: absoluteUrl(context.siteUrl, context.path),
-        image: absoluteUrl(context.siteUrl, '/og/default.png'),
+        image: absoluteUrl(
+          context.siteUrl,
+          `/og/problems/${problem.number}.png?${new URLSearchParams({
+            tier: problem.problemTier ?? 'Unrated',
+          }).toString()}`,
+        ),
         type: 'article',
       }
     }
