@@ -77,7 +77,7 @@ function createDefaultSvg() {
       <stop offset="0.56" stop-color="#0b1020"/>
       <stop offset="1" stop-color="#020617"/>
     </linearGradient>
-    <linearGradient id="defaultAccent" x1="132" y1="439" x2="672" y2="439" gradientUnits="userSpaceOnUse">
+    <linearGradient id="defaultAccent" x1="132" y1="418" x2="672" y2="418" gradientUnits="userSpaceOnUse">
       <stop stop-color="#8b5cf6"/>
       <stop offset="1" stop-color="#14b8a6"/>
     </linearGradient>
@@ -107,9 +107,9 @@ function createDefaultSvg() {
   <text x="132" y="316" fill="#f8fafc" font-family="${fontStack()}" font-size="92" font-weight="900" letter-spacing="-4">Online Judge</text>
   <text x="136" y="388" fill="#cbd5e1" font-family="${fontStack()}" font-size="30" font-weight="700">문제를 풀고, 제출하고, 랭킹을 확인하세요.</text>
 
-  <rect x="132" y="434" width="540" height="10" rx="5" fill="url(#defaultAccent)" opacity="0.95"/>
-  <text x="136" y="498" fill="#94a3b8" font-family="${fontStack()}" font-size="22" font-weight="800" letter-spacing="0.5">Problems · Submissions · Rankings</text>
-  <text x="136" y="528" fill="#64748b" font-family="${fontStack()}" font-size="17" font-weight="700" letter-spacing="0.7">Leesu Online Judge</text>
+  <rect x="132" y="414" width="540" height="10" rx="5" fill="url(#defaultAccent)" opacity="0.95"/>
+  <text x="136" y="486" fill="#94a3b8" font-family="${fontStack()}" font-size="22" font-weight="800" letter-spacing="0.5">Problems · Submissions · Rankings</text>
+  <text x="136" y="516" fill="#64748b" font-family="${fontStack()}" font-size="17" font-weight="700" letter-spacing="0.7">Leesu Online Judge</text>
 
   <g transform="translate(786 157)">
     <rect x="0" y="0" width="282" height="316" rx="34" fill="#ffffff" opacity="0.07"/>

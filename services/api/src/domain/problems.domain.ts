@@ -964,6 +964,7 @@ export class ProblemsService {
         firstPublishedAt: true,
         judgeDataStatus: true,
         verificationStatus: true,
+        verificationRequiredAt: true,
         judgeStrategy: true,
         summary: true,
         statementMd: true,
@@ -1068,6 +1069,11 @@ export class ProblemsService {
     const shouldMarkFirstPublished =
       nextVisibility === ProblemVisibility.PUBLIC &&
       existing.firstPublishedAt === null;
+    const shouldRejudgeAfterRepublish =
+      nextVisibility === ProblemVisibility.PUBLIC &&
+      existing.visibility !== ProblemVisibility.PUBLIC &&
+      existing.firstPublishedAt !== null &&
+      existing.verificationRequiredAt > existing.firstPublishedAt;
 
     const tagsUpdate =
       dto.tags === undefined
@@ -1143,7 +1149,19 @@ export class ProblemsService {
       await this.syncProblemToJudgeBackend(problem.number);
     }
 
-    return { problem: serializeProblem(problem, actor) };
+    const rejudge = shouldRejudgeAfterRepublish
+      ? await this.createAndDispatchProblemRejudgeTask({
+          problemId: problem.id,
+          problemNumber: problem.number,
+          createdById: actor.sub,
+          reason: `Problem ${problem.number} republished after judge data verification.`,
+        })
+      : null;
+
+    return {
+      problem: serializeProblem(problem, actor),
+      ...(rejudge ? { rejudge } : {}),
+    };
   }
 
   async delete(problemNumber: number, actor: AuthenticatedUser | undefined) {
@@ -2588,11 +2606,25 @@ export class ProblemsService {
       throw new NotFoundException('Problem does not exist.');
     }
 
+    return this.createAndDispatchProblemRejudgeTask({
+      problemId: problem.id,
+      problemNumber: problem.number,
+      createdById: user.sub,
+      reason: `Manual problem rejudge requested for problem ${problem.number}.`,
+    });
+  }
+
+  private async createAndDispatchProblemRejudgeTask(input: {
+    problemId: string;
+    problemNumber: number;
+    createdById: string;
+    reason: string;
+  }) {
     const task = await this.prisma.rejudgeTask.create({
       data: {
-        createdById: user.sub,
-        problemId: problem.id,
-        reason: `Manual problem rejudge requested for problem ${problem.number}.`,
+        createdById: input.createdById,
+        problemId: input.problemId,
+        reason: input.reason,
       },
     });
 
@@ -2627,6 +2659,10 @@ export class ProblemsService {
         where: { id: task.id },
         data: { status: RejudgeTaskStatus.FAILED, finishedAt: new Date() },
       });
+      this.logger.error(
+        `Failed to dispatch problem rejudge for problem #${input.problemNumber}. task=${task.id} error=${error instanceof Error ? error.message : String(error)}`,
+        error instanceof Error ? error.stack : undefined,
+      );
       throw new BadGatewayException('Failed to dispatch rejudge task.');
     }
   }

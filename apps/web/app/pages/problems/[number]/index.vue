@@ -29,7 +29,7 @@ const mySubmissionsPage = ref(1)
 const shortCodePage = ref(1)
 const solvedPage = ref(1)
 const discussionPage = ref(1)
-const shortCodeLanguageKey = ref('all')
+const shortCodeLanguageKey = ref(getPreferredShortCodeLanguageKey())
 const solvedLanguageKey = ref('all')
 const solvedSort = ref('time')
 const bookmarkBusy = ref(false)
@@ -44,7 +44,7 @@ watch(problemNumber, () => {
   shortCodePage.value = 1
   solvedPage.value = 1
   discussionPage.value = 1
-  shortCodeLanguageKey.value = 'all'
+  shortCodeLanguageKey.value = getPreferredShortCodeLanguageKey()
   solvedLanguageKey.value = 'all'
   solvedSort.value = 'time'
   recoveringProblem.value = false
@@ -63,6 +63,15 @@ watch(solvedLanguageKey, () => {
 watch(solvedSort, () => {
   solvedPage.value = 1
 })
+
+watch(
+  () => user.value?.preferredLanguage,
+  (preferredLanguage) => {
+    if (shortCodeLanguageKey.value === 'all' && preferredLanguage) {
+      shortCodeLanguageKey.value = preferredLanguage
+    }
+  },
+)
 
 const submissionsQuery = computed(() => {
   const params = new URLSearchParams({
@@ -179,13 +188,29 @@ const discussionsPagination = computed(
   () => postsData.value?.pagination ?? emptyPagination,
 )
 const examples = computed(() => problem.value?.examples ?? [])
-const languageOptions = computed(() => [
-  { key: 'all', label: text('전체 언어', 'All languages') },
-  ...((languagesData.value?.items ?? []).map((language) => ({
+function getPreferredShortCodeLanguageKey() {
+  return user.value?.preferredLanguage || 'all'
+}
+
+const languageOptions = computed(() => {
+  const languages = (languagesData.value?.items ?? []).map((language) => ({
     key: language.key,
     label: language.label,
-  }))),
-])
+  }))
+  const preferredLanguageKey = getPreferredShortCodeLanguageKey()
+  const preferredLanguage = languages.find(
+    (language) => language.key === preferredLanguageKey,
+  )
+  const restLanguages = preferredLanguage
+    ? languages.filter((language) => language.key !== preferredLanguage.key)
+    : languages
+
+  return [
+    { key: 'all', label: text('전체 언어', 'All languages') },
+    ...(preferredLanguage ? [preferredLanguage] : []),
+    ...restLanguages,
+  ]
+})
 const solvedSortOptions = computed(() => [
   { value: 'time', label: text('실행 시간순', 'Runtime') },
   { value: 'memory', label: text('메모리순', 'Memory') },
