@@ -121,6 +121,10 @@ const userSubmissions = computed(() => profileBundle.data.value?.submissions?.it
 const userWorkbooks = computed(() => profileBundle.data.value?.workbooks?.items ?? [])
 const userPosts = computed(() => profileBundle.data.value?.posts?.items ?? [])
 
+function canViewSubmissionDetail(submission: any) {
+  return submission?.canViewDetail === true
+}
+
 const solvedPagination = computed(
   () => profileBundle.data.value?.solved?.pagination ?? { page: 1, pageSize: 24, total: 0 },
 )
@@ -534,11 +538,20 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             </div>
             <div class="flex flex-wrap items-center gap-2 sm:gap-4">
               <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(submission.languageKey) }}</span>
-              <NuxtLink :to="`/submissions/${submission.id}`" class="inline-flex">
+              <NuxtLink v-if="canViewSubmissionDetail(submission)" :to="`/submissions/${submission.id}`" class="inline-flex">
                 <span :class="['ui-badge ui-badge-outline', getVerdictClass(submission.status, submission.verdict)]">
                   {{ getVerdictLabel(submission.status, submission.verdict) }}
                 </span>
               </NuxtLink>
+              <span
+                v-else
+                :class="[
+                  'ui-badge ui-badge-outline cursor-default',
+                  getVerdictClass(submission.status, submission.verdict),
+                ]"
+              >
+                {{ getVerdictLabel(submission.status, submission.verdict) }}
+              </span>
               <span class="font-mono text-sm text-muted-foreground">
                 {{ formatSourceLength(submission.sourceLength) }}
               </span>

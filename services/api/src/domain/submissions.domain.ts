@@ -323,6 +323,7 @@ export class SubmissionsService {
         const serialized = serializeSubmission(
           inFlightDuplicate,
           dto.sourceCode,
+          user,
         );
         return {
           submission: attachQueuedProgress(serialized),
@@ -408,7 +409,7 @@ export class SubmissionsService {
 
       await this.dispatchToOrchestrator(submission.id);
 
-      const serialized = serializeSubmission(submission, dto.sourceCode);
+      const serialized = serializeSubmission(submission, dto.sourceCode, user);
       return {
         submission: attachQueuedProgress(serialized),
       };
@@ -512,7 +513,7 @@ export class SubmissionsService {
     ]);
 
     return {
-      items: items.map((item) => serializeSubmission(item)),
+      items: items.map((item) => serializeSubmission(item, undefined, currentUser)),
       pagination: {
         page,
         pageSize,
@@ -565,7 +566,7 @@ export class SubmissionsService {
       ? await this.getSubmissionSource(submission.sourceStorageKey)
       : undefined;
 
-    const serialized = serializeSubmission(submission, sourceCode);
+    const serialized = serializeSubmission(submission, sourceCode, currentUser);
     const judgingProgress = await this.fetchJudgingProgress(
       submission.id,
       submission.status,
@@ -1412,9 +1413,11 @@ function serializeSubmission(
     }>;
   },
   sourceCode?: string,
+  currentUser?: AuthenticatedUser,
 ) {
   return {
     id: submission.id,
+    canViewDetail: canViewSubmission(submission, currentUser),
     kind:
       (submission as { kind?: SubmissionKind }).kind ?? SubmissionKind.NORMAL,
     languageKey: submission.languageKey,

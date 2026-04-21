@@ -203,6 +203,9 @@ const canSubmit = computed(
     ((problem.value?.visibility === 'PUBLIC' && !isOwnPublishedProblem.value) ||
       (problem.value?.visibility !== 'PUBLIC' && problem.value?.canEdit)),
 )
+function canViewSubmissionDetail(submission: any) {
+  return submission?.canViewDetail === true
+}
 const shouldBeAbleToEdit = computed(
   () =>
     !!user.value &&
@@ -824,7 +827,7 @@ async function toggleBookmark() {
                   </span>
                 </td>
                 <td class="p-4 align-middle">
-                  <NuxtLink :to="`/submissions/${submission.id}`" class="inline-flex">
+                  <NuxtLink v-if="canViewSubmissionDetail(submission)" :to="`/submissions/${submission.id}`" class="inline-flex">
                     <span
                       :class="[
                         'ui-badge ui-badge-outline',
@@ -834,6 +837,15 @@ async function toggleBookmark() {
                       {{ getVerdictLabel(submission.status, submission.verdict) }}
                     </span>
                   </NuxtLink>
+                  <span
+                    v-else
+                    :class="[
+                      'ui-badge ui-badge-outline cursor-default',
+                      getVerdictClass(submission.status, submission.verdict),
+                    ]"
+                  >
+                    {{ getVerdictLabel(submission.status, submission.verdict) }}
+                  </span>
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground md:table-cell">
                   {{ formatRuntimeMs(submission.runtimeMs, submission.verdict) }}
@@ -886,7 +898,7 @@ async function toggleBookmark() {
                   </span>
                 </td>
                 <td class="p-4 align-middle">
-                  <NuxtLink :to="`/submissions/${submission.id}`" class="inline-flex">
+                  <NuxtLink v-if="canViewSubmissionDetail(submission)" :to="`/submissions/${submission.id}`" class="inline-flex">
                     <span
                       :class="[
                         'ui-badge ui-badge-outline',
@@ -896,6 +908,15 @@ async function toggleBookmark() {
                       {{ getVerdictLabel(submission.status, submission.verdict) }}
                     </span>
                   </NuxtLink>
+                  <span
+                    v-else
+                    :class="[
+                      'ui-badge ui-badge-outline cursor-default',
+                      getVerdictClass(submission.status, submission.verdict),
+                    ]"
+                  >
+                    {{ getVerdictLabel(submission.status, submission.verdict) }}
+                  </span>
                 </td>
                 <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground md:table-cell">
                   {{ formatRuntimeMs(submission.runtimeMs, submission.verdict) }}

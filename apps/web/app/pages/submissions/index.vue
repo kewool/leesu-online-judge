@@ -47,6 +47,18 @@ const [{ data, refresh }, { data: languagesData }] = await Promise.all([
 const submissions = computed(() => data.value?.items ?? [])
 const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
 const languages = computed(() => languagesData.value?.items ?? [])
+
+function canViewSubmissionDetail(submission: any) {
+  return submission?.canViewDetail === true
+}
+
+async function openSubmissionDetail(submission: any) {
+  if (!canViewSubmissionDetail(submission)) {
+    return
+  }
+
+  await navigateTo(`/submissions/${submission.id}`)
+}
 </script>
 
 <template>
@@ -97,11 +109,14 @@ const languages = computed(() => languagesData.value?.items ?? [])
           {{ text('제출 기록이 없습니다.', 'No submissions found.') }}
         </div>
 
-        <NuxtLink
+        <div
           v-for="submission in submissions"
           :key="submission.id"
-          :to="`/submissions/${submission.id}`"
-          class="block border border-border p-4 transition-colors hover:bg-muted/50"
+          :class="[
+            'block border border-border p-4 transition-colors',
+            canViewSubmissionDetail(submission) ? 'cursor-pointer hover:bg-muted/50' : 'cursor-default',
+          ]"
+          @click="openSubmissionDetail(submission)"
         >
           <div class="mb-3 flex items-start justify-between gap-3">
             <div class="min-w-0">
@@ -142,7 +157,7 @@ const languages = computed(() => languagesData.value?.items ?? [])
               <div class="mt-1 font-mono text-foreground">{{ formatDateTime(submission.submittedAt) }}</div>
             </div>
           </div>
-        </NuxtLink>
+        </div>
       </div>
 
       <div class="hidden overflow-x-auto border border-border md:block">
@@ -187,7 +202,7 @@ const languages = computed(() => languagesData.value?.items ?? [])
                 </span>
               </td>
               <td class="p-4 align-middle">
-                <NuxtLink :to="`/submissions/${submission.id}`" class="inline-flex">
+                <NuxtLink v-if="canViewSubmissionDetail(submission)" :to="`/submissions/${submission.id}`" class="inline-flex">
                   <span
                     :class="[
                       'ui-badge ui-badge-outline',
@@ -197,6 +212,15 @@ const languages = computed(() => languagesData.value?.items ?? [])
                     {{ getVerdictLabel(submission.status, submission.verdict) }}
                   </span>
                 </NuxtLink>
+                <span
+                  v-else
+                  :class="[
+                    'ui-badge ui-badge-outline cursor-default',
+                    getVerdictClass(submission.status, submission.verdict),
+                  ]"
+                >
+                  {{ getVerdictLabel(submission.status, submission.verdict) }}
+                </span>
               </td>
               <td class="hidden whitespace-nowrap p-4 text-right align-middle font-mono text-sm text-muted-foreground md:table-cell">
                 {{ formatRuntimeMs(submission.runtimeMs, submission.verdict) }}
