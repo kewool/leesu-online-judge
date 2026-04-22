@@ -1,6 +1,7 @@
 <script setup lang="ts">
 definePageMeta({
   titleText: { ko: '채점 데이터', en: 'Judge data' },
+  alias: ['/ai-ml/problems/:number/judge-data'],
   validate: (route) => /^\d+$/.test(String(route.params.number ?? '')),
 })
 
@@ -20,6 +21,12 @@ if (!user.value) {
 }
 
 const problemNumber = computed(() => String(route.params.number))
+const isAiMlProblemRoute = computed(() => route.path.startsWith('/ai-ml/problems/'))
+const problemDetailEndpoint = computed(() =>
+  isAiMlProblemRoute.value
+    ? `/problems/track/AI_ML/${problemNumber.value}`
+    : `/problems/${problemNumber.value}`,
+)
 const isSaving = ref(false)
 const isUpdatingDuelSettings = ref(false)
 const isDownloadingJudgeData = ref(false)
@@ -28,18 +35,27 @@ const testcaseFileInput = ref<HTMLInputElement | null>(null)
 const selectedTestcaseFile = ref<File | null>(null)
 const testcaseTemplateHref = '/examples/problem-testcases.json'
 
-const [problemBundle, judgeDataBundle] = await Promise.all([
-  useAsyncData(
-    () => `problem-judge-${problemNumber.value}`,
-    () => useApi<any>(`/problems/${problemNumber.value}`),
-  ),
-  useAsyncData(
-    () => `problem-judge-data-${problemNumber.value}`,
-    () => useApi<any>(`/problems/${problemNumber.value}/judge-data`),
-  ),
-])
-
+const problemBundle = await useAsyncData(
+  () => `problem-judge-${isAiMlProblemRoute.value ? 'ai-ml' : 'global'}-${problemNumber.value}`,
+  () => useApi<any>(problemDetailEndpoint.value),
+)
 const problem = computed(() => problemBundle.data.value?.problem)
+const effectiveProblemNumber = computed(() => String(problem.value?.number ?? problemNumber.value))
+const problemBasePath = computed(() => {
+  if (!problem.value) {
+    return isAiMlProblemRoute.value
+      ? `/ai-ml/problems/${problemNumber.value}`
+      : `/problems/${problemNumber.value}`
+  }
+
+  return problem.value.track === 'AI_ML'
+    ? `/ai-ml/problems/${problem.value.trackNumber ?? problem.value.number}`
+    : `/problems/${problem.value.number}`
+})
+const judgeDataBundle = await useAsyncData(
+  () => `problem-judge-data-${effectiveProblemNumber.value}`,
+  () => useApi<any>(`/problems/${effectiveProblemNumber.value}/judge-data`),
+)
 const judgeData = computed(() => judgeDataBundle.data.value?.judgeData)
 const isAdmin = computed(() => user.value?.role === 'ADMIN')
 const duelEligible = computed(() => judgeData.value?.duelEligible ?? problem.value?.duelEligible ?? true)
@@ -48,7 +64,7 @@ const currentSubtaskCount = computed(() => Number(judgeData.value?.subtaskCount 
 const currentTotalScore = computed(() => Number(judgeData.value?.totalScore ?? 0))
 
 if (problem.value && !problem.value.canEdit) {
-  await navigateTo(`/problems/${problemNumber.value}`)
+  await navigateTo(problemBasePath.value)
 }
 
 function openTestcaseFileDialog() {
@@ -91,7 +107,7 @@ async function saveJudgeData() {
     const formData = new FormData()
     formData.append('file', selectedTestcaseFile.value)
 
-    const response = await useApi<any>(`/problems/${problemNumber.value}/judge-data`, {
+    const response = await useApi<any>(`/problems/${effectiveProblemNumber.value}/judge-data`, {
       method: 'PATCH',
       body: formData,
     })
@@ -117,7 +133,7 @@ async function downloadJudgeData() {
   isDownloadingJudgeData.value = true
 
   try {
-    const response = await useApiRaw<Blob>(`/problems/${problemNumber.value}/judge-data/download`, {
+    const response = await useApiRaw<Blob>(`/problems/${effectiveProblemNumber.value}/judge-data/download`, {
       responseType: 'blob',
     })
     const blob = response._data
@@ -128,7 +144,7 @@ async function downloadJudgeData() {
     const href = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
     anchor.href = href
-    anchor.download = `problem-${problemNumber.value}-testcases.json`
+    anchor.download = `problem-${effectiveProblemNumber.value}-testcases.json`
     document.body.appendChild(anchor)
     anchor.click()
     anchor.remove()
@@ -147,7 +163,7 @@ async function updateDuelEligible(nextValue: boolean) {
   isUpdatingDuelSettings.value = true
 
   try {
-    const response = await useApi<any>(`/admin/problems/${problemNumber.value}/duel-settings`, {
+    const response = await useApi<any>(`/admin/problems/${effectiveProblemNumber.value}/duel-settings`, {
       method: 'PATCH',
       body: {
         duelEligible: nextValue,
@@ -177,13 +193,13 @@ async function updateDuelEligible(nextValue: boolean) {
     <main class="page-container">
       <div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <NuxtLink
-          :to="`/problems/${problemNumber}`"
+          :to="problemBasePath"
           class="text-sm text-muted-foreground hover:text-foreground"
         >
           {{ text('문제로 돌아가기', 'Back to problem') }}
         </NuxtLink>
         <NuxtLink
-          :to="`/problems/${problemNumber}/edit`"
+          :to="`${problemBasePath}/edit`"
           class="ui-button ui-button-outline ui-button-size-sm w-full sm:w-auto"
         >
           {{ text('문제 수정', 'Edit problem') }}
@@ -194,7 +210,9 @@ async function updateDuelEligible(nextValue: boolean) {
         <div class="ui-card">
           <div class="ui-card-header">
             <div class="ui-card-title flex flex-wrap items-center gap-3">
-              <span class="font-mono text-sm text-muted-foreground">#{{ problem.number }}</span>
+              <span class="font-mono text-sm text-muted-foreground">
+                {{ problem.track === 'AI_ML' ? `#${problem.trackNumber ?? problem.number}` : `#${problem.number}` }}
+              </span>
               <span>{{ problem.title }}</span>
             </div>
             <div class="ui-card-description flex flex-wrap gap-2">
@@ -340,7 +358,7 @@ async function updateDuelEligible(nextValue: boolean) {
           <div class="ui-card-content">
             <NuxtLink
               v-if="problem.judgeDataStatus === 'READY'"
-              :to="`/problems/${problem.number}/submit`"
+              :to="`${problemBasePath}/submit`"
               class="ui-button ui-button-outline ui-button-size-default"
             >
               {{ text('제출 페이지로 이동', 'Go to submission page') }}

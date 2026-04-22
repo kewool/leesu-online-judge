@@ -3,6 +3,7 @@ import { Bookmark, Clock, Database, MessageSquare, Save, StickyNote, Trash2 } fr
 
 definePageMeta({
   titleText: { ko: '문제 상세', en: 'Problem' },
+  alias: ['/ai-ml/problems/:number'],
   validate: (route) => /^\d+$/.test(String(route.params.number ?? '')),
 })
 
@@ -23,6 +24,12 @@ const {
 } = useUi()
 
 const problemNumber = computed(() => String(route.params.number))
+const isAiMlProblemRoute = computed(() => route.path.startsWith('/ai-ml/problems/'))
+const problemDetailEndpoint = computed(() =>
+  isAiMlProblemRoute.value
+    ? `/problems/track/AI_ML/${problemNumber.value}`
+    : `/problems/${problemNumber.value}`,
+)
 const loginRedirectPath = computed(() => buildLoginRedirectPath(route.fullPath))
 const submissionsPage = ref(1)
 const mySubmissionsPage = ref(1)
@@ -80,7 +87,7 @@ const submissionsQuery = computed(() => {
   const params = new URLSearchParams({
     page: String(submissionsPage.value),
     pageSize: '10',
-    problemNumber: problemNumber.value,
+    problemNumber: effectiveProblemNumber.value,
   })
   return params.toString()
 })
@@ -89,7 +96,7 @@ const mySubmissionsQuery = computed(() => {
   const params = new URLSearchParams({
     page: String(mySubmissionsPage.value),
     pageSize: '10',
-    problemNumber: problemNumber.value,
+    problemNumber: effectiveProblemNumber.value,
     mine: 'true',
   })
   return params.toString()
@@ -126,8 +133,8 @@ const solvedQuery = computed(() => {
 })
 
 const { data: problemData } = await useAsyncData(
-  () => `problem-${problemNumber.value}`,
-  () => useApi<any>(`/problems/${problemNumber.value}`),
+  () => `problem-${isAiMlProblemRoute.value ? 'ai-ml' : 'global'}-${problemNumber.value}`,
+  () => useApi<any>(problemDetailEndpoint.value),
 )
 const { data: languagesData, execute: loadLanguages } = await useLazyAsyncData(
   'problem-detail-languages',
@@ -170,6 +177,23 @@ const solvedLoading = ref(false)
 const discussionsLoading = ref(false)
 const noteLoading = ref(false)
 const problem = computed(() => problemData.value?.problem)
+const effectiveProblemNumber = computed(() => String(problem.value?.number ?? problemNumber.value))
+const problemNumberLabel = computed(() =>
+  problem.value?.track === 'AI_ML'
+    ? `#${problem.value.trackNumber ?? problem.value.number}`
+    : `#${problem.value?.number ?? problemNumber.value}`,
+)
+const problemBasePath = computed(() => {
+  if (!problem.value) {
+    return isAiMlProblemRoute.value
+      ? `/ai-ml/problems/${problemNumber.value}`
+      : `/problems/${problemNumber.value}`
+  }
+
+  return problem.value.track === 'AI_ML'
+    ? `/ai-ml/problems/${problem.value.trackNumber ?? problem.value.number}`
+    : `/problems/${problem.value.number}`
+})
 const submissions = computed(() => submissionsData.value?.items ?? [])
 const submissionsPagination = computed(
   () => submissionsData.value?.pagination ?? emptyPagination,
@@ -278,7 +302,7 @@ const hasOutputDescription = computed(() =>
 const constraintHtml = computed(() => useMarkdown(problem.value?.constraintMd ?? '', { math: true }))
 
 async function reloadProblem() {
-  problemData.value = await useApi<any>(`/problems/${problemNumber.value}`)
+  problemData.value = await useApi<any>(problemDetailEndpoint.value)
 }
 
 async function recoverProblemIfMissing() {
@@ -349,7 +373,7 @@ async function loadShortCodeRankings() {
   shortCodeLoading.value = true
   try {
     shortCodeRankingData.value = await useApi<any>(
-      `/problems/${problemNumber.value}/shortcode?${shortCodeQuery.value}`,
+      `/problems/${effectiveProblemNumber.value}/shortcode?${shortCodeQuery.value}`,
     )
   } finally {
     shortCodeLoading.value = false
@@ -360,7 +384,7 @@ async function loadSolvedUsers() {
   await ensureLanguagesLoaded()
   solvedLoading.value = true
   try {
-    solvedUsersData.value = await useApi<any>(`/problems/${problemNumber.value}/solved?${solvedQuery.value}`)
+    solvedUsersData.value = await useApi<any>(`/problems/${effectiveProblemNumber.value}/solved?${solvedQuery.value}`)
   } finally {
     solvedLoading.value = false
   }
@@ -370,7 +394,7 @@ async function loadDiscussions() {
   discussionsLoading.value = true
   try {
     postsData.value = await useApi<any>(
-      `/posts?page=${discussionPage.value}&pageSize=10&problemNumber=${problemNumber.value}`,
+      `/posts?page=${discussionPage.value}&pageSize=10&problemNumber=${effectiveProblemNumber.value}`,
     )
   } finally {
     discussionsLoading.value = false
@@ -385,7 +409,7 @@ async function loadNote() {
 
   noteLoading.value = true
   try {
-    noteData.value = await useApi<any>(`/problems/${problemNumber.value}/note`)
+    noteData.value = await useApi<any>(`/problems/${effectiveProblemNumber.value}/note`)
   } finally {
     noteLoading.value = false
   }
@@ -472,31 +496,31 @@ watch(
   { immediate: true },
 )
 
-watch([problemNumber, submissionsPage], async () => {
+watch([effectiveProblemNumber, submissionsPage], async () => {
   if (activeTab.value === 'submissions' || submissionsData.value) {
     await loadSubmissions()
   }
 })
 
-watch([problemNumber, mySubmissionsPage, () => user.value?.id ?? 'guest'], async () => {
+watch([effectiveProblemNumber, mySubmissionsPage, () => user.value?.id ?? 'guest'], async () => {
   if (activeTab.value === 'my-submissions' || mySubmissionsData.value) {
     await loadMySubmissions()
   }
 })
 
-watch([problemNumber, shortCodePage, shortCodeLanguageKey], async () => {
+watch([effectiveProblemNumber, shortCodePage, shortCodeLanguageKey], async () => {
   if (activeTab.value === 'shortcode' || shortCodeRankingData.value) {
     await loadShortCodeRankings()
   }
 })
 
-watch([problemNumber, solvedPage, solvedLanguageKey, solvedSort], async () => {
+watch([effectiveProblemNumber, solvedPage, solvedLanguageKey, solvedSort], async () => {
   if (activeTab.value === 'solved' || solvedUsersData.value) {
     await loadSolvedUsers()
   }
 })
 
-watch([problemNumber, discussionPage], async () => {
+watch([effectiveProblemNumber, discussionPage], async () => {
   if (activeTab.value === 'discussion' || postsData.value) {
     await loadDiscussions()
   }
@@ -579,7 +603,7 @@ async function toggleBookmark() {
         <div class="mb-4 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div class="min-w-0">
             <div class="mb-2 flex flex-wrap items-center gap-3">
-              <span class="font-mono text-muted-foreground">#{{ problem.number }}</span>
+              <span class="font-mono text-muted-foreground">{{ problemNumberLabel }}</span>
               <span class="ui-badge ui-badge-secondary">{{ getProblemVisibilityLabel(problem.visibility) }}</span>
             </div>
             <div class="flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
@@ -618,21 +642,21 @@ async function toggleBookmark() {
             </button>
             <NuxtLink
               v-if="problem.canEdit"
-              :to="`/problems/${problem.number}/judge-data`"
+              :to="`${problemBasePath}/judge-data`"
               class="ui-button ui-button-outline ui-button-size-default w-full lg:w-auto"
             >
               {{ text('채점 데이터', 'Judge data') }}
             </NuxtLink>
             <NuxtLink
               v-if="problem.canEdit"
-              :to="`/problems/${problem.number}/edit`"
+              :to="`${problemBasePath}/edit`"
               class="ui-button ui-button-outline ui-button-size-default w-full lg:w-auto"
             >
               {{ text('문제 수정', 'Edit problem') }}
             </NuxtLink>
             <NuxtLink
               v-if="user && canSubmit"
-              :to="`/problems/${problem.number}/submit`"
+              :to="`${problemBasePath}/submit`"
               class="ui-button ui-button-default ui-button-size-default w-full lg:w-auto"
             >
               {{ submitButtonLabel }}

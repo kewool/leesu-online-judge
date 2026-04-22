@@ -146,7 +146,7 @@ const { data, pending, refresh } = useLazyAsyncData(
 )
 const { data: tagsData, pending: tagsPending } = useLazyAsyncData(
   'problems-popular-tags',
-  () => useApi<any>('/problem-tags?page=1&pageSize=12&sort=popular'),
+  () => useApi<any>('/problem-tags?page=1&pageSize=12&sort=popular&track=ALGORITHM'),
 )
 
 const problems = computed(() => data.value?.items ?? [])

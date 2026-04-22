@@ -611,6 +611,25 @@ export class ProblemsService {
     };
   }
 
+  async detailByTrackNumber(
+    track: ProblemTrack,
+    trackNumber: number,
+    user?: AuthenticatedUser,
+  ) {
+    const problem = await this.getAccessibleProblemByWhere(
+      { track, trackNumber },
+      user,
+    );
+    const viewerState = await this.getDifficultyVoteState(problem.id, user);
+
+    return {
+      problem: {
+        ...serializeProblem(problem, user),
+        ...viewerState,
+      },
+    };
+  }
+
   async listShortCodeRanking(
     problemNumber: number,
     query: Record<string, string | undefined>,
@@ -664,6 +683,7 @@ export class ProblemsService {
     const search = query.search?.trim();
     const id = parseOptionalProblemTagId(query.id);
     const sort = query.sort?.trim();
+    const track = query.track ? parseProblemTrackFilter(query.track) : undefined;
 
     const where: Prisma.ProblemTagWhereInput = {
       id,
@@ -687,6 +707,7 @@ export class ProblemsService {
                 problem: {
                   visibility: ProblemVisibility.PUBLIC,
                   deletedAt: null,
+                  track,
                 },
               },
             },
@@ -2803,8 +2824,15 @@ export class ProblemsService {
     problemNumber: number,
     user?: AuthenticatedUser,
   ) {
+    return this.getAccessibleProblemByWhere({ number: problemNumber }, user);
+  }
+
+  private async getAccessibleProblemByWhere(
+    where: Prisma.ProblemWhereInput,
+    user?: AuthenticatedUser,
+  ) {
     const problem = await this.prisma.problem.findFirst({
-      where: { number: problemNumber, deletedAt: null },
+      where: { ...where, deletedAt: null },
       include: {
         createdBy: {
           select: {
@@ -2872,6 +2900,20 @@ export class ProblemsController {
     @CurrentUser() user: AuthenticatedUser | undefined,
   ) {
     return this.problemsService.list(query, user);
+  }
+
+  @Public()
+  @Get('problems/track/:track/:trackNumber')
+  async detailByTrackNumber(
+    @Param('track') trackParam: string,
+    @Param('trackNumber') trackNumberParam: string,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.detailByTrackNumber(
+      parseProblemTrackFilter(trackParam),
+      parseProblemNumber(trackNumberParam),
+      user,
+    );
   }
 
   @Public()

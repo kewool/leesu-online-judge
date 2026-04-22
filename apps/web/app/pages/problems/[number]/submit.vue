@@ -15,6 +15,7 @@ const AsyncTurnstileWidget = defineAsyncComponent(
 
 definePageMeta({
   titleText: { ko: "코드 제출", en: "Submit Code" },
+  alias: ["/ai-ml/problems/:number/submit"],
   validate: (route) => /^\d+$/.test(String(route.params.number ?? "")),
 });
 
@@ -30,6 +31,14 @@ const {
 } = useUi();
 const { connectSse } = useSseStream();
 
+const problemNumber = computed(() => String(route.params.number));
+const isAiMlProblemRoute = computed(() => route.path.startsWith("/ai-ml/problems/"));
+const problemDetailEndpoint = computed(() =>
+  isAiMlProblemRoute.value
+    ? `/problems/track/AI_ML/${problemNumber.value}`
+    : `/problems/${problemNumber.value}`,
+);
+
 await fetchMe();
 
 if (!user.value) {
@@ -38,13 +47,29 @@ if (!user.value) {
 
 const [{ data: problemData }, { data: languagesData }] = await Promise.all([
   useAsyncData(
-    () => `submit-problem-${String(route.params.number)}`,
-    () => useApi<any>(`/problems/${route.params.number}`),
+    () => `submit-problem-${isAiMlProblemRoute.value ? "ai-ml" : "global"}-${problemNumber.value}`,
+    () => useApi<any>(problemDetailEndpoint.value),
   ),
   useAsyncData("submit-languages", () => useApi<any>("/languages")),
 ]);
 
 const problem = computed(() => problemData.value?.problem);
+const problemBasePath = computed(() => {
+  if (!problem.value) {
+    return isAiMlProblemRoute.value
+      ? `/ai-ml/problems/${problemNumber.value}`
+      : `/problems/${problemNumber.value}`;
+  }
+
+  return problem.value.track === "AI_ML"
+    ? `/ai-ml/problems/${problem.value.trackNumber ?? problem.value.number}`
+    : `/problems/${problem.value.number}`;
+});
+const problemNumberLabel = computed(() =>
+  problem.value?.track === "AI_ML"
+    ? `#${problem.value.trackNumber ?? problem.value.number}`
+    : `#${problem.value?.number ?? problemNumber.value}`,
+);
 const languages = computed(() => languagesData.value?.items ?? []);
 const isOwnPublishedProblem = computed(
   () =>
@@ -263,7 +288,7 @@ async function submitCode() {
 
     <main v-if="problem" class="page-container">
       <NuxtLink
-        :to="`/problems/${problem.number}`"
+        :to="problemBasePath"
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
         {{ text("문제로 돌아가기", "Back to problem") }}
@@ -275,7 +300,7 @@ async function submitCode() {
             <div class="ui-card-header">
               <div class="mb-2 flex items-center gap-2">
                 <span class="font-mono text-sm text-muted-foreground"
-                  >#{{ problem.number }}</span
+                  >{{ problemNumberLabel }}</span
                 >
               </div>
               <div class="flex items-start justify-between gap-3">

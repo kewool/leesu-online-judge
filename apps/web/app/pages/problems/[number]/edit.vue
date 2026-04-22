@@ -1,6 +1,7 @@
 <script setup lang="ts">
 definePageMeta({
   titleText: { ko: '문제 수정', en: 'Edit problem' },
+  alias: ['/ai-ml/problems/:number/edit'],
   validate: (route) => /^\d+$/.test(String(route.params.number ?? '')),
 })
 
@@ -20,6 +21,12 @@ if (!user.value) {
 }
 
 const problemNumber = computed(() => String(route.params.number))
+const isAiMlProblemRoute = computed(() => route.path.startsWith('/ai-ml/problems/'))
+const problemDetailEndpoint = computed(() =>
+  isAiMlProblemRoute.value
+    ? `/problems/track/AI_ML/${problemNumber.value}`
+    : `/problems/${problemNumber.value}`,
+)
 const isSaving = ref(false)
 const isPublishing = ref(false)
 const isDeleting = ref(false)
@@ -28,11 +35,23 @@ const isAdmin = computed(() => user.value?.role === 'ADMIN')
 const canDeleteProblem = computed(() => !!problem.value?.canDelete)
 
 const { data: problemData } = await useAsyncData(
-  () => `problem-edit-${problemNumber.value}`,
-  () => useApi<any>(`/problems/${problemNumber.value}`),
+  () => `problem-edit-${isAiMlProblemRoute.value ? 'ai-ml' : 'global'}-${problemNumber.value}`,
+  () => useApi<any>(problemDetailEndpoint.value),
 )
 
 const problem = computed(() => problemData.value?.problem)
+const effectiveProblemNumber = computed(() => String(problem.value?.number ?? problemNumber.value))
+const problemBasePath = computed(() => {
+  if (!problem.value) {
+    return isAiMlProblemRoute.value
+      ? `/ai-ml/problems/${problemNumber.value}`
+      : `/problems/${problemNumber.value}`
+  }
+
+  return problem.value.track === 'AI_ML'
+    ? `/ai-ml/problems/${problem.value.trackNumber ?? problem.value.number}`
+    : `/problems/${problem.value.number}`
+})
 const canPublish = computed(
   () =>
     problem.value?.judgeDataStatus === 'READY' &&
@@ -67,7 +86,7 @@ const publishBlockedReason = computed(() => {
 })
 
 if (problem.value && !problem.value.canEdit) {
-  await navigateTo(`/problems/${problemNumber.value}`)
+  await navigateTo(problemBasePath.value)
 }
 
 async function handleSubmit(payload: Record<string, unknown>) {
@@ -75,12 +94,16 @@ async function handleSubmit(payload: Record<string, unknown>) {
   isSaving.value = true
 
   try {
-    const response = await useApi<any>(`/problems/${problemNumber.value}`, {
+    const response = await useApi<any>(`/problems/${effectiveProblemNumber.value}`, {
       method: 'PATCH',
       body: payload,
     })
 
-    await navigateTo(`/problems/${response.problem.number}`)
+    await navigateTo(
+      response.problem.track === 'AI_ML'
+        ? `/ai-ml/problems/${response.problem.trackNumber ?? response.problem.number}`
+        : `/problems/${response.problem.number}`,
+    )
   } catch (error: any) {
     errorMessage.value =
       error?.data?.message ??
@@ -95,7 +118,7 @@ async function setVisibility(visibility: 'DRAFT' | 'PUBLIC') {
   isPublishing.value = true
 
   try {
-    const response = await useApi<any>(`/problems/${problemNumber.value}`, {
+    const response = await useApi<any>(`/problems/${effectiveProblemNumber.value}`, {
       method: 'PATCH',
       body: {
         visibility,
@@ -131,7 +154,7 @@ async function handleDelete() {
   isDeleting.value = true
 
   try {
-    await useApi(`/problems/${problemNumber.value}`, {
+    await useApi(`/problems/${effectiveProblemNumber.value}`, {
       method: 'DELETE',
     })
 
@@ -149,7 +172,7 @@ async function handleUploadImage(file: File) {
   const formData = new FormData()
   formData.append('file', file)
 
-  const response = await useApi<any>(`/problems/${problemNumber.value}/assets`, {
+  const response = await useApi<any>(`/problems/${effectiveProblemNumber.value}/assets`, {
     method: 'POST',
     body: formData,
   })
@@ -165,13 +188,13 @@ async function handleUploadImage(file: File) {
     <main class="page-container">
       <div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <NuxtLink
-          :to="`/problems/${problemNumber}`"
+          :to="problemBasePath"
           class="text-sm text-muted-foreground hover:text-foreground"
         >
           {{ text('문제로 돌아가기', 'Back to problem') }}
         </NuxtLink>
         <NuxtLink
-          :to="`/problems/${problemNumber}/judge-data`"
+          :to="`${problemBasePath}/judge-data`"
           class="ui-button ui-button-outline ui-button-size-sm w-full sm:w-auto"
         >
           {{ text('채점 데이터', 'Judge data') }}
@@ -247,7 +270,7 @@ async function handleUploadImage(file: File) {
               </button>
 
               <NuxtLink
-                :to="`/problems/${problemNumber}/judge-data`"
+                :to="`${problemBasePath}/judge-data`"
                 class="ui-button ui-button-outline ui-button-size-default"
               >
                 {{ text('채점 데이터 페이지', 'Open judge data page') }}
