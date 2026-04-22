@@ -16,7 +16,13 @@ type CardInput = {
 }
 
 export function createDefaultOgPng() {
-  return renderDefaultCard()
+  return createContentOgPng({
+    kind: 'page',
+    label: 'Leesu',
+    headline: 'Online Judge',
+    detail: 'Algorithm platform',
+    footer: 'Home',
+  })
 }
 
 export function createProblemOgPng(input: {

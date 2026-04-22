@@ -36,6 +36,13 @@ const canManagePost = computed(() => {
     user.value.role === 'MODERATOR'
   )
 })
+const isNoticePost = computed(() => post.value?.board?.kind === 'NOTICE')
+const canCommentOnPost = computed(() => {
+  if (!user.value || !post.value) return false
+  if (!isNoticePost.value) return true
+
+  return user.value.role === 'ADMIN' || user.value.role === 'MODERATOR'
+})
 const canReport = computed(() => !!user.value && !!post.value?.viewerCanReport)
 const reportStatus = computed(() => post.value?.viewerReportStatus ?? null)
 
@@ -73,7 +80,7 @@ function getReportStatusClass(status?: string | null) {
 }
 
 async function addComment() {
-  if (!commentText.value.trim()) return
+  if (!canCommentOnPost.value || !commentText.value.trim()) return
 
   isSubmitting.value = true
   error.value = ''
@@ -395,7 +402,7 @@ async function toggleLike() {
           {{ text('댓글 ({count})', 'Comments ({count})', { count: post.commentCount }) }}
         </h2>
 
-        <div v-if="user" class="mb-6">
+        <div v-if="canCommentOnPost" class="mb-6">
           <textarea
             v-model="commentText"
             :placeholder="text('댓글을 작성해 보세요.', 'Write a comment.')"
@@ -414,6 +421,10 @@ async function toggleLike() {
                 : text('댓글 등록', 'Add comment')
             }}
           </button>
+        </div>
+
+        <div v-else-if="user && isNoticePost" class="mb-6 border border-border bg-muted/50 p-4 text-center text-sm text-muted-foreground">
+          {{ text('공지사항에는 운영자만 댓글을 작성할 수 있습니다.', 'Only moderators and administrators can comment on notices.') }}
         </div>
 
         <div v-else class="mb-6 border border-border bg-muted/50 p-4 text-center">
