@@ -160,7 +160,7 @@ function createCardSvg(input: CardInput) {
       <stop stop-color="#7c3aed"/>
       <stop offset="1" stop-color="#a855f7"/>
     </linearGradient>
-    <linearGradient id="accent" x1="136" y1="388" x2="670" y2="388" gradientUnits="userSpaceOnUse">
+    <linearGradient id="accent" x1="136" y1="416" x2="670" y2="416" gradientUnits="userSpaceOnUse">
       <stop stop-color="${accent}"/>
       <stop offset="1" stop-color="${accent}" stop-opacity="0.32"/>
     </linearGradient>
@@ -179,16 +179,18 @@ function createCardSvg(input: CardInput) {
   <rect x="82" y="82" width="1036" height="466" rx="30" fill="url(#card)" filter="url(#softShadow)"/>
   <rect x="100" y="100" width="1000" height="430" rx="24" stroke="#ffffff" stroke-opacity="0.08" stroke-width="1"/>
 
-  ${renderLogo(136, 126, 82)}
+  ${renderLogo(132, 108, 86)}
+  <text x="238" y="154" fill="#f8fafc" font-family="${fontStack()}" font-size="48" font-weight="900" letter-spacing="1">LEESU</text>
+  <text x="241" y="187" fill="#c4b5fd" font-family="${fontStack()}" font-size="20" font-weight="800" letter-spacing="6">ONLINE JUDGE</text>
 
-  <text x="250" y="154" fill="#c4b5fd" font-family="${fontStack()}" font-size="28" font-weight="800" letter-spacing="7">${eyebrow}</text>
-  <text x="136" y="${isProblem ? 300 : 292}" fill="#f8fafc" font-family="${fontStack()}" font-size="${titleFontSize}" font-weight="900" letter-spacing="${isProblem ? -4 : -3}">${title}</text>
+  <text x="136" y="242" fill="${accent}" font-family="${fontStack()}" font-size="22" font-weight="900" letter-spacing="6">${eyebrow}</text>
+  <text x="136" y="${isProblem ? 354 : 342}" fill="#f8fafc" font-family="${fontStack()}" font-size="${titleFontSize}" font-weight="900" letter-spacing="${isProblem ? -4 : -3}">${title}</text>
 
-  <rect x="136" y="344" width="700" height="96" rx="32" fill="url(#accent)" opacity="0.96"/>
-  <rect x="136" y="344" width="700" height="96" rx="32" stroke="#ffffff" stroke-opacity="0.14"/>
-  <text x="176" y="407" fill="#ffffff" font-family="${fontStack()}" font-size="${subtitleFontSize}" font-weight="900" letter-spacing="-1">${subtitle}</text>
+  <rect x="136" y="382" width="700" height="82" rx="29" fill="url(#accent)" opacity="0.96"/>
+  <rect x="136" y="382" width="700" height="82" rx="29" stroke="#ffffff" stroke-opacity="0.14"/>
+  <text x="176" y="437" fill="#ffffff" font-family="${fontStack()}" font-size="${subtitleFontSize}" font-weight="900" letter-spacing="-1">${subtitle}</text>
 
-  <text x="140" y="492" fill="#94a3b8" font-family="${fontStack()}" font-size="25" font-weight="700" letter-spacing="1.4">${meta}</text>
+  <text x="140" y="504" fill="#94a3b8" font-family="${fontStack()}" font-size="25" font-weight="700" letter-spacing="1.4">${meta}</text>
   <text x="140" y="524" fill="#64748b" font-family="${fontStack()}" font-size="18" font-weight="700" letter-spacing="0.8">${footer}</text>
 
   <g opacity="0.92">

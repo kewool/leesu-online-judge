@@ -29,8 +29,8 @@ const mySubmissionsPage = ref(1)
 const shortCodePage = ref(1)
 const solvedPage = ref(1)
 const discussionPage = ref(1)
-const shortCodeLanguageKey = ref(getPreferredShortCodeLanguageKey())
-const solvedLanguageKey = ref('all')
+const shortCodeLanguageKey = ref(getPreferredLanguageKey())
+const solvedLanguageKey = ref(getPreferredLanguageKey())
 const solvedSort = ref('time')
 const bookmarkBusy = ref(false)
 const refreshingProblemPermissions = ref(false)
@@ -44,8 +44,8 @@ watch(problemNumber, () => {
   shortCodePage.value = 1
   solvedPage.value = 1
   discussionPage.value = 1
-  shortCodeLanguageKey.value = getPreferredShortCodeLanguageKey()
-  solvedLanguageKey.value = 'all'
+  shortCodeLanguageKey.value = getPreferredLanguageKey()
+  solvedLanguageKey.value = getPreferredLanguageKey()
   solvedSort.value = 'time'
   recoveringProblem.value = false
   problemRecoveryAttempted.value = false
@@ -69,6 +69,9 @@ watch(
   (preferredLanguage) => {
     if (shortCodeLanguageKey.value === 'all' && preferredLanguage) {
       shortCodeLanguageKey.value = preferredLanguage
+    }
+    if (solvedLanguageKey.value === 'all' && preferredLanguage) {
+      solvedLanguageKey.value = preferredLanguage
     }
   },
 )
@@ -188,7 +191,7 @@ const discussionsPagination = computed(
   () => postsData.value?.pagination ?? emptyPagination,
 )
 const examples = computed(() => problem.value?.examples ?? [])
-function getPreferredShortCodeLanguageKey() {
+function getPreferredLanguageKey() {
   return user.value?.preferredLanguage || 'all'
 }
 
@@ -197,7 +200,7 @@ const languageOptions = computed(() => {
     key: language.key,
     label: language.label,
   }))
-  const preferredLanguageKey = getPreferredShortCodeLanguageKey()
+  const preferredLanguageKey = getPreferredLanguageKey()
   const preferredLanguage = languages.find(
     (language) => language.key === preferredLanguageKey,
   )

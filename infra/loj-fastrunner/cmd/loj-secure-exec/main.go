@@ -11,14 +11,16 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
 const (
-	usageStartFDEnv  = "LOJ_SECURE_EXEC_USAGE_START_FD"
-	usageTokenEnv    = "LOJ_SECURE_EXEC_USAGE_TOKEN"
-	usageTrailerEnv  = "LOJ_SECURE_EXEC_USAGE_TRAILER"
-	usageTrailerMark = "@@LOJ_SECURE_EXEC_USAGE_V1"
+	usageStartFDEnv   = "LOJ_SECURE_EXEC_USAGE_START_FD"
+	targetCgroupFDEnv = "LOJ_SECURE_EXEC_TARGET_CGROUP_PROCS_FD"
+	usageTokenEnv     = "LOJ_SECURE_EXEC_USAGE_TOKEN"
+	usageTrailerEnv   = "LOJ_SECURE_EXEC_USAGE_TRAILER"
+	usageTrailerMark  = "@@LOJ_SECURE_EXEC_USAGE_V1"
 
 	prSetNoNewPrivs = 38
 	prSetDumpable   = 4
@@ -281,16 +283,17 @@ var compileAllowedSyscalls = appendUniqueSyscalls(runtimeAllowedSyscalls, []uint
 })
 
 type options struct {
-	uid          uint32
-	gid          uint32
-	workDir      string
-	policy       string
-	rlimitFsize  uint64
-	rlimitNofile uint64
-	rlimitCPU    uint64
-	cpuLimitMs   uint64
-	child        bool
-	command      []string
+	uid               uint32
+	gid               uint32
+	workDir           string
+	policy            string
+	rlimitFsize       uint64
+	rlimitNofile      uint64
+	rlimitCPU         uint64
+	cpuLimitMs        uint64
+	targetCgroupProcs string
+	child             bool
+	command           []string
 }
 
 type cpuUsage struct {
@@ -298,6 +301,11 @@ type cpuUsage struct {
 	systemUsec  int64
 	runtimeUsec int64
 	maxRSSKb    int64
+}
+
+type childUsageSample struct {
+	startUsage cpuUsage
+	maxRSSKb   int64
 }
 
 type execveGuard struct {
@@ -466,6 +474,15 @@ func parseOptions(args []string) (options, error) {
 			}
 			opts.cpuLimitMs = value
 			args = args[1:]
+		case arg == "--target-cgroup-procs":
+			if len(args) < 2 {
+				return options{}, fmt.Errorf("--target-cgroup-procs requires a value")
+			}
+			opts.targetCgroupProcs = args[1]
+			args = args[2:]
+		case strings.HasPrefix(arg, "--target-cgroup-procs="):
+			opts.targetCgroupProcs = strings.TrimPrefix(arg, "--target-cgroup-procs=")
+			args = args[1:]
 		case arg == "--sandbox-child":
 			opts.child = true
 			args = args[1:]
@@ -503,7 +520,17 @@ func parseUint64(value string) (uint64, error) {
 }
 
 func runSupervisor(opts options) (int, error) {
+	var targetCgroupProcsFile *os.File
+	if opts.targetCgroupProcs != "" {
+		file, err := os.OpenFile(opts.targetCgroupProcs, os.O_WRONLY, 0)
+		if err != nil {
+			return 127, fmt.Errorf("open target cgroup: %w", err)
+		}
+		targetCgroupProcsFile = file
+	}
+
 	if err := prepareSandbox(opts); err != nil {
+		closeUsagePipe(targetCgroupProcsFile)
 		return 127, err
 	}
 
@@ -515,6 +542,10 @@ func runSupervisor(opts options) (int, error) {
 	command.Stderr = os.Stderr
 	command.Env = os.Environ()
 	command.Dir = opts.workDir
+	extraFiles := make([]*os.File, 0, 2)
+	if targetCgroupProcsFile != nil {
+		command.Env, extraFiles = appendExtraFile(command.Env, extraFiles, targetCgroupFDEnv, targetCgroupProcsFile)
+	}
 
 	usageToken := os.Getenv(usageTokenEnv)
 	usageEnabled := os.Getenv(usageTrailerEnv) == "1" && usageToken != ""
@@ -523,40 +554,60 @@ func runSupervisor(opts options) (int, error) {
 	if usageEnabled {
 		reader, writer, err := os.Pipe()
 		if err != nil {
+			closeUsagePipe(targetCgroupProcsFile)
 			return 127, fmt.Errorf("create usage pipe: %w", err)
 		}
 		usageStartReader = reader
 		usageStartWriter = writer
-		command.ExtraFiles = []*os.File{usageStartWriter}
-		command.Env = append(command.Env, usageStartFDEnv+"=3")
+		command.Env, extraFiles = appendExtraFile(command.Env, extraFiles, usageStartFDEnv, usageStartWriter)
 	}
+	command.ExtraFiles = extraFiles
 
 	if err := command.Start(); err != nil {
-		closeUsagePipe(usageStartReader, usageStartWriter)
+		closeUsagePipe(targetCgroupProcsFile, usageStartReader, usageStartWriter)
 		return 127, fmt.Errorf("start sandbox child: %w", err)
+	}
+	if targetCgroupProcsFile != nil {
+		_ = targetCgroupProcsFile.Close()
+		targetCgroupProcsFile = nil
 	}
 	if usageStartWriter != nil {
 		_ = usageStartWriter.Close()
 		usageStartWriter = nil
 	}
+	var usageSampleDone chan childUsageSample
+	if usageEnabled {
+		usageSampleDone = make(chan childUsageSample, 1)
+		go func() {
+			usageSampleDone <- sampleChildUsage(command.Process.Pid, usageStartReader)
+		}()
+	}
 
 	if err := dropPrivileges(opts.uid, opts.gid); err != nil {
 		_ = command.Process.Kill()
 		_ = command.Wait()
-		closeUsagePipe(usageStartReader, usageStartWriter)
+		closeUsagePipe(targetCgroupProcsFile, usageStartReader, usageStartWriter)
 		return 127, err
 	}
 
 	waitErr := command.Wait()
 	if usageEnabled {
+		usageSample := <-usageSampleDone
 		total := usageFromProcessState(command.ProcessState)
-		startUsage, _ := readUsageStart(usageStartReader)
-		target := subtractUsage(total, startUsage)
+		target := subtractUsage(total, usageSample.startUsage)
+		target.maxRSSKb = usageSample.maxRSSKb
 		cpuExceeded := opts.cpuLimitMs > 0 && uint64(target.runtimeUsec) > opts.cpuLimitMs*1000
 		writeUsageTrailer(os.Stderr, target, cpuExceeded, usageToken)
 	}
 	closeUsagePipe(usageStartReader, usageStartWriter)
 	return exitCodeFromWaitError(waitErr), nil
+}
+
+func appendExtraFile(env []string, extraFiles []*os.File, envName string, file *os.File) ([]string, []*os.File) {
+	fd := 3 + len(extraFiles)
+	extraFiles = append(extraFiles, file)
+	env = append(env, envName+"="+strconv.Itoa(fd))
+	return env, extraFiles
 }
 
 func childArgs(opts options) []string {
@@ -623,6 +674,10 @@ func runChild(opts options) error {
 		}
 	}
 
+	if err := moveToTargetCgroupIfRequested(); err != nil {
+		return err
+	}
+
 	if err := emitUsageStartIfRequested(); err != nil {
 		return err
 	}
@@ -637,6 +692,7 @@ func targetEnvironment(env []string) []string {
 	filtered := env[:0]
 	for _, item := range env {
 		if strings.HasPrefix(item, usageStartFDEnv+"=") ||
+			strings.HasPrefix(item, targetCgroupFDEnv+"=") ||
 			strings.HasPrefix(item, usageTokenEnv+"=") ||
 			strings.HasPrefix(item, usageTrailerEnv+"=") {
 			continue
@@ -644,6 +700,30 @@ func targetEnvironment(env []string) []string {
 		filtered = append(filtered, item)
 	}
 	return filtered
+}
+
+func moveToTargetCgroupIfRequested() error {
+	value := os.Getenv(targetCgroupFDEnv)
+	if value == "" {
+		return nil
+	}
+	fd, err := strconv.Atoi(value)
+	if err != nil {
+		return fmt.Errorf("invalid %s: %w", targetCgroupFDEnv, err)
+	}
+	file := os.NewFile(uintptr(fd), "loj-secure-exec-target-cgroup")
+	if file == nil {
+		return fmt.Errorf("open target cgroup fd %d", fd)
+	}
+	_, writeErr := fmt.Fprintf(file, "%d\n", os.Getpid())
+	closeErr := file.Close()
+	if writeErr != nil {
+		return fmt.Errorf("move to target cgroup: %w", writeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close target cgroup fd: %w", closeErr)
+	}
+	return nil
 }
 
 func applyRlimits(opts options) error {
@@ -768,6 +848,54 @@ func readUsageStart(file *os.File) (cpuUsage, error) {
 		return cpuUsage{}, readErr
 	}
 	return parseUsageStart(string(buffer[:n]))
+}
+
+func sampleChildUsage(pid int, usageStartReader *os.File) childUsageSample {
+	sample := childUsageSample{}
+	startUsage, err := readUsageStart(usageStartReader)
+	if err == nil {
+		sample.startUsage = startUsage
+	}
+
+	fastSamplingDeadline := time.Now().Add(20 * time.Millisecond)
+	for {
+		name, vmHWMKb, err := readProcStatusMemory(pid)
+		if err != nil {
+			return sample
+		}
+		if name != "" && name != "loj-secure-exec" && vmHWMKb > sample.maxRSSKb {
+			sample.maxRSSKb = vmHWMKb
+		}
+		if time.Now().Before(fastSamplingDeadline) {
+			time.Sleep(100 * time.Microsecond)
+		} else {
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+func readProcStatusMemory(pid int) (string, int64, error) {
+	content, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "status"))
+	if err != nil {
+		return "", 0, err
+	}
+
+	name := ""
+	vmHWMKb := int64(0)
+	for _, line := range strings.Split(string(content), "\n") {
+		switch {
+		case strings.HasPrefix(line, "Name:"):
+			name = strings.TrimSpace(strings.TrimPrefix(line, "Name:"))
+		case strings.HasPrefix(line, "VmHWM:"):
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				if value, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
+					vmHWMKb = value
+				}
+			}
+		}
+	}
+	return name, vmHWMKb, nil
 }
 
 func parseUsageStart(value string) (cpuUsage, error) {

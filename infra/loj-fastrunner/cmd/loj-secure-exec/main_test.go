@@ -17,6 +17,7 @@ func TestParseOptionsAcceptsIdentityAndCommand(t *testing.T) {
 		"50002",
 		"--work-dir=/tmp/job",
 		"--seccomp-policy=compile",
+		"--target-cgroup-procs=/sys/fs/cgroup/job/target/cgroup.procs",
 		"--",
 		"echo",
 		"ok",
@@ -32,6 +33,9 @@ func TestParseOptionsAcceptsIdentityAndCommand(t *testing.T) {
 	}
 	if opts.policy != "compile" {
 		t.Fatalf("unexpected seccomp policy %q", opts.policy)
+	}
+	if opts.targetCgroupProcs != "/sys/fs/cgroup/job/target/cgroup.procs" {
+		t.Fatalf("unexpected target cgroup %q", opts.targetCgroupProcs)
 	}
 	if len(opts.command) != 2 || opts.command[0] != "echo" || opts.command[1] != "ok" {
 		t.Fatalf("unexpected command %#v", opts.command)

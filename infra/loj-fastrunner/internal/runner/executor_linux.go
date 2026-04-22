@@ -62,7 +62,7 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 		return ExecResult{}, fmt.Errorf("prepare sandbox tmpdir: %w", err)
 	}
 
-	command := wrapWithSecureExec(spec, executor.cfg.TargetUsageEnabled)
+	command := wrapWithSecureExec(spec, executor.cfg.TargetUsageEnabled, cg.TargetCgroupProcsPath())
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Dir = spec.Dir
 	cmd.Env = []string{
@@ -196,6 +196,14 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 		result.RuntimeMs = usage.RuntimeMs
 		result.CPUTimeExceeded = usage.CPUTimeExceeded || (spec.CPUTimeLimitMs > 0 && usage.RuntimeMs > spec.CPUTimeLimitMs)
 	}
+	displayMemoryKb := result.MemoryKb
+	if targetMemoryKb, err := cg.TargetMemoryPeakKb(); err == nil && targetMemoryKb > displayMemoryKb {
+		displayMemoryKb = targetMemoryKb
+	}
+	if displayMemoryKb == 0 && usage.Valid && usage.MaxRSSKb > 0 {
+		displayMemoryKb = usage.MaxRSSKb
+	}
+
 	enforcementMemoryKb := result.MemoryKb
 	if memoryKb, err := cg.MemoryPeakKb(); err == nil && memoryKb > enforcementMemoryKb {
 		enforcementMemoryKb = memoryKb
@@ -207,6 +215,9 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 		result.MemoryExceeded = true
 	}
 	result.MemoryKb = enforcementMemoryKb
+	if (cg.HasTargetCgroup() || usage.Valid) && displayMemoryKb > 0 {
+		result.MemoryKb = displayMemoryKb
+	}
 
 	if result.Canceled {
 		return result, context.Canceled
@@ -222,7 +233,7 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	return result, nil
 }
 
-func wrapWithSecureExec(spec ExecSpec, targetUsageEnabled bool) []string {
+func wrapWithSecureExec(spec ExecSpec, targetUsageEnabled bool, targetCgroupProcsPath string) []string {
 	fileSizeLimitBytes := int64(spec.OutputLimitKb) * 1024
 	if fileSizeLimitBytes < 1024*1024 {
 		fileSizeLimitBytes = 1024 * 1024
@@ -246,6 +257,9 @@ func wrapWithSecureExec(spec ExecSpec, targetUsageEnabled bool) []string {
 	}
 	if targetUsageEnabled && spec.CPUTimeLimitMs > 0 {
 		args = append(args, "--cpu-time-limit-ms="+strconv.FormatInt(spec.CPUTimeLimitMs, 10))
+	}
+	if targetUsageEnabled && targetCgroupProcsPath != "" {
+		args = append(args, "--target-cgroup-procs="+targetCgroupProcsPath)
 	}
 	args = append(args, "--")
 	return append(args, spec.Command...)
@@ -321,7 +335,9 @@ func waitWithLimits(ctx context.Context, waitDone <-chan error, wallTimeout <-ch
 			if err != nil {
 				continue
 			}
-			if memoryKb > result.MemoryKb {
+			if targetMemoryKb, err := cg.TargetMemoryCurrentKb(); err == nil && targetMemoryKb > result.MemoryKb {
+				result.MemoryKb = targetMemoryKb
+			} else if err != nil && memoryKb > result.MemoryKb {
 				result.MemoryKb = memoryKb
 			}
 			if memoryKb > int64(memoryLimitKb) {
@@ -504,8 +520,10 @@ func rusageRuntimeMs(state *os.ProcessState) int64 {
 }
 
 type linuxCgroup struct {
-	path string
-	fd   *os.File
+	path       string
+	initPath   string
+	targetPath string
+	fd         *os.File
 }
 
 func createLinuxCgroup(cfg config.Config, spec ExecSpec) (*linuxCgroup, error) {
@@ -548,8 +566,30 @@ func createLinuxCgroup(cfg config.Config, spec ExecSpec) (*linuxCgroup, error) {
 			return nil, fmt.Errorf("set pids.max: %w", err)
 		}
 	}
+	if cfg.TargetUsageEnabled {
+		if err := cg.write("cgroup.subtree_control", "+memory"); err != nil {
+			cg.Remove()
+			return nil, fmt.Errorf("enable target memory cgroup: %w", err)
+		}
+		initPath := filepath.Join(path, "init")
+		targetPath := filepath.Join(path, "target")
+		if err := os.MkdirAll(initPath, 0o755); err != nil {
+			cg.Remove()
+			return nil, fmt.Errorf("create init cgroup: %w", err)
+		}
+		if err := os.MkdirAll(targetPath, 0o755); err != nil {
+			cg.Remove()
+			return nil, fmt.Errorf("create target memory cgroup: %w", err)
+		}
+		cg.initPath = initPath
+		cg.targetPath = targetPath
+	}
 
-	fd, err := os.Open(path)
+	attachPath := path
+	if cg.initPath != "" {
+		attachPath = cg.initPath
+	}
+	fd, err := os.Open(attachPath)
 	if err != nil {
 		cg.Remove()
 		return nil, err
@@ -600,11 +640,28 @@ func (cg *linuxCgroup) Close() {
 func (cg *linuxCgroup) Remove() {
 	_ = cg.Kill()
 	for i := 0; i < 20; i++ {
+		if cg.targetPath != "" {
+			_ = os.Remove(cg.targetPath)
+		}
+		if cg.initPath != "" {
+			_ = os.Remove(cg.initPath)
+		}
 		if err := os.Remove(cg.path); err == nil || os.IsNotExist(err) {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func (cg *linuxCgroup) HasTargetCgroup() bool {
+	return cg.targetPath != ""
+}
+
+func (cg *linuxCgroup) TargetCgroupProcsPath() string {
+	if cg.targetPath == "" {
+		return ""
+	}
+	return filepath.Join(cg.targetPath, "cgroup.procs")
 }
 
 func (cg *linuxCgroup) Kill() error {
@@ -632,6 +689,28 @@ func (cg *linuxCgroup) MemoryPeakKb() (int64, error) {
 
 func (cg *linuxCgroup) MemoryCurrentKb() (int64, error) {
 	value, err := cg.readIntFile("memory.current")
+	if err != nil {
+		return 0, err
+	}
+	return value / 1024, nil
+}
+
+func (cg *linuxCgroup) TargetMemoryPeakKb() (int64, error) {
+	if cg.targetPath == "" {
+		return 0, fmt.Errorf("target cgroup is not configured")
+	}
+	value, err := cg.readIntFileAt(cg.targetPath, "memory.peak")
+	if err != nil {
+		return cg.TargetMemoryCurrentKb()
+	}
+	return value / 1024, nil
+}
+
+func (cg *linuxCgroup) TargetMemoryCurrentKb() (int64, error) {
+	if cg.targetPath == "" {
+		return 0, fmt.Errorf("target cgroup is not configured")
+	}
+	value, err := cg.readIntFileAt(cg.targetPath, "memory.current")
 	if err != nil {
 		return 0, err
 	}
@@ -670,7 +749,11 @@ func formatCPUSet(cpus []int) string {
 }
 
 func (cg *linuxCgroup) readIntFile(file string) (int64, error) {
-	content, err := os.ReadFile(filepath.Join(cg.path, file))
+	return cg.readIntFileAt(cg.path, file)
+}
+
+func (cg *linuxCgroup) readIntFileAt(dir string, file string) (int64, error) {
+	content, err := os.ReadFile(filepath.Join(dir, file))
 	if err != nil {
 		return 0, err
 	}
