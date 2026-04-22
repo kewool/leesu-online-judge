@@ -37,6 +37,7 @@ const queryString = computed(() => {
     page: String(page.value),
     pageSize: String(pageSize),
     sort: sort.value,
+    track: 'ALGORITHM',
   })
 
   if (search.value.trim()) params.set('search', search.value.trim())

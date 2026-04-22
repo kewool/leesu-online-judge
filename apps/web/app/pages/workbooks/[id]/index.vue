@@ -17,6 +17,9 @@ const page = ref(1)
 const pageSize = 20
 const isDeleting = ref(false)
 const isLikeSaving = ref(false)
+const viewerCacheKey = computed(() =>
+  user.value ? `${user.value.id}:${user.value.role}` : 'guest',
+)
 
 watch(
   () => route.params.id,
@@ -35,9 +38,9 @@ const queryString = computed(() => {
 })
 
 const { data, refresh } = await useAsyncData(
-  () => `workbook-${String(route.params.id)}-${queryString.value}`,
+  () => `workbook-${String(route.params.id)}-${viewerCacheKey.value}-${queryString.value}`,
   () => useApi<any>(`/workbooks/${route.params.id}?${queryString.value}`),
-  { watch: [queryString, () => route.params.id, () => user.value?.id ?? 'guest'] },
+  { watch: [queryString, () => route.params.id, viewerCacheKey] },
 )
 
 const workbook = computed(() => data.value?.workbook)

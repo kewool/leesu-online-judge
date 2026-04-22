@@ -3,7 +3,7 @@ definePageMeta({ titleText: { ko: 'AI/ML', en: 'AI/ML' } })
 
 const route = useRoute()
 const router = useRouter()
-const { user } = useSession()
+const { user, loaded } = useSession()
 const { text } = useLocale()
 const { problemTierScale } = useUi()
 
@@ -62,6 +62,13 @@ const selectedTagId = ref(getQueryValue('tagId') || getQueryValue('tag'))
 const minDifficulty = ref(getInitialTier('minDifficulty'))
 const maxDifficulty = ref(getInitialTier('maxDifficulty'))
 const page = ref(getInitialPage())
+const viewerCacheKey = computed(() =>
+  user.value
+    ? `${user.value.id}:${user.value.role}`
+    : loaded.value
+      ? 'guest'
+      : 'pending',
+)
 
 watch([search, sort, status, bookmarkedOnly, selectedTagId, minDifficulty, maxDifficulty], () => {
   page.value = 1
@@ -142,10 +149,10 @@ if (import.meta.client) {
 }
 
 const { data: problemsData, pending: problemsPending, refresh } = useLazyAsyncData(
-  () => `ai-ml-problems-${problemsQuery.value}`,
+  () => `ai-ml-problems-${viewerCacheKey.value}-${problemsQuery.value}`,
   () => useApi<any>(`/problems?${problemsQuery.value}`),
   {
-    watch: [problemsQuery, () => user.value?.id ?? 'guest'],
+    watch: [problemsQuery, viewerCacheKey],
   },
 )
 const { data: tagsData, pending: tagsPending } = useLazyAsyncData(

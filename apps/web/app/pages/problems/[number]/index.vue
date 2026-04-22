@@ -41,9 +41,17 @@ const solvedLanguageKey = ref(getPreferredLanguageKey())
 const solvedSort = ref('time')
 const bookmarkBusy = ref(false)
 const refreshingProblemPermissions = ref(false)
+const pendingProblemPermissionRefresh = ref(false)
 const recoveringProblem = ref(false)
 const problemRecoveryAttempted = ref(false)
 const lastViewerProblemRefreshKey = ref('')
+const viewerCacheKey = computed(() =>
+  user.value
+    ? `${user.value.id}:${user.value.role}`
+    : loaded.value
+      ? 'guest'
+      : 'pending',
+)
 
 watch(problemNumber, () => {
   submissionsPage.value = 1
@@ -133,8 +141,10 @@ const solvedQuery = computed(() => {
 })
 
 const { data: problemData } = await useAsyncData(
-  () => `problem-${isAiMlProblemRoute.value ? 'ai-ml' : 'global'}-${problemNumber.value}`,
+  () =>
+    `problem-${isAiMlProblemRoute.value ? 'ai-ml' : 'global'}-${problemNumber.value}-${viewerCacheKey.value}`,
   () => useApi<any>(problemDetailEndpoint.value),
+  { watch: [problemDetailEndpoint, viewerCacheKey] },
 )
 const { data: languagesData, execute: loadLanguages } = await useLazyAsyncData(
   'problem-detail-languages',
@@ -251,15 +261,6 @@ const isOwnPublishedProblem = computed(
     problem.value.visibility === 'PUBLIC' &&
     problem.value.createdBy?.id === user.value.id,
 )
-const canSubmit = computed(
-  () =>
-    problem.value?.judgeDataStatus === 'READY' &&
-    ((problem.value?.visibility === 'PUBLIC' && !isOwnPublishedProblem.value) ||
-      (problem.value?.visibility !== 'PUBLIC' && problem.value?.canEdit)),
-)
-function canViewSubmissionDetail(submission: any) {
-  return submission?.canViewDetail === true
-}
 const shouldBeAbleToEdit = computed(
   () =>
     !!user.value &&
@@ -269,8 +270,18 @@ const shouldBeAbleToEdit = computed(
       user.value.role === 'ADMIN' ||
       user.value.role === 'MODERATOR'),
 )
+const canEditProblem = computed(() => !!problem.value?.canEdit || shouldBeAbleToEdit.value)
+const canSubmit = computed(
+  () =>
+    problem.value?.judgeDataStatus === 'READY' &&
+    ((problem.value?.visibility === 'PUBLIC' && !isOwnPublishedProblem.value) ||
+      (problem.value?.visibility !== 'PUBLIC' && canEditProblem.value)),
+)
+function canViewSubmissionDetail(submission: any) {
+  return submission?.canViewDetail === true
+}
 const submitButtonLabel = computed(() =>
-  problem.value?.canEdit && problem.value?.visibility !== 'PUBLIC'
+  canEditProblem.value && problem.value?.visibility !== 'PUBLIC'
     ? text('검증 제출', 'Verification submission')
     : text('코드 제출', 'Submit code'),
 )
@@ -468,31 +479,39 @@ onMounted(async () => {
   }
 })
 
-watch(
-  [problemNumber, () => user.value?.id ?? null, () => user.value?.role ?? null, loaded],
-  async ([currentProblemNumber, currentUserId, currentRole, sessionLoaded]) => {
-    if (
-      import.meta.server ||
-      !sessionLoaded ||
-      !problem.value ||
-      refreshingProblemPermissions.value
-    ) {
-      return
-    }
+async function refreshProblemForViewer() {
+  if (import.meta.server || !loaded.value || !problem.value) {
+    return
+  }
 
-    const refreshKey = `${currentProblemNumber}:${currentUserId ?? 'guest'}:${currentRole ?? 'guest'}`
-    if (lastViewerProblemRefreshKey.value === refreshKey) {
-      return
-    }
-    lastViewerProblemRefreshKey.value = refreshKey
+  if (
+    lastViewerProblemRefreshKey.value === `${problemNumber.value}:${viewerCacheKey.value}` &&
+    (!shouldBeAbleToEdit.value || problem.value.canEdit)
+  ) {
+    return
+  }
 
-    refreshingProblemPermissions.value = true
-    try {
+  if (refreshingProblemPermissions.value) {
+    pendingProblemPermissionRefresh.value = true
+    return
+  }
+
+  refreshingProblemPermissions.value = true
+  try {
+    do {
+      pendingProblemPermissionRefresh.value = false
+      const refreshKey = `${problemNumber.value}:${viewerCacheKey.value}`
+      lastViewerProblemRefreshKey.value = refreshKey
       await reloadProblem()
-    } finally {
-      refreshingProblemPermissions.value = false
-    }
-  },
+    } while (pendingProblemPermissionRefresh.value)
+  } finally {
+    refreshingProblemPermissions.value = false
+  }
+}
+
+watch(
+  [problemNumber, viewerCacheKey, loaded, () => problem.value?.canEdit ?? false],
+  refreshProblemForViewer,
   { immediate: true },
 )
 
@@ -641,14 +660,14 @@ async function toggleBookmark() {
               }}
             </button>
             <NuxtLink
-              v-if="problem.canEdit"
+              v-if="canEditProblem"
               :to="`${problemBasePath}/judge-data`"
               class="ui-button ui-button-outline ui-button-size-default w-full lg:w-auto"
             >
               {{ text('채점 데이터', 'Judge data') }}
             </NuxtLink>
             <NuxtLink
-              v-if="problem.canEdit"
+              v-if="canEditProblem"
               :to="`${problemBasePath}/edit`"
               class="ui-button ui-button-outline ui-button-size-default w-full lg:w-auto"
             >

@@ -3,7 +3,7 @@ definePageMeta({ titleText: { ko: '문제', en: 'Problems' } })
 
 const route = useRoute()
 const router = useRouter()
-const { user } = useSession()
+const { user, loaded } = useSession()
 const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
 
@@ -61,6 +61,13 @@ const minDifficulty = ref(getInitialTier('minDifficulty'))
 const maxDifficulty = ref(getInitialTier('maxDifficulty'))
 const page = ref(getInitialPage())
 const pageSize = 20
+const viewerCacheKey = computed(() =>
+  user.value
+    ? `${user.value.id}:${user.value.role}`
+    : loaded.value
+      ? 'guest'
+      : 'pending',
+)
 
 watch([search, sort, status, bookmarkedOnly, selectedTagId, minDifficulty, maxDifficulty], () => {
   page.value = 1
@@ -140,9 +147,9 @@ if (import.meta.client) {
 }
 
 const { data, pending, refresh } = useLazyAsyncData(
-  () => `problems-page-${queryString.value}`,
+  () => `problems-page-${viewerCacheKey.value}-${queryString.value}`,
   () => useApi<any>(`/problems?${queryString.value}`),
-  { watch: [queryString, () => user.value?.id ?? 'guest'] },
+  { watch: [queryString, viewerCacheKey] },
 )
 const { data: tagsData, pending: tagsPending } = useLazyAsyncData(
   'problems-popular-tags',

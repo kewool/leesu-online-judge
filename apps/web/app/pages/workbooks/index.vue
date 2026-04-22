@@ -5,7 +5,7 @@ definePageMeta({ titleText: { ko: '문제집', en: 'Workbooks' } })
 
 const route = useRoute()
 const router = useRouter()
-const { user } = useSession()
+const { user, loaded } = useSession()
 const { text } = useLocale()
 const { formatDate } = useUi()
 
@@ -49,6 +49,13 @@ const scope = ref(
 const page = ref(getInitialPage())
 const pageSize = 12
 const likeSaving = reactive<Record<string, boolean>>({})
+const viewerCacheKey = computed(() =>
+  user.value
+    ? `${user.value.id}:${user.value.role}`
+    : loaded.value
+      ? 'guest'
+      : 'pending',
+)
 
 watch([search, sort, scope], () => {
   page.value = 1
@@ -109,9 +116,9 @@ if (import.meta.client) {
 }
 
 const { data, pending, refresh } = useLazyAsyncData(
-  () => `workbooks-page-${queryString.value}`,
+  () => `workbooks-page-${viewerCacheKey.value}-${queryString.value}`,
   () => useApi<any>(`/workbooks?${queryString.value}`),
-  { watch: [queryString, () => user.value?.id ?? 'guest'] },
+  { watch: [queryString, viewerCacheKey] },
 )
 
 const workbooks = computed(() => data.value?.items ?? [])

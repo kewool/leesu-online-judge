@@ -80,6 +80,7 @@ const routeQuery = computed<Record<string, string>>(() => {
 const queryString = computed(() => {
   const params = new URLSearchParams({
     tagId: categoryId.value,
+    track: 'ALGORITHM',
     page: String(page.value),
     pageSize: String(pageSize),
     sort: sort.value,
@@ -121,7 +122,7 @@ const { data: categoryData } = await useAsyncData(
   () => `category-detail-${categoryId.value}`,
   async () => {
     const response = await useApi<any>(
-      `/problem-tags?id=${encodeURIComponent(categoryId.value)}&page=1&pageSize=1`,
+      `/problem-tags?id=${encodeURIComponent(categoryId.value)}&track=ALGORITHM&page=1&pageSize=1`,
     )
     return response?.items?.[0] ?? null
   },
