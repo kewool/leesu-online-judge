@@ -158,7 +158,7 @@ async function handleDelete() {
       method: 'DELETE',
     })
 
-    await navigateTo('/problems')
+    await navigateTo(problem.value?.track === 'AI_ML' ? '/ai-ml' : '/problems')
   } catch (error: any) {
     errorMessage.value =
       error?.data?.message ??

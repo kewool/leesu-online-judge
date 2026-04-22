@@ -19,6 +19,8 @@ const ignoredPathPattern =
 type ProblemResponse = {
   problem?: {
     number: number
+    track?: string | null
+    trackNumber?: number | null
     title: string
     summary?: string | null
     description?: string | null
@@ -111,36 +113,23 @@ async function resolveOgMeta(context: {
       context,
       `/problems/${problemMatch[1]}`,
     )
-    const problem = response?.problem
-    if (problem) {
-      const title = `#${problem.number} ${problem.title} | Leesu Online Judge`
-      const baseDescription = cleanText(
-        problem.summary || problem.description || problem.statementMd,
-      )
-      const stats = [
-        problem.problemTier,
-        typeof problem.acceptedCount === 'number'
-          ? `${problem.acceptedCount} accepted`
-          : '',
-        typeof problem.submissionCount === 'number'
-          ? `${problem.submissionCount} submissions`
-          : '',
-      ].filter(Boolean)
-      return {
-        title,
-        description: stats.length
-          ? `${stats.join(' / ')}. ${baseDescription}`
-          : baseDescription,
-        url: absoluteUrl(context.siteUrl, context.path),
-        image: absoluteUrl(
-          context.siteUrl,
-          buildOgImagePath(`/og/problems/${problem.number}.png`, {
-            tier: problem.problemTier ?? 'Unrated',
-          }),
-        ),
-        type: 'article',
-      }
-    }
+    const meta = buildProblemOgMeta(context, response?.problem)
+    if (meta) return meta
+  }
+
+  const aiMlProblemMatch = /^\/ai-ml\/problems\/([1-9][0-9]*)\/?$/.exec(
+    context.path,
+  )
+  if (aiMlProblemMatch) {
+    const response = await fetchApi<ProblemResponse>(
+      context,
+      `/problems/track/AI_ML/${aiMlProblemMatch[1]}`,
+    )
+    const meta = buildProblemOgMeta(context, response?.problem, {
+      labelNumber: response?.problem?.trackNumber ?? Number(aiMlProblemMatch[1]),
+      imageTrack: 'AI/ML',
+    })
+    if (meta) return meta
   }
 
   const postMatch = /^\/board\/([1-9][0-9]*)\/?$/.exec(context.path)
@@ -231,6 +220,53 @@ async function resolveOgMeta(context: {
   return resolveStaticOgMeta(context.siteUrl, context.path)
 }
 
+function buildProblemOgMeta(
+  context: {
+    path: string
+    siteUrl: string
+  },
+  problem: ProblemResponse['problem'] | undefined,
+  options: {
+    labelNumber?: number | null
+    imageTrack?: string
+  } = {},
+): OgMeta | null {
+  if (!problem) return null
+
+  const labelNumber = options.labelNumber ?? problem.number
+  const title = `#${labelNumber} ${problem.title} | Leesu Online Judge`
+  const baseDescription = cleanText(
+    problem.summary || problem.description || problem.statementMd,
+  )
+  const stats = [
+    options.imageTrack,
+    problem.problemTier,
+    typeof problem.acceptedCount === 'number'
+      ? `${problem.acceptedCount} accepted`
+      : '',
+    typeof problem.submissionCount === 'number'
+      ? `${problem.submissionCount} submissions`
+      : '',
+  ].filter(Boolean)
+
+  return {
+    title,
+    description: stats.length
+      ? `${stats.join(' / ')}. ${baseDescription}`
+      : baseDescription,
+    url: absoluteUrl(context.siteUrl, context.path),
+    image: absoluteUrl(
+      context.siteUrl,
+      buildOgImagePath(`/og/problems/${problem.number}.png`, {
+        tier: problem.problemTier ?? 'Unrated',
+        ...(options.imageTrack ? { track: options.imageTrack } : {}),
+        ...(labelNumber !== problem.number ? { display: labelNumber } : {}),
+      }),
+    ),
+    type: 'article',
+  }
+}
+
 function resolveStaticOgMeta(siteUrl: string, path: string): OgMeta {
   const defaults = createDefaultOgMeta(siteUrl, path)
   const pageMeta: Record<
@@ -272,6 +308,12 @@ function resolveStaticOgMeta(siteUrl: string, path: string): OgMeta {
       title: '1vs1 | Leesu Online Judge',
       description: 'Match with another user and solve a problem in real time.',
       imageSlug: 'duels',
+    },
+    '/ai-ml': {
+      title: 'AI/ML | Leesu Online Judge',
+      description:
+        'Solve neural network, numerical computing, and machine learning implementation problems.',
+      imageSlug: 'ai-ml',
     },
   }
 

@@ -22,16 +22,18 @@ export function createDefaultOgPng() {
 export function createProblemOgPng(input: {
   number: string
   tier?: string | null
+  track?: string | null
 }) {
   const problemNumber = sanitizeText(input.number, 12) || '0'
   const tier = sanitizeText(input.tier, 18) || 'Unrated'
+  const track = sanitizeText(input.track, 18)
 
   return renderCard({
     accent: getTierColor(tier),
-    eyebrow: 'PROBLEM',
+    eyebrow: track ? `${track} PROBLEM` : 'PROBLEM',
     title: `#${problemNumber}`,
     subtitle: tier.toUpperCase(),
-    meta: 'Tiered problem',
+    meta: track ? `${track} track problem` : 'Tiered problem',
     footer: 'Leesu Online Judge',
     variant: 'problem',
   })

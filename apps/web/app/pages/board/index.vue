@@ -140,7 +140,7 @@ const tabs = computed(() => [
               <span class="ui-badge ui-badge-secondary text-xs">
                 {{ boardLabels[post.boardType] }}
               </span>
-              <span class="shrink-0 text-xs text-muted-foreground">{{ formatRelativeDate(post.createdAt) }}</span>
+              <span class="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{{ formatRelativeDate(post.createdAt) }}</span>
             </div>
 
             <div class="break-keep font-medium leading-6 [overflow-wrap:anywhere]">
@@ -180,7 +180,7 @@ const tabs = computed(() => [
               <th class="h-12 px-4 text-left align-middle font-medium text-muted-foreground">{{ text('제목', 'Title') }}</th>
               <th class="hidden h-12 w-28 px-4 text-left align-middle font-medium text-muted-foreground md:table-cell">{{ text('작성자', 'Author') }}</th>
               <th class="hidden h-12 w-28 px-4 text-center align-middle font-medium text-muted-foreground md:table-cell">{{ text('통계', 'Stats') }}</th>
-              <th class="h-12 w-24 px-4 text-right align-middle font-medium text-muted-foreground">{{ text('날짜', 'Date') }}</th>
+              <th class="h-12 w-32 px-4 text-right align-middle font-medium text-muted-foreground">{{ text('날짜', 'Date') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -216,7 +216,7 @@ const tabs = computed(() => [
                   </span>
                 </div>
               </td>
-              <td class="p-4 text-right align-middle text-sm text-muted-foreground">
+              <td class="whitespace-nowrap p-4 text-right align-middle text-sm text-muted-foreground">
                 {{ formatRelativeDate(post.createdAt) }}
               </td>
             </tr>

@@ -814,10 +814,9 @@ async function toggleBookmark() {
             <div
               v-for="constraint in problem.constraints"
               :key="constraint"
-              class="rounded-md border border-border bg-muted/40 px-4 py-3 text-sm"
-            >
-              {{ constraint }}
-            </div>
+              class="ui-markdown rounded-md border border-border bg-muted/40 px-4 py-3 text-sm"
+              v-html="useMarkdown(constraint, { math: true })"
+            />
           </div>
           <div v-else class="ui-markdown" v-html="constraintHtml" />
         </section>

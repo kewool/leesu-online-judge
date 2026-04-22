@@ -9,11 +9,14 @@ export default defineEventHandler(async (event) => {
     ''
   const query = getQuery(event)
   const tier = typeof query.tier === 'string' ? query.tier : undefined
-  const cacheKey = `${number}:${tier ?? ''}`
+  const displayNumber =
+    typeof query.display === 'string' && query.display ? query.display : number
+  const track = typeof query.track === 'string' ? query.track : undefined
+  const cacheKey = `${number}:${displayNumber}:${tier ?? ''}:${track ?? ''}`
 
   let image = imageCache.get(cacheKey)
   if (!image) {
-    image = createProblemOgPng({ number, tier })
+    image = createProblemOgPng({ number: displayNumber, tier, track })
     if (imageCache.size > 512) imageCache.clear()
     imageCache.set(cacheKey, image)
   }

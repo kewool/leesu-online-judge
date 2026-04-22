@@ -1414,6 +1414,7 @@ export class ProblemsService {
           },
           data: {
             number: deletedNumber,
+            trackNumber: deletedNumber,
             title: `__deleted_problem_${problem.number}_${problem.id}`,
             visibility: ProblemVisibility.DRAFT,
             duelEligible: false,

@@ -49,6 +49,12 @@ const pageCards: Record<
     detail: 'Real-time solving matches',
     footer: 'Competitive practice',
   },
+  'ai-ml': {
+    label: 'AI/ML',
+    headline: 'Neural network problems',
+    detail: 'Implement ML building blocks',
+    footer: 'Numerical judging',
+  },
 }
 
 export default defineEventHandler(async (event) => {
