@@ -21,10 +21,12 @@ type Limits struct {
 }
 
 type CheckerSpec struct {
-	Type   string   `json:"type"`
-	Policy string   `json:"policy"`
-	AbsEps *float64 `json:"absEps,omitempty"`
-	RelEps *float64 `json:"relEps,omitempty"`
+	Type        string    `json:"type"`
+	Policy      string    `json:"policy"`
+	AbsEps      *float64  `json:"absEps,omitempty"`
+	RelEps      *float64  `json:"relEps,omitempty"`
+	LanguageKey string    `json:"languageKey,omitempty"`
+	Source      SourceRef `json:"source,omitempty"`
 }
 
 type CaseSpec struct {
@@ -44,6 +46,7 @@ type CaseSpec struct {
 
 type JobRequest struct {
 	SubmissionID string      `json:"submissionId"`
+	Strategy     string      `json:"strategy,omitempty"`
 	LanguageKey  string      `json:"languageKey"`
 	Source       SourceRef   `json:"source"`
 	Limits       Limits      `json:"limits"`
@@ -79,6 +82,16 @@ func (request JobRequest) Validate() []string {
 
 	if strings.TrimSpace(request.SubmissionID) == "" {
 		errors = append(errors, "submissionId is required")
+	}
+	strategy := request.EffectiveStrategy()
+	if strategy != "STANDARD" && strategy != "SPECIAL" {
+		errors = append(errors, "strategy must be STANDARD or SPECIAL")
+	}
+	if strategy == "SPECIAL" && request.Checker.Type != "custom" {
+		errors = append(errors, "SPECIAL strategy requires checker.type custom")
+	}
+	if strategy == "STANDARD" && request.Checker.Type == "custom" {
+		errors = append(errors, "custom checker requires SPECIAL strategy")
 	}
 	if _, ok := LanguageProfiles[request.LanguageKey]; !ok {
 		errors = append(errors, fmt.Sprintf("unsupported languageKey %q", request.LanguageKey))
@@ -116,8 +129,21 @@ func (request JobRequest) Validate() []string {
 			*request.Checker.AbsEps == 0 && *request.Checker.RelEps == 0 {
 			errors = append(errors, "checker.absEps and checker.relEps cannot both be 0")
 		}
+	case "custom":
+		if request.Checker.Policy != SpecialCheckerPolicy {
+			errors = append(errors, fmt.Sprintf("checker.policy must be %s", SpecialCheckerPolicy))
+		}
+		if _, ok := LanguageProfiles[request.Checker.LanguageKey]; !ok {
+			errors = append(errors, fmt.Sprintf("unsupported checker.languageKey %q", request.Checker.LanguageKey))
+		}
+		if strings.TrimSpace(request.Checker.Source.DownloadURL) == "" && strings.TrimSpace(request.Checker.Source.ContentBase64) == "" {
+			errors = append(errors, "checker.source.downloadUrl or checker.source.contentBase64 is required")
+		}
+		if strings.TrimSpace(request.Checker.Source.Sha256) == "" {
+			errors = append(errors, "checker.source.sha256 is required")
+		}
 	default:
-		errors = append(errors, "checker.type must be default or numeric")
+		errors = append(errors, "checker.type must be default, numeric, or custom")
 	}
 	if len(request.Cases) == 0 {
 		errors = append(errors, "cases must not be empty")
@@ -138,10 +164,10 @@ func (request JobRequest) Validate() []string {
 		if strings.TrimSpace(c.InputSha256) == "" {
 			errors = append(errors, fmt.Sprintf("cases[%d].inputSha256 is required", index))
 		}
-		if strings.TrimSpace(c.OutputDownloadURL) == "" && strings.TrimSpace(c.OutputContentBase64) == "" {
+		if request.Checker.Type != "custom" && strings.TrimSpace(c.OutputDownloadURL) == "" && strings.TrimSpace(c.OutputContentBase64) == "" {
 			errors = append(errors, fmt.Sprintf("cases[%d].outputDownloadUrl or outputContentBase64 is required", index))
 		}
-		if strings.TrimSpace(c.OutputSha256) == "" {
+		if request.Checker.Type != "custom" && strings.TrimSpace(c.OutputSha256) == "" {
 			errors = append(errors, fmt.Sprintf("cases[%d].outputSha256 is required", index))
 		}
 		if c.TimeLimitMs <= 0 {
@@ -153,6 +179,14 @@ func (request JobRequest) Validate() []string {
 	}
 
 	return errors
+}
+
+func (request JobRequest) EffectiveStrategy() string {
+	strategy := strings.ToUpper(strings.TrimSpace(request.Strategy))
+	if strategy == "" {
+		return "STANDARD"
+	}
+	return strategy
 }
 
 func (checker CheckerSpec) EffectiveAbsEps() float64 {

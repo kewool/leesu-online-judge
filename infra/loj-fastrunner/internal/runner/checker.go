@@ -10,6 +10,7 @@ import (
 const (
 	DefaultCheckerPolicy = "loj-default-v1"
 	NumericCheckerPolicy = "loj-numeric-v1"
+	SpecialCheckerPolicy = "loj-special-v1"
 	DefaultNumericEps    = 1e-6
 )
 

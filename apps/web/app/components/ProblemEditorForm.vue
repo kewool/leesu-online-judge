@@ -16,6 +16,8 @@ type ProblemTagOption = {
   problemCount?: number
 }
 
+type ProblemJudgeStrategy = 'STANDARD' | 'SPECIAL'
+
 const props = withDefaults(
   defineProps<{
     heading: string
@@ -27,7 +29,7 @@ const props = withDefaults(
     allowNumberEdit?: boolean
     allowTrackEdit?: boolean
     initialTrack?: 'ALGORITHM' | 'AI_ML'
-    initialJudgeType?: 'FASTRUNNER' | 'AI_NUMERIC'
+    initialJudgeStrategy?: ProblemJudgeStrategy
     errorMessage?: string
     uploadImage?: ((file: File) => Promise<string>) | null
   }>(),
@@ -39,7 +41,7 @@ const props = withDefaults(
     allowNumberEdit: false,
     allowTrackEdit: false,
     initialTrack: 'ALGORITHM',
-    initialJudgeType: 'FASTRUNNER',
+    initialJudgeStrategy: 'STANDARD',
     errorMessage: '',
     uploadImage: null,
   },
@@ -53,7 +55,8 @@ const form = reactive({
   number: 0,
   track: 'ALGORITHM' as 'ALGORITHM' | 'AI_ML',
   trackNumber: 0,
-  judgeType: 'FASTRUNNER' as 'FASTRUNNER' | 'AI_NUMERIC',
+  judgeType: 'FASTRUNNER' as 'FASTRUNNER',
+  judgeStrategy: 'STANDARD' as ProblemJudgeStrategy,
   title: '',
   summary: '',
   statementMd: '',
@@ -162,7 +165,9 @@ function applyProblem(problem: any | null | undefined) {
   form.number = Number(problem?.number ?? 0)
   form.track = problem?.track ?? props.initialTrack
   form.trackNumber = Number(problem?.trackNumber ?? 0)
-  form.judgeType = problem?.judgeType ?? props.initialJudgeType
+  form.judgeType = 'FASTRUNNER'
+  form.judgeStrategy =
+    problem?.judgeStrategy === 'SPECIAL' ? 'SPECIAL' : props.initialJudgeStrategy
   form.summary = problem?.summary ?? ''
   form.statementMd = problem?.statementMd ?? problem?.description ?? ''
   form.inputSpecMd = problem?.inputSpecMd ?? problem?.inputDescription ?? ''
@@ -239,7 +244,7 @@ function removeSelectedTag(tagId: number) {
 
 function handleSubmit() {
   const payload: Record<string, unknown> = {
-    judgeStrategy: 'STANDARD',
+    judgeStrategy: form.judgeStrategy,
     summary: form.summary.trim() || undefined,
     statementMd: form.statementMd,
     inputSpecMd: form.inputSpecMd,
@@ -346,15 +351,15 @@ function handleSubmit() {
                 :placeholder="text('비워두면 자동 배정', 'Auto assigned when empty')"
               />
             </div>
-
-            <div class="space-y-2 md:col-span-2">
-              <label for="problem-judge-type" class="text-sm font-medium">{{ text('채점 타입', 'Judge type') }}</label>
-              <select id="problem-judge-type" v-model="form.judgeType" class="ui-select">
-                <option value="FASTRUNNER">FastRunner</option>
-                <option value="AI_NUMERIC">AI numeric</option>
-              </select>
-            </div>
           </template>
+
+          <div class="space-y-2 md:col-span-2">
+            <label for="problem-judge-strategy" class="text-sm font-medium">{{ text('채점 방식', 'Judge strategy') }}</label>
+            <select id="problem-judge-strategy" v-model="form.judgeStrategy" class="ui-select">
+              <option value="STANDARD">{{ text('일반 채점', 'Standard judge') }}</option>
+              <option value="SPECIAL">{{ text('스페셜 저지', 'Special judge') }}</option>
+            </select>
+          </div>
 
           <div class="space-y-2 md:col-span-2">
             <label for="problem-summary" class="text-sm font-medium">{{ text('요약', 'Summary') }}</label>

@@ -10,6 +10,7 @@ import {
   JudgeStrategy,
   ProblemJudgeDataStatus,
   PrismaClient,
+  ProblemTrack,
   ProblemVerificationStatus,
   ProblemVisibility,
   WorkbookVisibility,
@@ -20,6 +21,8 @@ const prisma = new PrismaClient();
 
 type ProblemSeed = {
   number: number;
+  track: ProblemTrack;
+  trackNumber: number;
   title: string;
   difficulty: number | null;
   visibility: ProblemVisibility;
@@ -52,6 +55,8 @@ const tagSeeds = [
 const problemSeeds: ProblemSeed[] = [
   {
     number: 1,
+    track: ProblemTrack.ALGORITHM,
+    trackNumber: 1,
     title: 'Hello, world!',
     difficulty: null,
     visibility: ProblemVisibility.PUBLIC,
@@ -140,6 +145,8 @@ async function main() {
   for (const problemSeed of problemSeeds) {
     const problemData = {
       number: problemSeed.number,
+      track: problemSeed.track,
+      trackNumber: problemSeed.trackNumber,
       title: problemSeed.title,
       difficulty: problemSeed.difficulty,
       visibility: problemSeed.visibility,

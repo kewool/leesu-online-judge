@@ -35,7 +35,6 @@ enum ProblemTrack {
 
 enum ProblemJudgeType {
   FASTRUNNER
-  AI_NUMERIC
 }
 
 enum SubmissionStatus {

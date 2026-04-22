@@ -33,7 +33,6 @@ const isDownloadingJudgeData = ref(false)
 const errorMessage = ref('')
 const testcaseFileInput = ref<HTMLInputElement | null>(null)
 const selectedTestcaseFile = ref<File | null>(null)
-const testcaseTemplateHref = '/examples/problem-testcases.json'
 
 const problemBundle = await useAsyncData(
   () => `problem-judge-${isAiMlProblemRoute.value ? 'ai-ml' : 'global'}-${problemNumber.value}`,
@@ -57,6 +56,24 @@ const judgeDataBundle = await useAsyncData(
   () => useApi<any>(`/problems/${effectiveProblemNumber.value}/judge-data`),
 )
 const judgeData = computed(() => judgeDataBundle.data.value?.judgeData)
+const isSpecialJudgeProblem = computed(() =>
+  (judgeData.value?.strategy ?? problem.value?.judgeStrategy) === 'SPECIAL',
+)
+const testcaseTemplateHref = computed(() =>
+  isSpecialJudgeProblem.value
+    ? '/examples/problem-testcases-special.json'
+    : '/examples/problem-testcases.json',
+)
+const testcaseTemplateDownloadName = computed(() =>
+  isSpecialJudgeProblem.value
+    ? 'problem-testcases-special.json'
+    : 'problem-testcases.json',
+)
+const testcaseTemplateLabel = computed(() =>
+  isSpecialJudgeProblem.value
+    ? text('스페셜 저지 예시 파일', 'Special judge example file')
+    : text('예시 파일', 'Example file'),
+)
 const isAdmin = computed(() => user.value?.role === 'ADMIN')
 const duelEligible = computed(() => judgeData.value?.duelEligible ?? problem.value?.duelEligible ?? true)
 const currentCaseCount = computed(() => Number(judgeData.value?.caseCount ?? 0))
@@ -317,10 +334,10 @@ async function updateDuelEligible(nextValue: boolean) {
               </button>
               <a
                 :href="testcaseTemplateHref"
-                download
+                :download="testcaseTemplateDownloadName"
                 class="ui-button ui-button-outline ui-button-size-default"
               >
-                {{ text('예시 파일', 'Example file') }}
+                {{ testcaseTemplateLabel }}
               </a>
             </div>
 

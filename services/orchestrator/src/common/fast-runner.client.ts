@@ -25,6 +25,7 @@ export type FastRunnerCase = {
 
 export type FastRunnerJobRequest = {
   submissionId: string;
+  strategy: 'STANDARD' | 'SPECIAL';
   languageKey: string;
   source: FastRunnerSourceRef;
   limits: {
@@ -43,6 +44,12 @@ export type FastRunnerJobRequest = {
         policy: 'loj-numeric-v1';
         absEps: number;
         relEps: number;
+      }
+    | {
+        type: 'custom';
+        policy: 'loj-special-v1';
+        languageKey: string;
+        source: FastRunnerSourceRef;
       };
   cases: FastRunnerCase[];
 };

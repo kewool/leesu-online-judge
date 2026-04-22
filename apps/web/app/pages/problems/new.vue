@@ -14,10 +14,7 @@ const isSaving = ref(false)
 const errorMessage = ref('')
 const isAdmin = computed(() => user.value?.role === 'ADMIN')
 const initialTrack = computed(() =>
-  String(route.query.track ?? '').toUpperCase() === 'AI_ML' ? 'AI_ML' : 'ALGORITHM',
-)
-const initialJudgeType = computed(() =>
-  initialTrack.value === 'AI_ML' ? 'AI_NUMERIC' : 'FASTRUNNER',
+  isAdmin.value && String(route.query.track ?? '').toUpperCase() === 'AI_ML' ? 'AI_ML' : 'ALGORITHM',
 )
 const draftAssetKey = ref(
   globalThis.crypto?.randomUUID?.() ??
@@ -77,7 +74,6 @@ async function handleSubmit(payload: Record<string, unknown>) {
         :upload-image="handleUploadImage"
         :allow-track-edit="isAdmin"
         :initial-track="initialTrack"
-        :initial-judge-type="initialJudgeType"
         @submit="handleSubmit"
       />
     </main>

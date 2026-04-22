@@ -61,6 +61,7 @@ import { MainPrismaService } from '../common/main-prisma.service';
 import { OrchestratorRedisService } from '../common/redis.service';
 import { StorageService } from '../common/storage.service';
 import type {
+  ManifestStrategy,
   ProblemManifest,
   ProblemManifestChecker,
   ProblemManifestExecutableChecker,
@@ -1855,8 +1856,20 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     if (orchestratorConfig.fastRunner.urls.length === 0) {
       return 'FAST_RUNNER_URL or FAST_RUNNER_URLS is not configured.';
     }
-    if (manifest.strategy !== 'STANDARD') {
-      return `Fast runner only supports STANDARD problems. Submission ${submission.id} uses ${manifest.strategy}.`;
+    if (manifest.strategy !== 'STANDARD' && manifest.strategy !== 'SPECIAL') {
+      return `Fast runner only supports STANDARD and SPECIAL problems. Submission ${submission.id} uses ${manifest.strategy}.`;
+    }
+    if (
+      manifest.strategy === 'SPECIAL' &&
+      !isExecutableManifestChecker(manifest.checker)
+    ) {
+      return 'Fast runner SPECIAL problems require an executable custom checker.';
+    }
+    if (
+      manifest.strategy === 'STANDARD' &&
+      isExecutableManifestChecker(manifest.checker)
+    ) {
+      return 'Fast runner custom checkers require SPECIAL judging.';
     }
     const checkerError = getFastRunnerCheckerEligibilityError(manifest.checker);
     if (checkerError) {
@@ -1868,7 +1881,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     if (manifest.cases.length === 0) {
       return 'Fast runner requires at least one testcase.';
     }
-    if (!manifest.cases.every((testcase) => !!testcase.outputKey)) {
+    if (
+      manifest.strategy === 'STANDARD' &&
+      !manifest.cases.every((testcase) => !!testcase.outputKey)
+    ) {
       return 'Fast runner requires outputKey for every STANDARD testcase.';
     }
     return null;
@@ -2032,7 +2048,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     )) {
       const loadedCases = await Promise.all(
         testcaseChunk.map(async (testcase) => {
-          if (!testcase.outputKey) {
+          if (manifest.strategy === 'STANDARD' && !testcase.outputKey) {
             throw new Error(
               `Fast runner requires outputKey for STANDARD case ${testcase.index}.`,
             );
@@ -2041,15 +2057,19 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           const [stdin, expectedOutput, inputDownloadUrl, outputDownloadUrl] =
             await Promise.all([
               this.storage.getProblemText(testcase.inputKey),
-              this.storage.getProblemText(testcase.outputKey),
+              testcase.outputKey
+                ? this.storage.getProblemText(testcase.outputKey)
+                : Promise.resolve(''),
               this.storage.getProblemDownloadUrl(
                 testcase.inputKey,
                 FAST_RUNNER_ASSET_URL_TTL_SECONDS,
               ),
-              this.storage.getProblemDownloadUrl(
-                testcase.outputKey,
-                FAST_RUNNER_ASSET_URL_TTL_SECONDS,
-              ),
+              testcase.outputKey
+                ? this.storage.getProblemDownloadUrl(
+                    testcase.outputKey,
+                    FAST_RUNNER_ASSET_URL_TTL_SECONDS,
+                  )
+                : Promise.resolve(undefined),
             ]);
 
           return {
@@ -2058,9 +2078,12 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             inputKey: testcase.inputKey,
             inputDownloadUrl,
             inputSha256: sha256Hex(stdin),
-            outputKey: testcase.outputKey,
-            outputDownloadUrl,
-            outputSha256: sha256Hex(expectedOutput),
+            ...(testcase.outputKey ? { outputKey: testcase.outputKey } : {}),
+            ...(outputDownloadUrl ? { outputDownloadUrl } : {}),
+            outputContentBase64: testcase.outputKey
+              ? undefined
+              : Buffer.from('').toString('base64'),
+            outputSha256: sha256Hex(expectedOutput ?? ''),
             timeLimitMs: testcase.timeLimitMs ?? submission.problem.timeLimitMs,
             memoryLimitKb:
               testcase.memoryLimitKb ?? submission.problem.memoryLimitKb,
@@ -2072,6 +2095,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
 
     return {
       submissionId: submission.id,
+      strategy: toFastRunnerStrategy(manifest.strategy),
       languageKey: submission.languageKey,
       source: {
         storageKey: submission.sourceStorageKey,
@@ -4360,16 +4384,34 @@ function mapFastRunnerStatusId(verdict: string): number {
 function getFastRunnerCheckerEligibilityError(
   checker: ProblemManifestChecker | undefined,
 ) {
-  if (!checker || checker.type === undefined || checker.type === 'default') {
-    if (checker && 'languageKey' in checker) {
-      return 'Fast runner does not support executable custom checkers.';
+  if (isExecutableManifestChecker(checker)) {
+    if (!checker.languageKey) {
+      return 'Fast runner custom checker requires languageKey.';
     }
+    if (!checker.sourceCode) {
+      return 'Fast runner custom checker requires inline sourceCode.';
+    }
+    if (!isFastRunnerSupportedLanguageKey(checker.languageKey)) {
+      return `Fast runner does not support checker language ${checker.languageKey}.`;
+    }
+    return null;
+  }
+  if (!checker || checker.type === undefined || checker.type === 'default') {
     return null;
   }
   if (checker.type === 'numeric') {
     return null;
   }
-  return 'Fast runner only supports default and numeric checkers.';
+  return 'Fast runner only supports default, numeric, and custom checkers.';
+}
+
+function toFastRunnerStrategy(
+  strategy: ManifestStrategy,
+): FastRunnerJobRequest['strategy'] {
+  if (strategy === 'STANDARD' || strategy === 'SPECIAL') {
+    return strategy;
+  }
+  throw new Error(`Fast runner does not support ${strategy} strategy.`);
 }
 
 function buildFastRunnerChecker(
@@ -4381,6 +4423,18 @@ function buildFastRunnerChecker(
       policy: 'loj-numeric-v1',
       absEps: normalizeFastRunnerEps(checker.absEps),
       relEps: normalizeFastRunnerEps(checker.relEps),
+    };
+  }
+  if (isExecutableManifestChecker(checker)) {
+    const sourceCode = checker.sourceCode ?? '';
+    return {
+      type: 'custom',
+      policy: 'loj-special-v1',
+      languageKey: checker.languageKey,
+      source: {
+        contentBase64: Buffer.from(sourceCode).toString('base64'),
+        sha256: sha256Hex(sourceCode),
+      },
     };
   }
 

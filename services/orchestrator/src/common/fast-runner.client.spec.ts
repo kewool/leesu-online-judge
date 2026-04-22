@@ -17,6 +17,7 @@ const baseEnv = {
 
 const request: FastRunnerJobRequest = {
   submissionId: 'submission-1',
+  strategy: 'STANDARD',
   languageKey: 'cpp17',
   source: {
     contentBase64: Buffer.from('int main() { return 0; }').toString('base64'),

@@ -66,16 +66,53 @@ func TestJobRequestAcceptsNumericChecker(t *testing.T) {
 	}
 }
 
+func TestJobRequestAcceptsCustomChecker(t *testing.T) {
+	request := validJobRequest()
+	request.Strategy = "SPECIAL"
+	request.Checker = CheckerSpec{
+		Type:        "custom",
+		Policy:      SpecialCheckerPolicy,
+		LanguageKey: "cpp17",
+		Source: SourceRef{
+			ContentBase64: "aW50IG1haW4oKXtyZXR1cm4gNDI7fQ==",
+			Sha256:        strings.Repeat("3", 64),
+		},
+	}
+
+	if errors := request.Validate(); len(errors) != 0 {
+		t.Fatalf("expected custom checker to be valid, got %v", errors)
+	}
+}
+
+func TestJobRequestRejectsCustomCheckerForStandardStrategy(t *testing.T) {
+	request := validJobRequest()
+	request.Checker = CheckerSpec{
+		Type:        "custom",
+		Policy:      SpecialCheckerPolicy,
+		LanguageKey: "cpp17",
+		Source: SourceRef{
+			ContentBase64: "aW50IG1haW4oKXtyZXR1cm4gNDI7fQ==",
+			Sha256:        strings.Repeat("3", 64),
+		},
+	}
+
+	errors := request.Validate()
+	joined := strings.Join(errors, "\n")
+	if !strings.Contains(joined, "custom checker requires SPECIAL strategy") {
+		t.Fatalf("expected strategy validation error, got %v", errors)
+	}
+}
+
 func TestJobRequestRejectsUnsupportedChecker(t *testing.T) {
 	request := validJobRequest()
 	request.Checker = CheckerSpec{
-		Type:   "custom",
+		Type:   "unknown",
 		Policy: "custom",
 	}
 
 	errors := request.Validate()
 	joined := strings.Join(errors, "\n")
-	if !strings.Contains(joined, "checker.type must be default or numeric") {
+	if !strings.Contains(joined, "checker.type must be default, numeric, or custom") {
 		t.Fatalf("expected checker validation error, got %v", errors)
 	}
 }
@@ -83,6 +120,7 @@ func TestJobRequestRejectsUnsupportedChecker(t *testing.T) {
 func validJobRequest() JobRequest {
 	return JobRequest{
 		SubmissionID: "sub-1",
+		Strategy:     "STANDARD",
 		LanguageKey:  "cpp17",
 		Source: SourceRef{
 			ContentBase64: "aW50IG1haW4oKXt9",

@@ -310,9 +310,17 @@ type ProblemNumericCheckerInput = {
   relEps: number;
 };
 
+type ProblemCustomCheckerInput = {
+  type: 'custom';
+  policy: 'loj-special-v1';
+  languageKey: string;
+  sourceCode: string;
+};
+
 type ProblemCheckerInput =
   | ProblemDefaultCheckerInput
-  | ProblemNumericCheckerInput;
+  | ProblemNumericCheckerInput
+  | ProblemCustomCheckerInput;
 
 type UpsertProblemJudgeDataPayload = {
   cases?: unknown;
@@ -1542,13 +1550,13 @@ export class ProblemsService {
   ) {
     const problem = await this.getManageableProblem(problemNumber, actor);
 
-    if (problem.judgeStrategy !== JudgeStrategy.STANDARD) {
+    if (problem.judgeStrategy === JudgeStrategy.INTERACTIVE) {
       throw new BadRequestException(
-        'Only standard judging is supported in the current judge-data editor.',
+        'Interactive judging is not supported in the current judge-data editor.',
       );
     }
 
-    const parsed = parseJudgeDataUploadFile(file);
+    const parsed = parseJudgeDataUploadFile(file, problem.judgeStrategy);
     const normalizedCases = normalizeJudgeCases(
       problem.number,
       parsed.cases,
@@ -4086,7 +4094,10 @@ type StoredJudgeCase = JudgeEditorCase & {
   outputKey: string;
 };
 
-function parseJudgeDataUploadFile(file: UploadedJudgeDataFile | undefined): {
+function parseJudgeDataUploadFile(
+  file: UploadedJudgeDataFile | undefined,
+  strategy: JudgeStrategy,
+): {
   cases: ParsedProblemJudgeCaseInput[];
   subtasks: UpsertProblemJudgeSubtaskInput[];
   checker: ProblemCheckerInput;
@@ -4137,7 +4148,7 @@ function parseJudgeDataUploadFile(file: UploadedJudgeDataFile | undefined): {
     nonEmptyCases.length,
     originalToNormalizedIndex,
   );
-  const checker = normalizeUploadedProblemChecker(payload.checker);
+  const checker = normalizeUploadedProblemChecker(payload.checker, strategy);
 
   return {
     cases: nonEmptyCases,
@@ -4173,8 +4184,14 @@ function normalizeUploadedJudgeCase(
 
 function normalizeUploadedProblemChecker(
   candidate: unknown,
+  strategy: JudgeStrategy,
 ): ProblemCheckerInput {
   if (candidate === undefined || candidate === null) {
+    if (strategy === JudgeStrategy.SPECIAL) {
+      throw new BadRequestException(
+        'SPECIAL problems require checker.type = custom.',
+      );
+    }
     return defaultProblemChecker();
   }
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
@@ -4183,10 +4200,45 @@ function normalizeUploadedProblemChecker(
 
   const type = (candidate as { type?: unknown }).type;
   if (type === undefined || type === null || type === 'default') {
+    if (strategy === JudgeStrategy.SPECIAL) {
+      throw new BadRequestException(
+        'SPECIAL problems require checker.type = custom.',
+      );
+    }
     return defaultProblemChecker();
   }
+  if (type === 'custom' || type === 'special') {
+    if (strategy !== JudgeStrategy.SPECIAL) {
+      throw new BadRequestException(
+        'checker.type = custom can only be used with SPECIAL judging.',
+      );
+    }
+
+    const languageKey = normalizeCheckerLanguageKey(
+      (candidate as { languageKey?: unknown; language?: unknown }).languageKey ??
+        (candidate as { language?: unknown }).language,
+    );
+    const sourceCode = normalizeCheckerSourceCode(
+      (candidate as { sourceCode?: unknown; source?: unknown }).sourceCode ??
+        (candidate as { source?: unknown }).source,
+    );
+
+    return {
+      type: 'custom',
+      policy: 'loj-special-v1',
+      languageKey,
+      sourceCode,
+    };
+  }
+  if (strategy === JudgeStrategy.SPECIAL) {
+    throw new BadRequestException(
+      'SPECIAL problems require checker.type = custom.',
+    );
+  }
   if (type !== 'numeric') {
-    throw new BadRequestException('checker.type must be default or numeric.');
+    throw new BadRequestException(
+      'checker.type must be default, numeric, or custom.',
+    );
   }
 
   const absEps = normalizeCheckerEps(
@@ -4212,6 +4264,29 @@ function normalizeUploadedProblemChecker(
     absEps,
     relEps,
   };
+}
+
+function normalizeCheckerLanguageKey(value: unknown) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new BadRequestException('checker.languageKey is required.');
+  }
+  const languageKey = value.trim();
+  if (!(SUPPORTED_LANGUAGE_KEYS as readonly string[]).includes(languageKey)) {
+    throw new BadRequestException(
+      `checker.languageKey is not supported: ${languageKey}`,
+    );
+  }
+  return languageKey;
+}
+
+function normalizeCheckerSourceCode(value: unknown) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new BadRequestException('checker.sourceCode is required.');
+  }
+  if (Buffer.byteLength(value, 'utf8') > 512 * 1024) {
+    throw new BadRequestException('checker.sourceCode must be at most 512KB.');
+  }
+  return value.replace(/\r\n/g, '\n');
 }
 
 function defaultProblemChecker(): ProblemDefaultCheckerInput {
@@ -4534,6 +4609,18 @@ function normalizeStoredProblemChecker(
       policy: 'loj-numeric-v1',
       absEps: normalizeStoredCheckerEps(checker.absEps),
       relEps: normalizeStoredCheckerEps(checker.relEps),
+    };
+  }
+  if (
+    checker.type === 'custom' &&
+    typeof checker.languageKey === 'string' &&
+    typeof checker.sourceCode === 'string'
+  ) {
+    return {
+      type: 'custom',
+      policy: 'loj-special-v1',
+      languageKey: checker.languageKey,
+      sourceCode: checker.sourceCode,
     };
   }
   return defaultProblemChecker();

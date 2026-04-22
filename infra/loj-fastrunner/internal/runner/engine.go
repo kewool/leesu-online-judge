@@ -42,6 +42,12 @@ type SandboxIdentity struct {
 	GID  uint32
 }
 
+const (
+	specialCheckerCPUTimeLimitMs = 2000
+	specialCheckerMemoryLimitKb  = 262144
+	specialCheckerOutputLimitKb  = 4096
+)
+
 func NewEngine(cfg config.Config, version string) *Engine {
 	return &Engine{
 		cfg:     cfg,
@@ -140,6 +146,66 @@ func (engine *Engine) ExecuteWithSandbox(ctx context.Context, request JobRequest
 		return systemError(engine.version, fmt.Errorf("compiled executable missing: %w", err)), nil
 	}
 
+	checkerBuildDir := ""
+	checkerProfile := LanguageProfile{}
+	if request.Checker.Type == "custom" {
+		checkerProfile = LanguageProfiles[request.Checker.LanguageKey]
+		checkerBuildDir = filepath.Join(buildDir, "checker")
+		if err := recreateDir(checkerBuildDir, sandbox.UID, sandbox.GID); err != nil {
+			return systemError(engine.version, err), nil
+		}
+
+		checkerSourcePath := filepath.Join(checkerBuildDir, checkerProfile.SourceFilename)
+		checkerSourceRef := assetRef{
+			Key:           request.Checker.Source.StorageKey,
+			DownloadURL:   request.Checker.Source.DownloadURL,
+			ContentBase64: request.Checker.Source.ContentBase64,
+			Sha256:        request.Checker.Source.Sha256,
+		}
+		if err := engine.assets.fetchSource(ctx, checkerSourceRef, checkerSourcePath); err != nil {
+			return systemError(engine.version, fmt.Errorf("fetch checker source: %w", err)), nil
+		}
+		_ = os.Chown(checkerSourcePath, int(sandbox.UID), int(sandbox.GID))
+
+		checkerCompileResult, err := engine.exec.Run(ctx, ExecSpec{
+			Name:           jobID + "-checker-compile",
+			Dir:            checkerBuildDir,
+			Command:        checkerProfile.CompileCommand,
+			UID:            sandbox.UID,
+			GID:            sandbox.GID,
+			WallTimeLimit:  time.Duration(checkerProfile.CompileTimeoutS) * time.Second,
+			CPUTimeLimitMs: int64(checkerProfile.CompileTimeoutS * 1000),
+			MemoryLimitKb:  checkerProfile.CompileMemoryLimitKb,
+			OutputLimitKb:  checkerProfile.CompileOutputLimitKb,
+			ProcessLimit:   checkerProfile.CompileProcessLimit,
+			SeccompEnabled: true,
+			SeccompPolicy:  "compile",
+		})
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return systemError(engine.version, err), err
+			}
+			return systemError(engine.version, fmt.Errorf("checker compile execution: %w", err)), nil
+		}
+		if checkerCompileResult.CPUTimeExceeded || checkerCompileResult.WallTimeExceeded {
+			return systemError(engine.version, fmt.Errorf("checker compilation timed out")), nil
+		}
+		if checkerCompileResult.MemoryExceeded {
+			return systemError(engine.version, fmt.Errorf("checker compilation exceeded memory limit")), nil
+		}
+		if checkerCompileResult.OutputExceeded {
+			return systemError(engine.version, fmt.Errorf("checker compilation output exceeded limit")), nil
+		}
+		if checkerCompileResult.ExitCode == nil || *checkerCompileResult.ExitCode != 0 {
+			return systemError(engine.version, fmt.Errorf("checker compilation failed: %s", truncateString(checkerCompileResult.Stderr, 4096))), nil
+		}
+
+		requiredCheckerArtifactPath := filepath.Join(checkerBuildDir, checkerProfile.ExecutableFilename)
+		if _, err := os.Stat(requiredCheckerArtifactPath); err != nil {
+			return systemError(engine.version, fmt.Errorf("compiled checker executable missing: %w", err)), nil
+		}
+	}
+
 	cases := append([]CaseSpec(nil), request.Cases...)
 	sort.Slice(cases, func(i int, j int) bool {
 		return cases[i].Index < cases[j].Index
@@ -153,7 +219,7 @@ func (engine *Engine) ExecuteWithSandbox(ctx context.Context, request JobRequest
 
 	for _, testcase := range cases {
 		emit(onEvent, Event{Type: EventCaseStarted, CaseIndex: testcase.Index})
-		caseResult := engine.executeCase(ctx, sandbox, jobID, profile, buildDir, testcase, request.Checker, request.Limits)
+		caseResult := engine.executeCase(ctx, sandbox, jobID, profile, buildDir, checkerProfile, checkerBuildDir, testcase, request.Checker, request.Limits)
 		emit(onEvent, Event{Type: EventCaseFinished, CaseIndex: testcase.Index, Result: &caseResult})
 		response.Cases = append(response.Cases, caseResult)
 		if caseResult.RuntimeMs > response.RuntimeMs {
@@ -188,7 +254,7 @@ func emit(handler EventHandler, event Event) {
 	}
 }
 
-func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, jobID string, profile LanguageProfile, buildDir string, testcase CaseSpec, checker CheckerSpec, limits Limits) CaseResult {
+func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, jobID string, profile LanguageProfile, buildDir string, checkerProfile LanguageProfile, checkerBuildDir string, testcase CaseSpec, checker CheckerSpec, limits Limits) CaseResult {
 	inputPath, err := engine.assets.ensureCached(ctx, assetRef{
 		Key:           testcase.InputKey,
 		DownloadURL:   testcase.InputDownloadURL,
@@ -199,19 +265,23 @@ func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, 
 		return infrastructureCaseResult(testcase.Index, fmt.Errorf("fetch input: %w", err))
 	}
 
-	expectedPath, err := engine.assets.ensureCached(ctx, assetRef{
-		Key:           testcase.OutputKey,
-		DownloadURL:   testcase.OutputDownloadURL,
-		ContentBase64: testcase.OutputContentBase64,
-		Sha256:        testcase.OutputSha256,
-	})
-	if err != nil {
-		return infrastructureCaseResult(testcase.Index, fmt.Errorf("fetch output: %w", err))
-	}
+	expected := ""
+	if hasOutputAsset(testcase) {
+		expectedPath, err := engine.assets.ensureCached(ctx, assetRef{
+			Key:           testcase.OutputKey,
+			DownloadURL:   testcase.OutputDownloadURL,
+			ContentBase64: testcase.OutputContentBase64,
+			Sha256:        testcase.OutputSha256,
+		})
+		if err != nil {
+			return infrastructureCaseResult(testcase.Index, fmt.Errorf("fetch output: %w", err))
+		}
 
-	expected, err := os.ReadFile(expectedPath)
-	if err != nil {
-		return infrastructureCaseResult(testcase.Index, fmt.Errorf("read expected output: %w", err))
+		expectedBytes, err := os.ReadFile(expectedPath)
+		if err != nil {
+			return infrastructureCaseResult(testcase.Index, fmt.Errorf("read expected output: %w", err))
+		}
+		expected = string(expectedBytes)
 	}
 
 	runRoot := filepath.Join(engine.cfg.WorkDir, "run")
@@ -276,7 +346,10 @@ func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, 
 		Signal:     execResult.Signal,
 	}
 
-	outputCheck := CheckOutput(execResult.Stdout, string(expected), checker)
+	outputCheck := OutputCheckResult{Accepted: true, Message: "OK"}
+	if checker.Type != "custom" {
+		outputCheck = CheckOutput(execResult.Stdout, expected, checker)
+	}
 
 	switch {
 	case execResult.CPUTimeExceeded || execResult.WallTimeExceeded:
@@ -291,6 +364,8 @@ func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, 
 	case execResult.ExitCode == nil || *execResult.ExitCode != 0:
 		caseResult.Verdict = "RUNTIME_ERROR"
 		caseResult.CheckerMessage = "Program exited abnormally."
+	case checker.Type == "custom":
+		engine.runSpecialChecker(ctx, sandbox, jobID, checkerProfile, checkerBuildDir, runDir, testcase, inputPath, expected, execResult.Stdout, &caseResult)
 	case !outputCheck.Accepted:
 		caseResult.Verdict = "WRONG_ANSWER"
 		caseResult.CheckerMessage = outputCheck.Message
@@ -304,6 +379,143 @@ func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, 
 	}
 
 	return caseResult
+}
+
+func (engine *Engine) runSpecialChecker(ctx context.Context, sandbox SandboxIdentity, jobID string, checkerProfile LanguageProfile, checkerBuildDir string, runDir string, testcase CaseSpec, inputPath string, expected string, actual string, caseResult *CaseResult) {
+	if checkerBuildDir == "" || checkerProfile.Key == "" {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = "Special checker is not compiled."
+		return
+	}
+
+	checkerRunDir := filepath.Join(runDir, "checker")
+	if err := recreateDir(checkerRunDir, sandbox.UID, sandbox.GID); err != nil {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = err.Error()
+		return
+	}
+
+	if err := copyRunArtifacts(checkerBuildDir, checkerRunDir, checkerProfile.ArtifactGlobs(), sandbox.UID, sandbox.GID); err != nil {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = fmt.Sprintf("prepare checker: %v", err)
+		return
+	}
+	if err := copyRegularFile(inputPath, filepath.Join(checkerRunDir, "input.txt"), sandbox.UID, sandbox.GID, 0o400); err != nil {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = fmt.Sprintf("prepare checker input: %v", err)
+		return
+	}
+	expectedPath := filepath.Join(checkerRunDir, "expected.txt")
+	if err := writeOwnedFile(expectedPath, []byte(expected), sandbox.UID, sandbox.GID, 0o400); err != nil {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = fmt.Sprintf("prepare checker expected output: %v", err)
+		return
+	}
+	actualPath := filepath.Join(checkerRunDir, "actual.txt")
+	if err := writeOwnedFile(actualPath, []byte(actual), sandbox.UID, sandbox.GID, 0o400); err != nil {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = fmt.Sprintf("prepare checker actual output: %v", err)
+		return
+	}
+	feedbackDir := filepath.Join(checkerRunDir, "feedback")
+	if err := ensureOwnedDir(feedbackDir, sandbox.UID, sandbox.GID); err != nil {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = fmt.Sprintf("prepare checker feedback dir: %v", err)
+		return
+	}
+
+	checkerResult, err := engine.exec.Run(ctx, ExecSpec{
+		Name:           fmt.Sprintf("%s-checker-%06d", jobID, testcase.Index),
+		Dir:            checkerRunDir,
+		Command:        appendCommandArgs(checkerProfile.RunCommand, "input.txt", "expected.txt", "feedback"),
+		StdinPath:      actualPath,
+		UID:            sandbox.UID,
+		GID:            sandbox.GID,
+		WallTimeLimit:  time.Duration(specialCheckerCPUTimeLimitMs*2) * time.Millisecond,
+		CPUTimeLimitMs: specialCheckerCPUTimeLimitMs,
+		MemoryLimitKb:  specialCheckerMemoryLimitKb,
+		OutputLimitKb:  specialCheckerOutputLimitKb,
+		ProcessLimit:   checkerProfile.RunProcessLimit,
+		SeccompEnabled: true,
+		SeccompPolicy:  "runtime",
+	})
+	if err != nil && errors.Is(err, context.Canceled) {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = err.Error()
+		return
+	}
+	if checkerResult.CPUTimeExceeded || checkerResult.WallTimeExceeded {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = "Special checker timed out."
+		return
+	}
+	if checkerResult.MemoryExceeded {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = "Special checker exceeded memory limit."
+		return
+	}
+	if checkerResult.OutputExceeded {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = "Special checker output exceeded limit."
+		return
+	}
+	if err != nil {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = fmt.Sprintf("Special checker execution failed: %v", err)
+		return
+	}
+	if checkerResult.ExitCode == nil {
+		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.CheckerMessage = "Special checker did not exit normally."
+		return
+	}
+
+	message := specialCheckerFeedbackMessage(feedbackDir, checkerResult)
+	switch *checkerResult.ExitCode {
+	case 42:
+		caseResult.Verdict = "ACCEPTED"
+		if message == "" {
+			message = "OK"
+		}
+	case 43:
+		caseResult.Verdict = "WRONG_ANSWER"
+		if message == "" {
+			message = "Special checker rejected output."
+		}
+	default:
+		caseResult.Verdict = "SYSTEM_ERROR"
+		if message == "" {
+			message = fmt.Sprintf("Special checker exited with code %d; expected 42 for accepted or 43 for wrong answer.", *checkerResult.ExitCode)
+		}
+	}
+	caseResult.CheckerMessage = truncateString(message, 4096)
+}
+
+func appendCommandArgs(command []string, args ...string) []string {
+	next := append([]string(nil), command...)
+	return append(next, args...)
+}
+
+func specialCheckerFeedbackMessage(feedbackDir string, result ExecResult) string {
+	parts := []string{}
+	if content, err := os.ReadFile(filepath.Join(feedbackDir, "judgemessage.txt")); err == nil && strings.TrimSpace(string(content)) != "" {
+		parts = append(parts, strings.TrimSpace(string(content)))
+	}
+	if content, err := os.ReadFile(filepath.Join(feedbackDir, "judgeerror.txt")); err == nil && strings.TrimSpace(string(content)) != "" {
+		parts = append(parts, strings.TrimSpace(string(content)))
+	}
+	if strings.TrimSpace(result.Stdout) != "" {
+		parts = append(parts, strings.TrimSpace(result.Stdout))
+	}
+	if strings.TrimSpace(result.Stderr) != "" {
+		parts = append(parts, strings.TrimSpace(result.Stderr))
+	}
+	return strings.Join(parts, "\n")
+}
+
+func hasOutputAsset(testcase CaseSpec) bool {
+	return strings.TrimSpace(testcase.OutputDownloadURL) != "" ||
+		strings.TrimSpace(testcase.OutputContentBase64) != ""
 }
 
 func ensureOwnedDir(path string, uid uint32, gid uint32) error {
@@ -408,6 +620,16 @@ func copyRegularFile(sourcePath string, destPath string, uid uint32, gid uint32,
 		return err
 	}
 	return os.Chmod(destPath, mode)
+}
+
+func writeOwnedFile(path string, content []byte, uid uint32, gid uint32, mode os.FileMode) error {
+	if err := os.WriteFile(path, content, mode); err != nil {
+		return err
+	}
+	if err := os.Chown(path, int(uid), int(gid)); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode)
 }
 
 func systemError(version string, err error) JobResponse {

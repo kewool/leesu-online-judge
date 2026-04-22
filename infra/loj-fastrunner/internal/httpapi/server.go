@@ -73,7 +73,7 @@ func (server *Server) handleCapacity(w http.ResponseWriter, r *http.Request) {
 		"maxParallelJobs":    server.cfg.MaxParallelJobs,
 		"maxQueueSize":       server.cfg.MaxQueueSize,
 		"supportedLanguages": runner.SupportedLanguageKeys(),
-		"checkerPolicies":    []string{runner.DefaultCheckerPolicy, runner.NumericCheckerPolicy},
+		"checkerPolicies":    []string{runner.DefaultCheckerPolicy, runner.NumericCheckerPolicy, runner.SpecialCheckerPolicy},
 		"executionEnabled":   server.cfg.ExecutionEnabled,
 		"jobs":               stats,
 		"config":             server.cfg,
