@@ -6,6 +6,7 @@ const router = useRouter()
 const { user } = useSession()
 const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 const sortOptions = computed(() => [
   { value: 'number_asc', label: text('번호 오름차순', 'Number ascending') },
@@ -256,13 +257,14 @@ function clearFilters() {
                   {{ text('해결', 'Solved') }}
                 </span>
               </td>
-              <td class="p-4 align-middle font-mono text-sm">{{ problem.number }}</td>
+              <td class="p-4 align-middle font-mono text-sm">{{ getProblemDisplayNumber(problem) }}</td>
               <td class="p-4 align-middle">
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  <NuxtLink :to="`/problems/${problem.number}`" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                  <NuxtLink :to="getProblemPath(problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
                     {{ problem.title }}
                   </NuxtLink>
                   <ProblemTierBadge :tier="problem.problemTier" />
+                  <ProblemVisibilityBadge :visibility="problem.visibility" />
                 </div>
               </td>
               <td class="hidden p-4 align-middle text-muted-foreground md:table-cell">

@@ -29,6 +29,7 @@ const {
   getVerdictLabel,
   formatDateTime,
 } = useUi()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 const sessionPromise = fetchMe()
 const authResolved = ref(false)
@@ -198,8 +199,8 @@ function getRecentResultClass(match: any) {
                     <span :class="['ui-badge ui-badge-outline', getRecentResultClass(match)]">
                       {{ getRecentResultLabel(match) }}
                     </span>
-                    <NuxtLink :to="`/problems/${match.problem.number}`" class="font-medium hover:underline">
-                      #{{ match.problem.number }} {{ match.problem.title }}
+                    <NuxtLink :to="getProblemPath(match.problem)" class="font-medium hover:underline">
+                      #{{ getProblemDisplayNumber(match.problem) }} {{ match.problem.title }}
                     </NuxtLink>
                   </div>
                   <div class="text-sm text-muted-foreground">

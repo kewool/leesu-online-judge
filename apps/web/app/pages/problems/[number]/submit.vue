@@ -30,13 +30,14 @@ const {
   getVerdictLabel,
 } = useUi();
 const { connectSse } = useSseStream();
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation();
 
 const problemNumber = computed(() => String(route.params.number));
 const isAiMlProblemRoute = computed(() => route.path.startsWith("/ai-ml/problems/"));
 const problemDetailEndpoint = computed(() =>
   isAiMlProblemRoute.value
     ? `/problems/track/AI_ML/${problemNumber.value}`
-    : `/problems/${problemNumber.value}`,
+    : `/problems/track/ALGORITHM/${problemNumber.value}`,
 );
 
 await fetchMe();
@@ -47,7 +48,7 @@ if (!user.value) {
 
 const [{ data: problemData }, { data: languagesData }] = await Promise.all([
   useAsyncData(
-    () => `submit-problem-${isAiMlProblemRoute.value ? "ai-ml" : "global"}-${problemNumber.value}`,
+    () => `submit-problem-${isAiMlProblemRoute.value ? "ai-ml" : "algorithm"}-${problemNumber.value}`,
     () => useApi<any>(problemDetailEndpoint.value),
   ),
   useAsyncData("submit-languages", () => useApi<any>("/languages")),
@@ -61,14 +62,10 @@ const problemBasePath = computed(() => {
       : `/problems/${problemNumber.value}`;
   }
 
-  return problem.value.track === "AI_ML"
-    ? `/ai-ml/problems/${problem.value.trackNumber ?? problem.value.number}`
-    : `/problems/${problem.value.number}`;
+  return getProblemPath(problem.value);
 });
 const problemNumberLabel = computed(() =>
-  problem.value?.track === "AI_ML"
-    ? `#${problem.value.trackNumber ?? problem.value.number}`
-    : `#${problem.value?.number ?? problemNumber.value}`,
+  problem.value ? `#${getProblemDisplayNumber(problem.value)}` : `#${problemNumber.value}`,
 );
 const languages = computed(() => languagesData.value?.items ?? []);
 const isOwnPublishedProblem = computed(

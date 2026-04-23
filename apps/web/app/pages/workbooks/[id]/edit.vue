@@ -9,6 +9,7 @@ definePageMeta({
 const route = useRoute()
 const { user, fetchMe } = useSession()
 const { getTierClass, hasProblemTier } = useUi()
+const { getProblemDisplayNumber } = useProblemNavigation()
 
 await fetchMe()
 
@@ -68,7 +69,7 @@ const form = reactive({
   title: '',
   description: '',
   visibility: 'PUBLIC',
-  selectedProblems: [] as Array<{ number: number; title: string; problemTier: string | null }>,
+  selectedProblems: [] as Array<{ number: number; track?: string | null; trackNumber?: number | null; visibility?: string | null; title: string; problemTier: string | null }>,
 })
 
 watchEffect(() => {
@@ -78,6 +79,9 @@ watchEffect(() => {
   form.visibility = workbook.value.visibility
   form.selectedProblems = workbook.value.problems.map((item: any) => ({
     number: item.problem.number,
+    track: item.problem.track,
+    trackNumber: item.problem.trackNumber,
+    visibility: item.problem.visibility,
     title: item.problem.title,
     problemTier: item.problem.problemTier,
   }))
@@ -133,6 +137,9 @@ function addProblem(problem: any) {
     ...form.selectedProblems,
     {
       number: problem.number,
+      track: problem.track,
+      trackNumber: problem.trackNumber,
+      visibility: problem.visibility,
       title: problem.title,
       problemTier: problem.problemTier,
     },
@@ -268,8 +275,9 @@ async function handleSubmit() {
                   </div>
                   <div class="min-w-0">
                     <div class="flex min-w-0 flex-wrap items-center gap-2 font-medium">
-                      <span class="break-keep [overflow-wrap:anywhere]">#{{ problem.number }} {{ problem.title }}</span>
+                      <span class="break-keep [overflow-wrap:anywhere]">#{{ getProblemDisplayNumber(problem) }} {{ problem.title }}</span>
                       <ProblemTierBadge :tier="problem.problemTier" />
+                      <ProblemVisibilityBadge :visibility="problem.visibility" />
                     </div>
                   </div>
                 </div>
@@ -323,11 +331,12 @@ async function handleSubmit() {
                     <td colspan="3" class="py-8 text-center text-muted-foreground">표시할 문제가 없습니다.</td>
                   </tr>
                   <tr v-for="problem in searchResults" :key="problem.number" class="border-b">
-                    <td class="p-4 align-middle font-mono text-sm">#{{ problem.number }}</td>
+                    <td class="p-4 align-middle font-mono text-sm">#{{ getProblemDisplayNumber(problem) }}</td>
                     <td class="p-4 align-middle">
                       <div class="flex min-w-0 flex-wrap items-center gap-2">
                         <span class="break-keep [overflow-wrap:anywhere]">{{ problem.title }}</span>
                         <ProblemTierBadge :tier="problem.problemTier" />
+                        <ProblemVisibilityBadge :visibility="problem.visibility" />
                       </div>
                     </td>
                     <td class="p-4 text-right align-middle">

@@ -4,6 +4,7 @@ definePageMeta({ titleText: { ko: '문제 만들기', en: 'Create Problem' } })
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const route = useRoute()
+const { getProblemPath } = useProblemNavigation()
 await fetchMe()
 
 if (!user.value) {
@@ -46,7 +47,7 @@ async function handleSubmit(payload: Record<string, unknown>) {
       },
     })
 
-    await navigateTo(`/problems/${response.problem.number}/judge-data`)
+    await navigateTo(getProblemPath(response.problem, '/judge-data'))
   } catch (error: any) {
     errorMessage.value = error?.data?.message ?? text('문제를 생성하지 못했습니다.', 'Failed to create the problem.')
   } finally {

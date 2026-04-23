@@ -226,103 +226,124 @@ export class UsersService {
     }
 
     const canViewPrivate = canViewPrivateUserActivity(user.id, viewer);
-    const submissionProblemWhere: Prisma.ProblemWhereInput = {
-      track: ProblemTrack.ALGORITHM,
-      createdById: {
-        not: user.id,
-      },
-      ...(canViewPrivate
-        ? {}
-        : {
-            visibility: ProblemVisibility.PUBLIC,
-          }),
-    };
     const problemScoreCase = buildProblemScoreCase('p."difficulty"');
-    const submissionWhere: Prisma.SubmissionWhereInput = {
-      userId: user.id,
-      kind: SubmissionKind.NORMAL,
-      verdict: {
-        not: SubmissionVerdict.SYSTEM_ERROR,
-      },
-      problem: submissionProblemWhere,
-    };
-
-    const acceptedWhere: Prisma.SubmissionWhereInput = {
-      ...submissionWhere,
-      verdict: SubmissionVerdict.ACCEPTED,
-    };
+    const visibleProblemFilter = Prisma.sql`
+      AND p."deletedAt" IS NULL
+      AND p."track" = CAST(${ProblemTrack.ALGORITHM} AS "ProblemTrack")
+      AND p."createdById" <> ${user.id}
+      ${
+        canViewPrivate
+          ? Prisma.empty
+          : Prisma.sql`AND p."visibility" = CAST(${ProblemVisibility.PUBLIC} AS "ProblemVisibility")`
+      }
+    `;
+    const eligibleSubmissionCte = Prisma.sql`
+      WITH base AS (
+        SELECT
+          s."id",
+          s."problemId",
+          s."languageKey",
+          s."verdict",
+          s."submittedAt",
+          ROW_NUMBER() OVER (
+            PARTITION BY s."problemId"
+            ORDER BY s."submittedAt" ASC, s."id" ASC
+          ) AS "submissionRank"
+        FROM "Submission" s
+        INNER JOIN "Problem" p ON p."id" = s."problemId"
+        WHERE s."userId" = ${user.id}
+          AND s."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
+          AND s."verdict" <> CAST(${SubmissionVerdict.SYSTEM_ERROR} AS "SubmissionVerdict")
+          ${visibleProblemFilter}
+      ),
+      ranked AS (
+        SELECT
+          base.*,
+          MIN(
+            CASE
+              WHEN base."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+              THEN base."submissionRank"
+              ELSE NULL
+            END
+          ) OVER (PARTITION BY base."problemId") AS "firstAcceptedRank"
+        FROM base
+      ),
+      eligible AS (
+        SELECT *
+        FROM ranked
+        WHERE ranked."firstAcceptedRank" IS NULL
+          OR ranked."submissionRank" <= ranked."firstAcceptedRank"
+      )
+    `;
 
     const [
-      verdictGroups,
-      languageGroups,
+      verdictRows,
+      languageRows,
       contributionRows,
-      total,
-      distinctSolved,
-      distinctAttempted,
-      latestSubmission,
+      [summary],
       topTags,
     ] = await Promise.all([
-      this.prisma.submission.groupBy({
-        by: ['verdict'],
-        where: submissionWhere,
-        _count: {
-          _all: true,
-        },
-      }),
-      this.prisma.submission.groupBy({
-        by: ['languageKey'],
-        where: submissionWhere,
-        _count: {
-          _all: true,
-        },
-      }),
+      this.prisma.$queryRaw<
+        Array<{ verdict: SubmissionVerdict; count: number | bigint }>
+      >(Prisma.sql`
+        ${eligibleSubmissionCte}
+        SELECT
+          eligible."verdict",
+          COUNT(*)::int AS "count"
+        FROM eligible
+        GROUP BY eligible."verdict"
+      `),
+      this.prisma.$queryRaw<
+        Array<{
+          languageKey: string;
+          total: number | bigint;
+          accepted: number | bigint;
+        }>
+      >(Prisma.sql`
+        ${eligibleSubmissionCte}
+        SELECT
+          eligible."languageKey",
+          COUNT(*)::int AS "total",
+          COUNT(*) FILTER (
+            WHERE eligible."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+          )::int AS "accepted"
+        FROM eligible
+        GROUP BY eligible."languageKey"
+      `),
       this.prisma.$queryRaw<Array<{ date: Date; count: number | bigint }>>(
         Prisma.sql`
+          ${eligibleSubmissionCte}
           SELECT
-            DATE_TRUNC('day', s."submittedAt")::date AS "date",
+            DATE_TRUNC('day', eligible."submittedAt")::date AS "date",
             COUNT(*)::int AS "count"
-          FROM "Submission" s
-          INNER JOIN "Problem" p ON p."id" = s."problemId"
-          WHERE s."userId" = ${user.id}
-            AND s."kind" = 'NORMAL'
-            AND s."submittedAt" >= (CURRENT_DATE - INTERVAL '364 days')
-            AND p."track" = CAST(${ProblemTrack.ALGORITHM} AS "ProblemTrack")
-            AND p."createdById" <> ${user.id}
-            ${
-              canViewPrivate
-                ? Prisma.empty
-                : Prisma.sql`AND p."visibility" = 'PUBLIC'`
-            }
+          FROM eligible
+          WHERE eligible."submittedAt" >= (CURRENT_DATE - INTERVAL '364 days')
           GROUP BY 1
           ORDER BY 1 ASC
         `,
       ),
-      this.prisma.submission.count({
-        where: submissionWhere,
-      }),
-      this.prisma.submission.findMany({
-        where: acceptedWhere,
-        distinct: ['problemId'],
-        select: {
-          problemId: true,
-        },
-      }),
-      this.prisma.submission.findMany({
-        where: submissionWhere,
-        distinct: ['problemId'],
-        select: {
-          problemId: true,
-        },
-      }),
-      this.prisma.submission.findFirst({
-        where: submissionWhere,
-        orderBy: {
-          submittedAt: 'desc',
-        },
-        select: {
-          submittedAt: true,
-        },
-      }),
+      this.prisma.$queryRaw<
+        Array<{
+          total: number | bigint;
+          accepted: number | bigint;
+          distinctSolved: number | bigint;
+          distinctAttempted: number | bigint;
+          latestSubmissionAt: Date | null;
+        }>
+      >(Prisma.sql`
+        ${eligibleSubmissionCte}
+        SELECT
+          COUNT(*)::int AS "total",
+          COUNT(*) FILTER (
+            WHERE eligible."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+          )::int AS "accepted",
+          COUNT(DISTINCT eligible."problemId") FILTER (
+            WHERE eligible."verdict" = CAST(${SubmissionVerdict.ACCEPTED} AS "SubmissionVerdict")
+          )::int AS "distinctSolved",
+          COUNT(DISTINCT eligible."problemId")::int AS "distinctAttempted",
+          MAX(eligible."submittedAt") AS "latestSubmissionAt"
+        FROM eligible
+      `),
       this.prisma.$queryRaw<
         Array<{
           id: number;
@@ -341,6 +362,7 @@ export class UsersService {
             AND s."verdict" = 'ACCEPTED'
             AND s."kind" = 'NORMAL'
             AND p."difficulty" IS NOT NULL
+            AND p."deletedAt" IS NULL
             AND p."track" = CAST(${ProblemTrack.ALGORITHM} AS "ProblemTrack")
             AND p."createdById" <> s."userId"
             ${
@@ -366,27 +388,17 @@ export class UsersService {
     ]);
 
     const verdictCounts = new Map(
-      verdictGroups.map((entry) => [entry.verdict, entry._count._all]),
+      verdictRows.map((entry) => [entry.verdict, Number(entry.count)]),
     );
-    const accepted = verdictCounts.get(SubmissionVerdict.ACCEPTED) ?? 0;
+    const total = Number(summary?.total ?? 0);
+    const accepted = Number(summary?.accepted ?? 0);
     const acceptanceRate = total > 0 ? Math.round((accepted / total) * 1000) / 10 : 0;
 
-    const acceptedLanguageGroups = await this.prisma.submission.groupBy({
-      by: ['languageKey'],
-      where: acceptedWhere,
-      _count: {
-        _all: true,
-      },
-    });
-    const acceptedByLanguage = new Map(
-      acceptedLanguageGroups.map((entry) => [entry.languageKey, entry._count._all]),
-    );
-
-    const languages = languageGroups
+    const languages = languageRows
       .map((entry) => ({
         languageKey: entry.languageKey,
-        total: entry._count._all,
-        accepted: acceptedByLanguage.get(entry.languageKey) ?? 0,
+        total: Number(entry.total),
+        accepted: Number(entry.accepted),
       }))
       .sort((left, right) => {
         if (right.total !== left.total) {
@@ -413,10 +425,10 @@ export class UsersService {
         presentationError: verdictCounts.get('PRESENTATION_ERROR') ?? 0,
         systemError: verdictCounts.get('SYSTEM_ERROR') ?? 0,
         partial: verdictCounts.get('PARTIAL') ?? 0,
-        distinctSolved: distinctSolved.length,
-        distinctAttempted: distinctAttempted.length,
+        distinctSolved: Number(summary?.distinctSolved ?? 0),
+        distinctAttempted: Number(summary?.distinctAttempted ?? 0),
         acceptanceRate,
-        latestSubmissionAt: latestSubmission?.submittedAt ?? null,
+        latestSubmissionAt: summary?.latestSubmissionAt ?? null,
         languages,
         topTags: topTags.map((entry) => ({
           slug: String(entry.id),

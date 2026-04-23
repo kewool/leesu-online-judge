@@ -23,6 +23,7 @@ import { StorageService } from '../common/storage.service';
 import {
   ProblemJudgeDataStatus,
   ProblemJudgeType,
+  ProblemTrack,
   SubmissionKind,
   SubmissionAutomationReviewStatus,
   ProblemVisibility,
@@ -322,7 +323,11 @@ export class SubmissionsService {
           problem: {
             select: {
               number: true,
+              track: true,
+              trackNumber: true,
+              visibility: true,
               title: true,
+              deletedAt: true,
             },
           },
           user: {
@@ -379,7 +384,11 @@ export class SubmissionsService {
               problem: {
                 select: {
                   number: true,
+                  track: true,
+                  trackNumber: true,
+                  visibility: true,
                   title: true,
+                  deletedAt: true,
                 },
               },
               user: {
@@ -513,7 +522,11 @@ export class SubmissionsService {
           problem: {
             select: {
               number: true,
+              track: true,
+              trackNumber: true,
+              visibility: true,
               title: true,
+              deletedAt: true,
             },
           },
           user: {
@@ -547,8 +560,10 @@ export class SubmissionsService {
         problem: {
           select: {
             number: true,
-            title: true,
+            track: true,
+            trackNumber: true,
             visibility: true,
+            title: true,
             createdById: true,
             deletedAt: true,
           },
@@ -641,7 +656,11 @@ export class SubmissionsService {
           problem: {
             select: {
               number: true,
+              track: true,
+              trackNumber: true,
+              visibility: true,
               title: true,
+              deletedAt: true,
             },
           },
           user: {
@@ -661,7 +680,11 @@ export class SubmissionsService {
           problem: {
             select: {
               number: true,
+              track: true,
+              trackNumber: true,
+              visibility: true,
               title: true,
+              deletedAt: true,
             },
           },
           user: {
@@ -1660,7 +1683,14 @@ function serializeSubmission(
     finishedAt: Date | null;
     problemNumberSnapshot?: number | null;
     problemTitleSnapshot?: string | null;
-    problem: { number: number; title: string };
+    problem: {
+      number: number;
+      track: ProblemTrack;
+      trackNumber: number;
+      visibility: ProblemVisibility;
+      title: string;
+      deletedAt?: Date | null;
+    };
     user: { handle: string; displayName: string };
     testcaseResults?: Array<{
       id: string;
@@ -1714,7 +1744,13 @@ function serializeSubmission(
     finishedAt: submission.finishedAt,
     problem: {
       number: submission.problemNumberSnapshot ?? submission.problem.number,
-      title: submission.problemTitleSnapshot ?? submission.problem.title,
+      track: submission.problem.track,
+      trackNumber: submission.problem.trackNumber,
+      visibility: submission.problem.visibility,
+      title:
+        submission.problem.deletedAt != null
+          ? submission.problemTitleSnapshot ?? submission.problem.title
+          : submission.problem.title,
     },
     user: submission.user,
     testcaseResults: submission.testcaseResults?.map((item) => ({
@@ -1832,7 +1868,14 @@ function serializeAdminJudgingSubmission(submission: {
   finishedAt: Date | null;
   problemNumberSnapshot?: number | null;
   problemTitleSnapshot?: string | null;
-  problem: { number: number; title: string };
+  problem: {
+    number: number;
+    track: ProblemTrack;
+    trackNumber: number;
+    visibility: ProblemVisibility;
+    title: string;
+    deletedAt?: Date | null;
+  };
   user: {
     handle: string;
     displayName: string;
@@ -1859,7 +1902,13 @@ function serializeAdminJudgingSubmission(submission: {
     finishedAt: submission.finishedAt,
     problem: {
       number: submission.problemNumberSnapshot ?? submission.problem.number,
-      title: submission.problemTitleSnapshot ?? submission.problem.title,
+      track: submission.problem.track,
+      trackNumber: submission.problem.trackNumber,
+      visibility: submission.problem.visibility,
+      title:
+        submission.problem.deletedAt != null
+          ? submission.problemTitleSnapshot ?? submission.problem.title
+          : submission.problem.title,
     },
     user: submission.user,
   };

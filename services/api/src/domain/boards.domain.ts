@@ -26,6 +26,7 @@ import {
   PostReportStatus,
   GroupVisibility,
   Prisma,
+  ProblemTrack,
   ProblemVisibility,
   UserRole,
 } from '@prisma/client';
@@ -326,6 +327,8 @@ export class BoardsService {
               select: {
                 title: true,
                 number: true,
+                track: true,
+                trackNumber: true,
                 visibility: true,
                 createdById: true,
               },
@@ -501,6 +504,8 @@ export class BoardsService {
             select: {
               title: true,
               number: true,
+              track: true,
+              trackNumber: true,
               visibility: true,
               createdById: true,
             },
@@ -628,6 +633,8 @@ export class BoardsService {
         select: {
           title: true,
           number: true,
+          track: true,
+          trackNumber: true,
           visibility: true,
           createdById: true,
         },
@@ -817,6 +824,8 @@ export class BoardsService {
           select: {
             title: true,
             number: true,
+            track: true,
+            trackNumber: true,
             visibility: true,
             createdById: true,
           },
@@ -1417,6 +1426,8 @@ export class BoardsService {
               select: {
                 number: true,
                 title: true,
+                track: true,
+                trackNumber: true,
                 visibility: true,
                 createdById: true,
               },
@@ -1630,6 +1641,8 @@ export class BoardsService {
           select: {
             title: true,
             number: true,
+            track: true,
+            trackNumber: true,
             visibility: true,
             createdById: true,
           },
@@ -2191,6 +2204,8 @@ function serializePost(
     problem?: {
       title: string;
       number: number;
+      track: ProblemTrack;
+      trackNumber: number;
       visibility: ProblemVisibility;
       createdById: string;
     } | null;
@@ -2220,6 +2235,9 @@ function serializePost(
         ? {
             title: post.problem.title,
             number: post.problem.number,
+            track: post.problem.track,
+            trackNumber: post.problem.trackNumber,
+            visibility: post.problem.visibility,
           }
         : null,
       commentCount: post._count?.comments ?? 0,

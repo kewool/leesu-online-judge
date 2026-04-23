@@ -177,11 +177,18 @@ export class FastRunnerClient {
     const { pathSuffix: _pathSuffix, ...requestInit } = init;
     const knownRunnerUrl = this.jobRunnerUrls.get(jobId);
     if (knownRunnerUrl) {
-      return this.requestJsonFrom<FastRunnerJobSnapshot>(
-        knownRunnerUrl,
-        path,
-        requestInit,
-      );
+      try {
+        return await this.requestJsonFrom<FastRunnerJobSnapshot>(
+          knownRunnerUrl,
+          path,
+          requestInit,
+        );
+      } catch (error) {
+        if (!shouldTryAnotherRunnerForJobLookup(error)) {
+          throw error;
+        }
+        this.jobRunnerUrls.delete(jobId);
+      }
     }
 
     let lastError: unknown = null;
@@ -309,6 +316,13 @@ export class FastRunnerClient {
     }
   }
 
+}
+
+function shouldTryAnotherRunnerForJobLookup(error: unknown) {
+  return (
+    (error instanceof FastRunnerHttpError && error.status === 404) ||
+    isRetryableRunnerRequestError(error)
+  );
 }
 
 function isRetryableRunnerSubmitError(error: unknown) {

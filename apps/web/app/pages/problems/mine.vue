@@ -10,6 +10,7 @@ const {
   getTierClass,
   hasProblemTier,
 } = useUi()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 await fetchMe()
 
 if (!user.value) {
@@ -67,7 +68,7 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
           <div class="ui-card-content flex flex-col gap-4 py-6 md:flex-row md:items-start md:justify-between">
             <div>
               <div class="mb-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-                <span class="font-mono">#{{ problem.number }}</span>
+                <span class="font-mono">#{{ getProblemDisplayNumber(problem) }}</span>
                 <span class="ui-badge ui-badge-secondary">{{ getProblemVisibilityLabel(problem.visibility) }}</span>
                 <span class="ui-badge ui-badge-secondary">{{ getJudgeDataStatusLabel(problem.judgeDataStatus) }}</span>
                 <span class="ui-badge ui-badge-secondary">{{ getProblemVerificationLabel(problem.verificationStatus) }}</span>
@@ -88,13 +89,13 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
               </div>
             </div>
             <div class="flex shrink-0 flex-wrap gap-2">
-              <NuxtLink :to="`/problems/${problem.number}`" class="ui-button ui-button-outline ui-button-size-sm">
+              <NuxtLink :to="getProblemPath(problem)" class="ui-button ui-button-outline ui-button-size-sm">
                 {{ text('보기', 'View') }}
               </NuxtLink>
-              <NuxtLink :to="`/problems/${problem.number}/edit`" class="ui-button ui-button-outline ui-button-size-sm">
+              <NuxtLink :to="getProblemPath(problem, '/edit')" class="ui-button ui-button-outline ui-button-size-sm">
                 {{ text('수정', 'Edit') }}
               </NuxtLink>
-              <NuxtLink :to="`/problems/${problem.number}/judge-data`" class="ui-button ui-button-default ui-button-size-sm">
+              <NuxtLink :to="getProblemPath(problem, '/judge-data')" class="ui-button ui-button-default ui-button-size-sm">
                 {{ text('채점 데이터', 'Judge data') }}
               </NuxtLink>
             </div>

@@ -13,6 +13,8 @@ const DEFAULT_SERVICE_CONNECT_NAMESPACE =
 const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
 const DOMJUDGE_SECRET_NAME = process.env.DOMJUDGE_SECRET_NAME ?? 'loj-prod-domjudge-env'
+const ORCHESTRATOR_SECRET_NAME =
+  process.env.ORCHESTRATOR_SECRET_NAME ?? 'loj-prod-orchestrator-env'
 const DOMJUDGE_SERVER_BASE_URL =
   process.env.DOMJUDGE_SERVER_BASE_URL ?? 'http://domjudge-server/'
 const DEFAULT_DOMJUDGE_JUDGEHOST_DAEMON_COUNT = 4
@@ -395,11 +397,15 @@ function sanitizeTaskDefinition(taskDefinition) {
   return Object.fromEntries(Object.entries(sanitized).filter(([, value]) => value !== undefined))
 }
 
-function secretEntries(secretArn, names) {
-  return names.map((name) => ({
+function secretEntry(secretArn, name, jsonKey = name) {
+  return {
     name,
-    valueFrom: `${secretArn}:${name}::`,
-  }))
+    valueFrom: `${secretArn}:${jsonKey}::`,
+  }
+}
+
+function secretEntries(secretArn, names) {
+  return names.map((name) => secretEntry(secretArn, name))
 }
 
 function resolveSecretArn(region, secretName) {
@@ -592,6 +598,7 @@ function fastrunnerLogConfiguration(region) {
 }
 
 function fastrunnerDefinition(region, image) {
+  const orchestratorSecretArn = resolveSecretArn(region, ORCHESTRATOR_SECRET_NAME)
   return {
     name: SERVICE_CONFIG.fastrunner.container,
     image,
@@ -632,6 +639,9 @@ function fastrunnerDefinition(region, image) {
         ),
       },
       { name: 'FAST_RUNNER_JOB_RETENTION_SECONDS', value: '3600' },
+      { name: 'FAST_RUNNER_JOB_LEASE_SECONDS', value: '60' },
+      { name: 'FAST_RUNNER_JOB_MAX_ATTEMPTS', value: '3' },
+      { name: 'FAST_RUNNER_REDIS_KEY_PREFIX', value: 'loj:fastrunner:prod' },
       { name: 'FAST_RUNNER_CACHE_DIR', value: '/var/lib/loj/testcase-cache' },
       {
         name: 'FAST_RUNNER_CACHE_MAX_MB',
@@ -662,6 +672,9 @@ function fastrunnerDefinition(region, image) {
           DEFAULT_FASTRUNNER_CPU_AFFINITY,
         ),
       },
+    ],
+    secrets: [
+      secretEntry(orchestratorSecretArn, 'FAST_RUNNER_REDIS_URL', 'JUDGE_REDIS_URL'),
     ],
     mountPoints: [
       {

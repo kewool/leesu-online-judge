@@ -13,6 +13,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import {
+  ProblemTrack,
   ProblemVisibility,
   Prisma,
   SubmissionKind,
@@ -306,6 +307,9 @@ export class WorkbooksService {
             problem: {
               select: {
                 number: true,
+                track: true,
+                trackNumber: true,
+                visibility: true,
                 title: true,
                 difficulty: true,
                 acceptedCount: true,
@@ -873,6 +877,9 @@ const workbookDetailInclude = {
       problem: {
         select: {
           number: true,
+          track: true,
+          trackNumber: true,
+          visibility: true,
           title: true,
           difficulty: true,
           acceptedCount: true,
@@ -910,6 +917,9 @@ function serializeWorkbook(
       order: number;
       problem: {
         number: number;
+        track: ProblemTrack;
+        trackNumber: number;
+        visibility: ProblemVisibility;
         title: string;
         difficulty: number | null;
         acceptedCount: number;

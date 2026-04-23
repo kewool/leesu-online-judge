@@ -18,6 +18,7 @@ const {
   getVerdictLabel,
 } = useUi();
 const { connectSse } = useSseStream();
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation();
 
 const submissionId = computed(() => String(route.params.id ?? ""));
 
@@ -272,11 +273,12 @@ onBeforeUnmount(() => {
               {{ text("문제", "Problem") }}
             </div>
             <NuxtLink
-              :to="`/problems/${submission.problem.number}`"
+              :to="getProblemPath(submission.problem)"
               class="ui-card-title text-lg hover:underline"
             >
-              #{{ submission.problem.number }} {{ submission.problem.title }}
+              #{{ getProblemDisplayNumber(submission.problem) }} {{ submission.problem.title }}
             </NuxtLink>
+            <ProblemVisibilityBadge :visibility="submission.problem.visibility" />
           </div>
         </div>
 

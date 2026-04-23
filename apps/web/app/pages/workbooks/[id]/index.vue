@@ -10,6 +10,7 @@ const route = useRoute()
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { formatDate, getTierClass, hasProblemTier } = useUi()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 await fetchMe()
 
@@ -220,13 +221,14 @@ async function deleteWorkbook() {
               <td class="p-4 align-middle">
                 <Check v-if="item.problem.isSolvedByMe" class="h-4 w-4 text-green-500" />
               </td>
-              <td class="p-4 align-middle font-mono text-sm text-muted-foreground">#{{ item.problem.number }}</td>
+              <td class="p-4 align-middle font-mono text-sm text-muted-foreground">#{{ getProblemDisplayNumber(item.problem) }}</td>
               <td class="p-4 align-middle">
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  <NuxtLink :to="`/problems/${item.problem.number}`" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                  <NuxtLink :to="getProblemPath(item.problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
                     {{ item.problem.title }}
                   </NuxtLink>
                   <ProblemTierBadge :tier="item.problem.problemTier" />
+                  <ProblemVisibilityBadge :visibility="item.problem.visibility" />
                 </div>
               </td>
             </tr>

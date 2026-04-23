@@ -31,6 +31,7 @@ const {
   formatDateTime,
 } = useUi()
 const { connect, disconnect } = useRealtime()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 const sessionPromise = fetchMe()
 const authResolved = ref(false)
@@ -461,7 +462,7 @@ function getSubmissionHistorySummaryLabel(matchId: string) {
         <div class="ui-card-content space-y-4">
           <div class="rounded-md border border-border p-4">
             <div class="mb-2 flex items-center gap-2 text-sm text-muted-foreground">
-              <span class="font-mono">#{{ activeMatch.problem.number }}</span>
+              <span class="font-mono">#{{ getProblemDisplayNumber(activeMatch.problem) }}</span>
             </div>
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -471,7 +472,7 @@ function getSubmissionHistorySummaryLabel(matchId: string) {
                 </p>
               </div>
               <NuxtLink
-                :to="`/problems/${activeMatch.problem.number}/submit`"
+                :to="getProblemPath(activeMatch.problem, '/submit')"
                 class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
               >
                 {{ text('제출하러 가기', 'Go submit') }}

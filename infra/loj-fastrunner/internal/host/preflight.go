@@ -36,3 +36,7 @@ func (report *PreflightReport) add(name string, status CheckStatus, message stri
 		Message: message,
 	})
 }
+
+func (report *PreflightReport) Add(name string, status CheckStatus, message string) {
+	report.add(name, status, message)
+}

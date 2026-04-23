@@ -17,6 +17,7 @@ const route = useRoute()
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { formatDateTime } = useUi()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 const loginRedirectPath = computed(() => buildLoginRedirectPath(route.fullPath))
 
 await fetchMe()
@@ -257,10 +258,11 @@ async function toggleLike() {
               <span class="ui-badge ui-badge-secondary">{{ post.board.title }}</span>
               <NuxtLink
                 v-if="post.problem"
-                :to="`/problems/${post.problem.number}`"
+                :to="getProblemPath(post.problem)"
                 class="ui-badge ui-badge-outline hover:border-foreground/30"
               >
-                #{{ post.problem.number }} {{ post.problem.title }}
+                #{{ getProblemDisplayNumber(post.problem) }} {{ post.problem.title }}
+                <ProblemVisibilityBadge :visibility="post.problem.visibility" />
               </NuxtLink>
             </div>
             <h1 class="text-2xl font-bold">{{ post.title }}</h1>

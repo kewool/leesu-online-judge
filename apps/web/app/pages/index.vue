@@ -7,6 +7,7 @@ const runtimeConfig = useRuntimeConfig()
 const { user } = useSession()
 const { locale, text } = useLocale()
 const { getTierClass, hasProblemTier } = useUi()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 const rankingCurrentHandle = computed(() => user.value?.handle ?? '')
 
@@ -165,11 +166,11 @@ useHead(() => ({
               <NuxtLink
                 v-for="problem in problems"
                 :key="problem.id"
-                :to="`/problems/${problem.number}`"
+                :to="getProblemPath(problem)"
                 class="flex flex-col gap-2 p-4 transition-colors hover:bg-muted/50 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div>
-                  <span class="mr-2 font-mono text-sm text-muted-foreground">#{{ problem.number }}</span>
+                  <span class="mr-2 font-mono text-sm text-muted-foreground">#{{ getProblemDisplayNumber(problem) }}</span>
                   <span class="font-medium">{{ problem.title }}</span>
                 </div>
                 <span

@@ -395,6 +395,7 @@ function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
                 <span class="font-mono text-sm text-muted-foreground">
                   #{{ getProblemDisplayNumber(problem) }}
                 </span>
+                <ProblemVisibilityBadge :visibility="problem.visibility" />
                 <span
                   v-if="problem.isSolvedByMe"
                   class="ui-badge ui-badge-outline border-green-500/20 bg-green-500/10 text-green-600"
@@ -491,6 +492,7 @@ function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
                       {{ problem.title }}
                     </NuxtLink>
                     <ProblemTierBadge :tier="problem.problemTier" />
+                    <ProblemVisibilityBadge :visibility="problem.visibility" />
                     <span
                       v-if="getJudgeStrategyBadge(problem)"
                       :class="[

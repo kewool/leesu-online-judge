@@ -13,6 +13,7 @@ const {
   getProblemVerificationLabel,
   getProblemVisibilityLabel,
 } = useUi()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 await fetchMe()
 
@@ -25,7 +26,7 @@ const isAiMlProblemRoute = computed(() => route.path.startsWith('/ai-ml/problems
 const problemDetailEndpoint = computed(() =>
   isAiMlProblemRoute.value
     ? `/problems/track/AI_ML/${problemNumber.value}`
-    : `/problems/${problemNumber.value}`,
+    : `/problems/track/ALGORITHM/${problemNumber.value}`,
 )
 const isSaving = ref(false)
 const isUpdatingDuelSettings = ref(false)
@@ -35,7 +36,7 @@ const testcaseFileInput = ref<HTMLInputElement | null>(null)
 const selectedTestcaseFile = ref<File | null>(null)
 
 const problemBundle = await useAsyncData(
-  () => `problem-judge-${isAiMlProblemRoute.value ? 'ai-ml' : 'global'}-${problemNumber.value}`,
+  () => `problem-judge-${isAiMlProblemRoute.value ? 'ai-ml' : 'algorithm'}-${problemNumber.value}`,
   () => useApi<any>(problemDetailEndpoint.value),
 )
 const problem = computed(() => problemBundle.data.value?.problem)
@@ -47,9 +48,7 @@ const problemBasePath = computed(() => {
       : `/problems/${problemNumber.value}`
   }
 
-  return problem.value.track === 'AI_ML'
-    ? `/ai-ml/problems/${problem.value.trackNumber ?? problem.value.number}`
-    : `/problems/${problem.value.number}`
+  return getProblemPath(problem.value)
 })
 const judgeDataBundle = await useAsyncData(
   () => `problem-judge-data-${effectiveProblemNumber.value}`,
@@ -228,7 +227,7 @@ async function updateDuelEligible(nextValue: boolean) {
           <div class="ui-card-header">
             <div class="ui-card-title flex flex-wrap items-center gap-3">
               <span class="font-mono text-sm text-muted-foreground">
-                {{ problem.track === 'AI_ML' ? `#${problem.trackNumber ?? problem.number}` : `#${problem.number}` }}
+                #{{ getProblemDisplayNumber(problem) }}
               </span>
               <span>{{ problem.title }}</span>
             </div>

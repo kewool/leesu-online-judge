@@ -4,6 +4,7 @@ definePageMeta({ titleText: { ko: '제출 현황', en: 'Submissions' } })
 const { getLanguageLabel, getVerdictClass, getVerdictLabel, formatDateTime, formatSourceLength } = useUi()
 const { text } = useLocale()
 const { connectSse } = useSseStream()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 const search = ref('')
 const statusFilter = ref('all')
@@ -251,7 +252,7 @@ onBeforeUnmount(() => {
               <div class="break-keep font-medium leading-6 [overflow-wrap:anywhere]">
                 {{ submission.problem.title }}
               </div>
-              <div class="mt-1 text-xs text-muted-foreground">#{{ submission.problem.number }}</div>
+              <div class="mt-1 text-xs text-muted-foreground">#{{ getProblemDisplayNumber(submission.problem) }}</div>
             </div>
             <span
               :class="[
@@ -315,9 +316,12 @@ onBeforeUnmount(() => {
                 <span class="font-mono text-xs text-foreground">{{ formatDateTime(submission.submittedAt) }}</span>
               </td>
               <td class="p-4 align-middle">
-                <NuxtLink :to="`/problems/${submission.problem.number}`" class="font-medium hover:underline">
-                  {{ submission.problem.title }}
-                </NuxtLink>
+                <div class="flex min-w-0 flex-wrap items-center gap-2">
+                  <NuxtLink :to="getProblemPath(submission.problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                    {{ submission.problem.title }}
+                  </NuxtLink>
+                  <ProblemVisibilityBadge :visibility="submission.problem.visibility" />
+                </div>
               </td>
               <td class="p-4 align-middle">
                 <NuxtLink :to="`/profile/${submission.user.handle}`" class="text-muted-foreground hover:underline">

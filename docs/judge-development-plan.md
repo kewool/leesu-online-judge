@@ -145,16 +145,19 @@ Goal: support checker-based output validation for non-interactive problems.
 Design direction:
 
 - Keep FastRunner as the standard execution backend.
-- Compile or prepare checker once per problem revision, not once per testcase.
+- Compile checker once per problem revision, not once per submission.
 - Run checker in a sandbox with contestant output, expected output, and input files.
 - Store checker stdout/stderr preview and exit status for admin debugging.
+- Use immutable judge revisions plus precompiled checker artifacts.
 - Define a stable checker protocol before exposing it to problem authors.
+- Detailed design lives in [special-checker-artifact-design.md](./special-checker-artifact-design.md).
 
 Initial supported checker protocol:
 
 - checker receives paths for input, expected output, and contestant output
-- exit code `0` means accepted
-- non-zero means wrong answer unless mapped to presentation/system error by policy
+- exit code `42` means accepted
+- exit code `43` means wrong answer
+- any other exit code is treated as checker/system error
 - checker output is bounded and stored only as debug metadata
 
 Acceptance criteria:
@@ -162,7 +165,8 @@ Acceptance criteria:
 - A normal exact-output problem still uses the default checker fast path.
 - A special-judge problem can accept multiple valid outputs.
 - Checker timeout, memory limit, runtime error, and compile error are reported separately from contestant runtime errors.
-- Checker artifacts are tied to problem revision and invalidated when checker source changes.
+- Checker artifacts are tied to checker source plus toolchain fingerprint.
+- Problem edits do not replace the active ready revision until checker build succeeds.
 
 ## Priority 6: Interactive Judge
 
@@ -202,4 +206,3 @@ Acceptance criteria:
 - Reopening Judge0 as the primary backend.
 - Adding broad language support without language smoke tests.
 - Making BOJ metric compatibility an exact promise.
-

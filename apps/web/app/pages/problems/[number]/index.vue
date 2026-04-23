@@ -22,13 +22,14 @@ const {
   getVerdictClass,
   getVerdictLabel,
 } = useUi()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 const problemNumber = computed(() => String(route.params.number))
 const isAiMlProblemRoute = computed(() => route.path.startsWith('/ai-ml/problems/'))
 const problemDetailEndpoint = computed(() =>
   isAiMlProblemRoute.value
     ? `/problems/track/AI_ML/${problemNumber.value}`
-    : `/problems/${problemNumber.value}`,
+    : `/problems/track/ALGORITHM/${problemNumber.value}`,
 )
 const loginRedirectPath = computed(() => buildLoginRedirectPath(route.fullPath))
 const submissionsPage = ref(1)
@@ -142,7 +143,7 @@ const solvedQuery = computed(() => {
 
 const { data: problemData } = await useAsyncData(
   () =>
-    `problem-${isAiMlProblemRoute.value ? 'ai-ml' : 'global'}-${problemNumber.value}-${viewerCacheKey.value}`,
+    `problem-${isAiMlProblemRoute.value ? 'ai-ml' : 'algorithm'}-${problemNumber.value}-${viewerCacheKey.value}`,
   () => useApi<any>(problemDetailEndpoint.value),
   { watch: [problemDetailEndpoint, viewerCacheKey] },
 )
@@ -189,9 +190,7 @@ const noteLoading = ref(false)
 const problem = computed(() => problemData.value?.problem)
 const effectiveProblemNumber = computed(() => String(problem.value?.number ?? problemNumber.value))
 const problemNumberLabel = computed(() =>
-  problem.value?.track === 'AI_ML'
-    ? `#${problem.value.trackNumber ?? problem.value.number}`
-    : `#${problem.value?.number ?? problemNumber.value}`,
+  problem.value ? `#${getProblemDisplayNumber(problem.value)}` : `#${problemNumber.value}`,
 )
 const problemBasePath = computed(() => {
   if (!problem.value) {
@@ -200,9 +199,7 @@ const problemBasePath = computed(() => {
       : `/problems/${problemNumber.value}`
   }
 
-  return problem.value.track === 'AI_ML'
-    ? `/ai-ml/problems/${problem.value.trackNumber ?? problem.value.number}`
-    : `/problems/${problem.value.number}`
+  return getProblemPath(problem.value)
 })
 const submissions = computed(() => submissionsData.value?.items ?? [])
 const submissionsPagination = computed(
@@ -1166,7 +1163,7 @@ async function toggleBookmark() {
           <h3 class="font-semibold">{{ text('토론', 'Discussion') }}</h3>
           <NuxtLink
             v-if="user"
-            :to="`/board/new?problemNumber=${problem.number}&from=problem-discussion`"
+            :to="`/board/new?problemNumber=${problem.number}&returnProblemNumber=${getProblemDisplayNumber(problem)}&returnProblemTrack=${problem.track}&from=problem-discussion`"
             class="ui-button ui-button-outline ui-button-size-sm w-full sm:w-auto"
           >
             <MessageSquare class="h-4 w-4" />

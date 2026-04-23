@@ -6,6 +6,7 @@ definePageMeta({ titleText: { ko: '게시판', en: 'Board' } })
 const { user } = useSession()
 const { text } = useLocale()
 const { formatRelativeDate } = useUi()
+const { getProblemDisplayNumber } = useProblemNavigation()
 
 const activeTab = ref<'all' | 'general' | 'problem' | 'qna' | 'notice' | 'tips'>('all')
 const search = ref('')
@@ -149,8 +150,9 @@ const tabs = computed(() => [
 
             <div class="mt-2 flex flex-wrap gap-2 text-xs text-muted-foreground">
               <span>{{ post.board.title }}</span>
-              <span v-if="post.problem" class="break-keep [overflow-wrap:anywhere]">
-                #{{ post.problem.number }} {{ post.problem.title }}
+              <span v-if="post.problem" class="flex min-w-0 flex-wrap items-center gap-1 break-keep [overflow-wrap:anywhere]">
+                <span>#{{ getProblemDisplayNumber(post.problem) }} {{ post.problem.title }}</span>
+                <ProblemVisibilityBadge :visibility="post.problem.visibility" />
               </span>
             </div>
 
@@ -194,9 +196,12 @@ const tabs = computed(() => [
                 <NuxtLink :to="`/board/${post.id}`" class="font-medium hover:underline">
                   {{ post.title }}
                 </NuxtLink>
+                <div v-if="post.problem" class="mt-1">
+                  <ProblemVisibilityBadge :visibility="post.problem.visibility" />
+                </div>
                 <div class="mt-1 flex flex-wrap gap-2 text-xs text-muted-foreground">
                   <span>{{ text('게시판 {title}', 'Board {title}', { title: post.board.title }) }}</span>
-                  <span v-if="post.problem">{{ text('문제 #{number} {title}', 'Problem #{number} {title}', { number: post.problem.number, title: post.problem.title }) }}</span>
+                  <span v-if="post.problem">{{ text('문제 #{number} {title}', 'Problem #{number} {title}', { number: getProblemDisplayNumber(post.problem), title: post.problem.title }) }}</span>
                 </div>
               </td>
               <td class="hidden p-4 align-middle md:table-cell">

@@ -13,6 +13,7 @@ const {
   getProblemVerificationLabel,
   getProblemVisibilityLabel,
 } = useUi()
+const { getProblemPath } = useProblemNavigation()
 
 await fetchMe()
 
@@ -25,7 +26,7 @@ const isAiMlProblemRoute = computed(() => route.path.startsWith('/ai-ml/problems
 const problemDetailEndpoint = computed(() =>
   isAiMlProblemRoute.value
     ? `/problems/track/AI_ML/${problemNumber.value}`
-    : `/problems/${problemNumber.value}`,
+    : `/problems/track/ALGORITHM/${problemNumber.value}`,
 )
 const isSaving = ref(false)
 const isPublishing = ref(false)
@@ -35,7 +36,7 @@ const isAdmin = computed(() => user.value?.role === 'ADMIN')
 const canDeleteProblem = computed(() => !!problem.value?.canDelete)
 
 const { data: problemData } = await useAsyncData(
-  () => `problem-edit-${isAiMlProblemRoute.value ? 'ai-ml' : 'global'}-${problemNumber.value}`,
+  () => `problem-edit-${isAiMlProblemRoute.value ? 'ai-ml' : 'algorithm'}-${problemNumber.value}`,
   () => useApi<any>(problemDetailEndpoint.value),
 )
 
@@ -48,9 +49,7 @@ const problemBasePath = computed(() => {
       : `/problems/${problemNumber.value}`
   }
 
-  return problem.value.track === 'AI_ML'
-    ? `/ai-ml/problems/${problem.value.trackNumber ?? problem.value.number}`
-    : `/problems/${problem.value.number}`
+  return getProblemPath(problem.value)
 })
 const canPublish = computed(
   () =>
@@ -100,9 +99,7 @@ async function handleSubmit(payload: Record<string, unknown>) {
     })
 
     await navigateTo(
-      response.problem.track === 'AI_ML'
-        ? `/ai-ml/problems/${response.problem.trackNumber ?? response.problem.number}`
-        : `/problems/${response.problem.number}`,
+      getProblemPath(response.problem),
     )
   } catch (error: any) {
     errorMessage.value =

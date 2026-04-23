@@ -483,6 +483,8 @@ export class DuelsService {
             matchId: createdMatch.id,
             problem: {
               number: problem.number,
+              track: problem.track,
+              trackNumber: problem.trackNumber,
               title: problem.title,
             },
           };
@@ -700,6 +702,8 @@ export class DuelsService {
     matchId: string,
     problem: {
       number: number;
+      track: ProblemTrack;
+      trackNumber: number;
       title: string;
     },
   ) {
@@ -812,6 +816,8 @@ const duelMatchInclude = {
     select: {
       id: true,
       number: true,
+      track: true,
+      trackNumber: true,
       title: true,
       difficulty: true,
     },
@@ -883,6 +889,8 @@ function serializeDuelMatch(
     problem: {
       id: string;
       number: number;
+      track: ProblemTrack;
+      trackNumber: number;
       title: string;
       difficulty: number | null;
     };
@@ -950,6 +958,8 @@ function serializeDuelMatch(
     problem: {
       id: match.problem.id,
       number: match.problem.number,
+      track: match.problem.track,
+      trackNumber: match.problem.trackNumber,
       title: match.problem.title,
       difficulty: match.problemDifficultySnapshot,
       currentDifficulty: match.problem.difficulty,
@@ -1054,6 +1064,8 @@ async function pickProblemForMatch(
     select: {
       id: true,
       number: true,
+      track: true,
+      trackNumber: true,
       title: true,
       difficulty: true,
       submissions: {

@@ -6,6 +6,7 @@ const router = useRouter()
 const { user, loaded } = useSession()
 const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 const sortOptions = computed(() => [
   { value: 'number_asc', label: text('번호 오름차순', 'Number ascending') },
@@ -361,12 +362,13 @@ function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
           <NuxtLink
             v-for="problem in problems"
             :key="problem.id"
-            :to="`/problems/${problem.number}`"
+            :to="getProblemPath(problem)"
             class="block border border-border p-4 transition-colors hover:bg-muted/50"
           >
             <div class="mb-3 flex items-start justify-between gap-3">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
-                <span class="font-mono text-sm text-muted-foreground">#{{ problem.number }}</span>
+                <span class="font-mono text-sm text-muted-foreground">#{{ getProblemDisplayNumber(problem) }}</span>
+                <ProblemVisibilityBadge :visibility="problem.visibility" />
                 <span
                   v-if="problem.isSolvedByMe"
                   class="ui-badge ui-badge-outline border-green-500/20 bg-green-500/10 text-green-600"
@@ -445,13 +447,14 @@ function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
                     {{ text('해결', 'Solved') }}
                   </span>
                 </td>
-                <td class="p-4 align-middle font-mono text-sm">{{ problem.number }}</td>
+                <td class="p-4 align-middle font-mono text-sm">{{ getProblemDisplayNumber(problem) }}</td>
                 <td class="p-4 align-middle">
                   <div class="flex min-w-0 flex-wrap items-center gap-2">
-                    <NuxtLink :to="`/problems/${problem.number}`" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                    <NuxtLink :to="getProblemPath(problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
                       {{ problem.title }}
                     </NuxtLink>
                     <ProblemTierBadge :tier="problem.problemTier" />
+                    <ProblemVisibilityBadge :visibility="problem.visibility" />
                     <span
                       v-if="getJudgeStrategyBadge(problem)"
                       :class="[

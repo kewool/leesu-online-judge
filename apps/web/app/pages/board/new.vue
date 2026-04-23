@@ -39,12 +39,20 @@ const initialProblemNumber =
     ? Number(route.query.problemNumber)
     : null
 const originProblemNumber = initialProblemNumber
+const originDisplayProblemNumber =
+  typeof route.query.returnProblemNumber === 'string' && /^\d+$/.test(route.query.returnProblemNumber)
+    ? Number(route.query.returnProblemNumber)
+    : originProblemNumber
+const originProblemTrack =
+  typeof route.query.returnProblemTrack === 'string' ? route.query.returnProblemTrack : 'ALGORITHM'
 const isProblemDiscussionEntry = computed(
   () => route.query.from === 'problem-discussion' && originProblemNumber !== null,
 )
 const backHref = computed(() =>
   isProblemDiscussionEntry.value
-    ? `/problems/${originProblemNumber}?tab=discussion`
+    ? originProblemTrack === 'AI_ML'
+      ? `/ai-ml/problems/${originDisplayProblemNumber}?tab=discussion`
+      : `/problems/${originDisplayProblemNumber}?tab=discussion`
     : '/board',
 )
 const backLabel = computed(() =>
@@ -54,6 +62,9 @@ const backLabel = computed(() =>
 )
 const linkedProblemNumber = computed(() =>
   isProblemDiscussionEntry.value ? originProblemNumber : null,
+)
+const linkedProblemDisplayNumber = computed(() =>
+  isProblemDiscussionEntry.value ? originDisplayProblemNumber : null,
 )
 
 const form = reactive({
@@ -165,7 +176,7 @@ async function handleSubmit() {
               </div>
               <div class="mt-3 flex items-center gap-2">
                 <span class="inline-flex items-center rounded-full border border-border bg-background px-2.5 py-1 text-xs font-semibold text-foreground">
-                  #{{ linkedProblemNumber }}
+                  #{{ linkedProblemDisplayNumber }}
                 </span>
                 <span class="text-sm font-medium text-foreground">
                   {{ text('문제 토론에서 작성 중', 'Posting from problem discussion') }}

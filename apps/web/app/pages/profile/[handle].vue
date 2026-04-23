@@ -26,6 +26,7 @@ const {
   formatDateTime,
   formatSourceLength,
 } = useUi()
+const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 const handle = computed(() => String(route.params.handle))
 
@@ -446,10 +447,11 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
               <NuxtLink
                 v-for="problem in solvedProblems"
                 :key="problem.number"
-                :to="`/problems/${problem.number}`"
+                :to="getProblemPath(problem)"
                 class="bg-green-500/10 px-1.5 py-0.5 font-mono text-xs text-green-600 transition-colors hover:bg-green-500/20"
               >
-                #{{ problem.number }}
+                #{{ getProblemDisplayNumber(problem) }}
+                <ProblemVisibilityBadge :visibility="problem.visibility" />
               </NuxtLink>
             </div>
             <PaginationControls
@@ -479,10 +481,11 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
               <NuxtLink
                 v-for="problem in attemptedProblems"
                 :key="problem.number"
-                :to="`/problems/${problem.number}`"
+                :to="getProblemPath(problem)"
                 class="bg-red-500/10 px-1.5 py-0.5 font-mono text-xs text-red-600 transition-colors hover:bg-red-500/20"
               >
-                #{{ problem.number }}
+                #{{ getProblemDisplayNumber(problem) }}
+                <ProblemVisibilityBadge :visibility="problem.visibility" />
               </NuxtLink>
             </div>
             <PaginationControls
@@ -531,7 +534,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             class="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between"
           >
             <div>
-              <NuxtLink :to="`/problems/${submission.problem.number}`" class="font-medium hover:underline">
+              <NuxtLink :to="getProblemPath(submission.problem)" class="font-medium hover:underline">
                 {{ submission.problem.title }}
               </NuxtLink>
               <p class="text-sm text-muted-foreground">{{ formatDateTime(submission.submittedAt) }}</p>

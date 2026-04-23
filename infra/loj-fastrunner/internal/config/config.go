@@ -19,6 +19,10 @@ type Config struct {
 	MaxParallelJobs      int    `json:"maxParallelJobs"`
 	MaxQueueSize         int    `json:"maxQueueSize"`
 	JobRetentionSeconds  int    `json:"jobRetentionSeconds"`
+	JobLeaseSeconds      int    `json:"jobLeaseSeconds"`
+	JobMaxAttempts       int    `json:"jobMaxAttempts"`
+	RedisURL             string `json:"-"`
+	RedisKeyPrefix       string `json:"redisKeyPrefix,omitempty"`
 	CacheDir             string `json:"cacheDir"`
 	CacheMaxMB           int    `json:"cacheMaxMb"`
 	CacheMaxAgeSeconds   int    `json:"cacheMaxAgeSeconds"`
@@ -46,6 +50,10 @@ func Load() (Config, error) {
 		MaxParallelJobs:      envInt("FAST_RUNNER_MAX_PARALLEL_JOBS", 1),
 		MaxQueueSize:         envInt("FAST_RUNNER_MAX_QUEUE_SIZE", 64),
 		JobRetentionSeconds:  envInt("FAST_RUNNER_JOB_RETENTION_SECONDS", 3600),
+		JobLeaseSeconds:      envInt("FAST_RUNNER_JOB_LEASE_SECONDS", 60),
+		JobMaxAttempts:       envInt("FAST_RUNNER_JOB_MAX_ATTEMPTS", 3),
+		RedisURL:             envString("FAST_RUNNER_REDIS_URL", envString("JUDGE_REDIS_URL", "")),
+		RedisKeyPrefix:       envString("FAST_RUNNER_REDIS_KEY_PREFIX", "loj:fastrunner"),
 		CacheDir:             envString("FAST_RUNNER_CACHE_DIR", "/var/lib/loj/testcase-cache"),
 		CacheMaxMB:           envInt("FAST_RUNNER_CACHE_MAX_MB", 8192),
 		CacheMaxAgeSeconds:   envInt("FAST_RUNNER_CACHE_MAX_AGE_SECONDS", 7*24*60*60),
@@ -91,6 +99,15 @@ func Load() (Config, error) {
 	}
 	if cfg.JobRetentionSeconds < 60 {
 		return Config{}, fmt.Errorf("FAST_RUNNER_JOB_RETENTION_SECONDS must be >= 60")
+	}
+	if cfg.JobLeaseSeconds < 10 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_JOB_LEASE_SECONDS must be >= 10")
+	}
+	if cfg.JobMaxAttempts < 1 {
+		return Config{}, fmt.Errorf("FAST_RUNNER_JOB_MAX_ATTEMPTS must be >= 1")
+	}
+	if strings.TrimSpace(cfg.RedisKeyPrefix) == "" {
+		return Config{}, fmt.Errorf("FAST_RUNNER_REDIS_KEY_PREFIX is required")
 	}
 	if cfg.MinFreeDiskMB < 0 {
 		return Config{}, fmt.Errorf("FAST_RUNNER_MIN_FREE_DISK_MB must be >= 0")

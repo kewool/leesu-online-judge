@@ -126,6 +126,63 @@ describe('FastRunnerClient', () => {
       expect.any(Object),
     );
   });
+
+  it('falls back to another runner when sticky job lookup is unavailable', async () => {
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/v1/capacity')) {
+        return jsonResponse({
+          executionEnabled: true,
+          maxParallelJobs: 4,
+          maxQueueSize: 64,
+          jobs: { activeJobs: 0, queuedJobs: 0 },
+        });
+      }
+      if (url === 'http://runner-a:4020/v1/jobs') {
+        return jsonResponse({
+          jobId: 'redis-backed-job',
+          status: 'QUEUED',
+          cases: [],
+        });
+      }
+      if (url === 'http://runner-a:4020/v1/jobs/redis-backed-job') {
+        return jsonResponse({ error: 'job_not_found' }, 404);
+      }
+      if (url === 'http://runner-b:4020/v1/jobs/redis-backed-job') {
+        return jsonResponse({
+          jobId: 'redis-backed-job',
+          status: 'COMPLETED',
+          cases: [],
+          response: {
+            runnerVersion: 'test',
+            verdict: 'ACCEPTED',
+            runtimeMs: 0,
+            memoryKb: 0,
+            cases: [],
+          },
+        });
+      }
+      return jsonResponse({ error: 'unexpected' }, 404);
+    }) as jest.MockedFunction<typeof fetch>;
+    global.fetch = fetchMock;
+
+    const { FastRunnerClient } = await import('./fast-runner.client');
+    const client = new FastRunnerClient();
+
+    const submitted = await client.submitJob(request);
+    const completed = await client.getJob(submitted.jobId);
+
+    expect(submitted.jobId).toBe('redis-backed-job');
+    expect(completed.status).toBe('COMPLETED');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://runner-a:4020/v1/jobs/redis-backed-job',
+      expect.any(Object),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://runner-b:4020/v1/jobs/redis-backed-job',
+      expect.any(Object),
+    );
+  });
 });
 
 function jsonResponse(body: unknown, status = 200) {

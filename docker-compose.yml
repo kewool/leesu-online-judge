@@ -207,12 +207,18 @@ services:
     depends_on:
       loj-sandboxd:
         condition: service_healthy
+      judge-redis:
+        condition: service_healthy
     environment:
       FAST_RUNNER_LISTEN_ADDR: ":4020"
       FAST_RUNNER_EXECUTION_ENABLED: "true"
       FAST_RUNNER_MAX_PARALLEL_JOBS: 4
       FAST_RUNNER_MAX_QUEUE_SIZE: 64
       FAST_RUNNER_JOB_RETENTION_SECONDS: 3600
+      FAST_RUNNER_JOB_LEASE_SECONDS: 60
+      FAST_RUNNER_JOB_MAX_ATTEMPTS: 3
+      FAST_RUNNER_REDIS_URL: redis://:judge_redis_password@judge-redis:6379/0
+      FAST_RUNNER_REDIS_KEY_PREFIX: loj:fastrunner:local
       FAST_RUNNER_CACHE_DIR: /var/lib/loj/testcase-cache
       FAST_RUNNER_CACHE_MAX_MB: 8192
       FAST_RUNNER_CACHE_MAX_AGE_SECONDS: 604800
@@ -239,7 +245,7 @@ services:
           "CMD",
           "python3",
           "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4020/healthz', timeout=2).read()",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4020/readyz', timeout=2).read()",
         ]
       interval: 5s
       timeout: 3s

@@ -54,8 +54,15 @@ func (server *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (server *Server) handleReady(w http.ResponseWriter, _ *http.Request) {
+func (server *Server) handleReady(w http.ResponseWriter, r *http.Request) {
 	report := host.RunPreflight(server.cfg)
+	if err := server.jobs.Ready(r.Context()); err != nil {
+		report.Add("job_store", host.CheckFailed, err.Error())
+	} else if strings.TrimSpace(server.cfg.RedisURL) != "" {
+		report.Add("job_store", host.CheckOK, "redis")
+	} else {
+		report.Add("job_store", host.CheckWarning, "memory")
+	}
 	status := http.StatusOK
 	if !report.Ready {
 		status = http.StatusServiceUnavailable

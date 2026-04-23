@@ -3380,10 +3380,9 @@ function serializeProblem(
 function parseProblemSort(
   value: string | undefined,
   onlyMine: boolean,
-  track: ProblemTrack,
+  _track: ProblemTrack,
 ): Prisma.ProblemOrderByWithRelationInput[] {
-  const numberOrderField =
-    track === ProblemTrack.AI_ML ? 'trackNumber' : 'number';
+  const numberOrderField = 'trackNumber';
   switch (value) {
     case 'number_desc':
       return [buildProblemNumberOrder(numberOrderField, 'desc')];
@@ -3733,15 +3732,6 @@ function doesProblemUpdateInvalidateVerification(
   existing: {
     judgeType: ProblemJudgeType;
     judgeStrategy: JudgeStrategy;
-    summary: string | null;
-    statementMd: string;
-    inputSpecMd: string;
-    outputSpecMd: string;
-    constraintMd: string | null;
-    constraints: string[];
-    examplesJson?: Prisma.JsonValue | null;
-    hintMd: string | null;
-    source: string | null;
     timeLimitMs: number;
     memoryLimitKb: number;
     outputLimitKb: number;
@@ -3751,15 +3741,6 @@ function doesProblemUpdateInvalidateVerification(
   return (
     hasChangedValue(dto.judgeType, existing.judgeType) ||
     hasChangedValue(dto.judgeStrategy, existing.judgeStrategy) ||
-    hasChangedNullableString(dto.summary, existing.summary) ||
-    hasChangedValue(dto.statementMd, existing.statementMd) ||
-    hasChangedValue(dto.inputSpecMd, existing.inputSpecMd) ||
-    hasChangedValue(dto.outputSpecMd, existing.outputSpecMd) ||
-    hasChangedNullableString(dto.constraintMd, existing.constraintMd) ||
-    hasChangedStringArray(dto.constraints, existing.constraints) ||
-    hasChangedExamples(dto.examples, existing.examplesJson) ||
-    hasChangedNullableString(dto.hintMd, existing.hintMd) ||
-    hasChangedNullableString(dto.source, existing.source) ||
     hasChangedValue(dto.timeLimitMs, existing.timeLimitMs) ||
     hasChangedValue(dto.memoryLimitKb, existing.memoryLimitKb) ||
     hasChangedValue(dto.outputLimitKb, existing.outputLimitKb)

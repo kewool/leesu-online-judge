@@ -20,7 +20,7 @@ Current state:
 - tamper-resistant stdout/stderr capture from parent-held file descriptors, so submitted code cannot replace output paths after execution starts
 - asset fetch accepts `downloadUrl` or `contentBase64`; `storageKey` is metadata only and is never interpreted as a local filesystem path
 - fail-closed job endpoint unless `FAST_RUNNER_EXECUTION_ENABLED=true` and preflight passes
-- async job API with in-memory queue and per-case progress snapshots
+- async job API with Redis-backed queue, shared per-case progress snapshots, worker leases, stale-job recovery, and in-memory fallback when Redis is not configured
 - bounded testcase cache with age/LRU cleanup for cached input/output blobs
 
 Local development:
@@ -82,6 +82,15 @@ API shape:
 
 Production routing is selected by setting `JUDGE_BACKEND=fast-runner` in the orchestrator. Keep `FAST_RUNNER_EXECUTION_ENABLED=false` if the runner should remain fail-closed while the service is deployed for health checks only.
 Multiple judge instances can be configured with comma-separated `FAST_RUNNER_URLS`; `FAST_RUNNER_URL` remains supported for a single runner or backward compatibility.
+
+Async job state:
+
+- Set `FAST_RUNNER_REDIS_URL` to enable the production Redis job store. If omitted, the runner falls back to the old in-memory store for isolated development.
+- `POST /v1/jobs` writes the job request and initial case states to Redis, then pushes the job ID onto a shared queue.
+- Every fastrunner task starts `FAST_RUNNER_MAX_PARALLEL_JOBS` workers. Any task can execute a queued job and any task can serve `GET /v1/jobs/{jobId}` because snapshots live in Redis.
+- Running jobs hold an owner token and a Redis lease. Heartbeats extend `FAST_RUNNER_JOB_LEASE_SECONDS`; expired leases are requeued until `FAST_RUNNER_JOB_MAX_ATTEMPTS`, then marked failed.
+- Completion and failure updates are owner-checked, so an old worker cannot overwrite a job that was canceled, requeued, or taken over after a lease expiry.
+- `GET /readyz` fails when the Redis job store is configured but unavailable, so new tasks do not receive execution traffic before shared state is usable.
 
 Cache controls:
 
