@@ -60,6 +60,7 @@ type managedCase struct {
 type JobSnapshot struct {
 	JobID       string              `json:"jobId"`
 	Status      JobStatus           `json:"status"`
+	Phase       string              `json:"phase,omitempty"`
 	CreatedAt   time.Time           `json:"createdAt"`
 	StartedAt   *time.Time          `json:"startedAt,omitempty"`
 	CompletedAt *time.Time          `json:"completedAt,omitempty"`
@@ -122,6 +123,7 @@ type memoryJobManager struct {
 type managedJob struct {
 	ID          string
 	Status      JobStatus
+	Phase       string
 	CreatedAt   time.Time
 	StartedAt   *time.Time
 	CompletedAt *time.Time
@@ -160,6 +162,7 @@ func (manager *memoryJobManager) Submit(request runner.JobRequest) (JobSnapshot,
 	job := &managedJob{
 		ID:        jobID,
 		Status:    JobQueued,
+		Phase:     "QUEUED",
 		CreatedAt: time.Now().UTC(),
 		Request:   request,
 		Cases:     make(map[int]managedCase, len(request.Cases)),
@@ -201,6 +204,7 @@ func (manager *memoryJobManager) Cancel(jobID string) (JobSnapshot, bool) {
 
 	now := time.Now().UTC()
 	job.Status = JobCanceled
+	job.Phase = "COMPLETED"
 	job.CompletedAt = &now
 	job.Error = "Job canceled."
 	if job.cancel != nil {
@@ -272,6 +276,7 @@ func (manager *memoryJobManager) run(ctx context.Context, jobID string) {
 		return
 	}
 	job.Status = JobRunning
+	job.Phase = "COMPILING_SUBMISSION"
 	job.StartedAt = &now
 	request := job.Request
 	manager.mu.Unlock()
@@ -300,11 +305,13 @@ func (manager *memoryJobManager) run(ctx context.Context, jobID string) {
 	if err != nil {
 		manager.logExecutionError(jobID, request, err)
 		job.Status = JobFailed
+		job.Phase = "COMPLETED"
 		job.Error = err.Error()
 		return
 	}
 	manager.logSystemErrorResponse(jobID, request, response)
 	job.Status = JobCompleted
+	job.Phase = "COMPLETED"
 	job.Response = &response
 }
 
@@ -349,7 +356,12 @@ func (manager *memoryJobManager) recordEvent(jobID string, event runner.Event) {
 	}
 
 	switch event.Type {
+	case runner.EventCompileStarted:
+		job.Phase = "COMPILING_SUBMISSION"
+	case runner.EventCheckerPrepareStarted:
+		job.Phase = "PREPARING_CHECKER"
 	case runner.EventCaseStarted:
+		job.Phase = "RUNNING_CASES"
 		job.Cases[event.CaseIndex] = managedCase{CaseIndex: event.CaseIndex, Status: CaseRunning}
 	case runner.EventCaseFinished:
 		if event.Result == nil {
@@ -415,6 +427,7 @@ type redisJobManager struct {
 type redisJobRecord struct {
 	ID              string              `json:"id"`
 	Status          JobStatus           `json:"status"`
+	Phase           string              `json:"phase,omitempty"`
 	CreatedAt       time.Time           `json:"createdAt"`
 	StartedAt       *time.Time          `json:"startedAt,omitempty"`
 	CompletedAt     *time.Time          `json:"completedAt,omitempty"`
@@ -484,6 +497,7 @@ func (manager *redisJobManager) Submit(request runner.JobRequest) (JobSnapshot, 
 	record := &redisJobRecord{
 		ID:        jobID,
 		Status:    JobQueued,
+		Phase:     "QUEUED",
 		CreatedAt: time.Now().UTC(),
 		Request:   request,
 		Cases:     make(map[int]managedCase, len(request.Cases)),
@@ -536,6 +550,7 @@ func (manager *redisJobManager) Cancel(jobID string) (JobSnapshot, bool) {
 		}
 		now := time.Now().UTC()
 		record.Status = JobCanceled
+		record.Phase = "COMPLETED"
 		record.CompletedAt = &now
 		record.Error = "Job canceled."
 		record.CancelRequested = true
@@ -621,6 +636,7 @@ func (manager *redisJobManager) startJob(ctx context.Context, jobID string, owne
 		now := time.Now().UTC()
 		leaseExpiresAt := now.Add(manager.lease)
 		record.Status = JobRunning
+		record.Phase = "COMPILING_SUBMISSION"
 		record.StartedAt = &now
 		record.Owner = owner
 		record.LeaseExpiresAt = &leaseExpiresAt
@@ -738,7 +754,12 @@ func (manager *redisJobManager) recordEvent(jobID string, owner string, event ru
 			return false, nil
 		}
 		switch event.Type {
+		case runner.EventCompileStarted:
+			record.Phase = "COMPILING_SUBMISSION"
+		case runner.EventCheckerPrepareStarted:
+			record.Phase = "PREPARING_CHECKER"
 		case runner.EventCaseStarted:
+			record.Phase = "RUNNING_CASES"
 			record.Cases[event.CaseIndex] = managedCase{CaseIndex: event.CaseIndex, Status: CaseRunning}
 		case runner.EventCaseFinished:
 			if event.Result == nil {
@@ -763,6 +784,7 @@ func (manager *redisJobManager) completeResponse(jobID string, owner string, res
 		}
 		now := time.Now().UTC()
 		record.Status = JobCompleted
+		record.Phase = "COMPLETED"
 		record.CompletedAt = &now
 		record.Response = &response
 		record.Owner = ""
@@ -784,6 +806,7 @@ func (manager *redisJobManager) completeFailed(jobID string, owner string, messa
 		}
 		now := time.Now().UTC()
 		record.Status = JobFailed
+		record.Phase = "COMPLETED"
 		record.CompletedAt = &now
 		record.Error = message
 		record.Owner = ""
@@ -850,12 +873,14 @@ func (manager *redisJobManager) recoverExpiredLease(jobID string) error {
 		if record.Attempts >= manager.maxAttempts {
 			action = "fail"
 			record.Status = JobFailed
+			record.Phase = "COMPLETED"
 			record.CompletedAt = &now
 			record.Error = "Runner lease expired."
 			return true, nil
 		}
 		action = "requeue"
 		record.Status = JobQueued
+		record.Phase = "QUEUED"
 		record.Error = "Requeued after runner lease expired."
 		return true, nil
 	}, func(pipe redis.Pipeliner) {
@@ -1078,6 +1103,7 @@ func (record *redisJobRecord) snapshot() JobSnapshot {
 	return JobSnapshot{
 		JobID:       record.ID,
 		Status:      record.Status,
+		Phase:       record.Phase,
 		CreatedAt:   record.CreatedAt,
 		StartedAt:   record.StartedAt,
 		CompletedAt: record.CompletedAt,
@@ -1099,6 +1125,7 @@ func (job *managedJob) snapshot() JobSnapshot {
 	return JobSnapshot{
 		JobID:       job.ID,
 		Status:      job.Status,
+		Phase:       job.Phase,
 		CreatedAt:   job.CreatedAt,
 		StartedAt:   job.StartedAt,
 		CompletedAt: job.CompletedAt,

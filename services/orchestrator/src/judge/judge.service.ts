@@ -8,10 +8,12 @@ import {
 } from '@nestjs/common';
 import { createHash, randomUUID } from 'crypto';
 import {
+  CheckerBuildStatus,
   DuelMatchStatus,
   JudgeAttemptKind,
   JudgeAttemptStatus,
   Prisma,
+  ProblemJudgeRevisionStatus,
   ProblemJudgeDataStatus,
   ProblemVerificationStatus,
   RejudgeTaskItemStatus,
@@ -50,6 +52,8 @@ import {
   FastRunnerClient,
   FastRunnerHttpError,
   isRetryableRunnerRequestError,
+  type FastRunnerCheckerBuildRequest,
+  type FastRunnerCheckerBuildResponse,
   type FastRunnerJobRequest,
   type FastRunnerJobResponse,
   type FastRunnerJobSnapshot,
@@ -210,6 +214,12 @@ type LoadedSubmission = {
     bundleManifestKey: string;
     timeLimitMs: number;
     memoryLimitKb: number;
+    activeJudgeRevisionId: string | null;
+    activeJudgeRevision: {
+      id: string;
+      revisionNumber: number;
+      checkerBuildId: string | null;
+    } | null;
   };
   sourceCode: string;
 };
@@ -614,6 +624,331 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async prepareJudgeRevision(revisionId: string) {
+    if (!revisionId) {
+      throw new NotFoundException('Judge revision does not exist.');
+    }
+
+    const revision = await this.mainPrisma.problemJudgeRevision.findUnique({
+      where: { id: revisionId },
+      include: {
+        problem: {
+          select: {
+            id: true,
+            number: true,
+            judgeDataStatus: true,
+            activeJudgeRevisionId: true,
+            judgeStrategy: true,
+          },
+        },
+        checkerBuild: true,
+      },
+    });
+
+    if (!revision) {
+      throw new NotFoundException('Judge revision does not exist.');
+    }
+
+    const manifest = revision.manifestSnapshot as ProblemManifest;
+    try {
+      let checkerBuild = revision.checkerBuild;
+
+      if (isExecutableManifestChecker(manifest.checker)) {
+        checkerBuild = await this.ensureCheckerBuildForRevision(
+          revision,
+          manifest,
+        );
+      }
+
+      const activation = await this.activateProblemJudgeRevision(
+        revision,
+        manifest,
+        checkerBuild,
+      );
+
+      if (
+        activation.activated &&
+        orchestratorConfig.judgeBackend === 'domjudge' &&
+        manifest.strategy === 'STANDARD'
+      ) {
+        await this.syncDomjudgeProblem(revision.problem.number);
+      }
+
+      return this.readPreparedJudgeRevision(revision.id, activation.activated);
+    } catch (error) {
+      const failedRevision =
+        await this.mainPrisma.problemJudgeRevision.findUniqueOrThrow({
+          where: { id: revision.id },
+          select: {
+            status: true,
+          },
+        });
+      if (failedRevision.status === ProblemJudgeRevisionStatus.FAILED) {
+        if (!revision.problem.activeJudgeRevisionId) {
+          await this.mainPrisma.problem.update({
+            where: { id: revision.problemId },
+            data: {
+              judgeDataStatus: ProblemJudgeDataStatus.FAILED,
+            },
+          });
+        }
+        return this.readPreparedJudgeRevision(revision.id, false);
+      }
+      throw error;
+    }
+  }
+
+  private async ensureCheckerBuildForRevision(
+    revision: {
+      id: string;
+      checkerSpecHash: string | null;
+      problemId: string;
+      revisionNumber: number;
+      problem: {
+        id: string;
+        number: number;
+      };
+    },
+    manifest: ProblemManifest,
+  ) {
+    if (!isExecutableManifestChecker(manifest.checker)) {
+      return null;
+    }
+    if (!revision.checkerSpecHash) {
+      throw new InternalServerErrorException(
+        `Judge revision ${revision.id} is missing checkerSpecHash.`,
+      );
+    }
+
+    const checker = manifest.checker;
+    const sourceCode = checker.sourceCode?.trim();
+    if (!sourceCode) {
+      throw new InternalServerErrorException(
+        `Judge revision ${revision.id} is missing checker source code.`,
+      );
+    }
+
+    const toolchain = await this.fastRunner.getCheckerToolchain(
+      checker.languageKey,
+    );
+    const existingReady = await this.mainPrisma.checkerBuild.findUnique({
+      where: {
+        checkerSpecHash_toolchainFingerprint: {
+          checkerSpecHash: revision.checkerSpecHash,
+          toolchainFingerprint: toolchain.toolchainFingerprint,
+        },
+      },
+    });
+
+    if (
+      existingReady?.status === CheckerBuildStatus.READY &&
+      existingReady.artifactKey &&
+      existingReady.artifactSha256
+    ) {
+      return existingReady;
+    }
+
+    const sourceHash = sha256Hex(sourceCode);
+    const build = await this.mainPrisma.checkerBuild.upsert({
+      where: {
+        checkerSpecHash_toolchainFingerprint: {
+          checkerSpecHash: revision.checkerSpecHash,
+          toolchainFingerprint: toolchain.toolchainFingerprint,
+        },
+      },
+      create: {
+        checkerSpecHash: revision.checkerSpecHash,
+        toolchainFingerprint: toolchain.toolchainFingerprint,
+        status: CheckerBuildStatus.BUILDING,
+        languageKey: checker.languageKey,
+        sourceHash,
+        buildStartedAt: new Date(),
+      },
+      update: {
+        status: CheckerBuildStatus.BUILDING,
+        languageKey: checker.languageKey,
+        sourceHash,
+        buildError: null,
+        compileOutput: null,
+        completedAt: null,
+        buildStartedAt: new Date(),
+      },
+    });
+
+    await this.mainPrisma.problemJudgeRevision.update({
+      where: { id: revision.id },
+      data: {
+        checkerBuildId: build.id,
+        status: ProblemJudgeRevisionStatus.BUILDING,
+        buildError: null,
+      },
+    });
+
+    const buildRequest: FastRunnerCheckerBuildRequest = {
+      languageKey: checker.languageKey,
+      source: {
+        contentBase64: Buffer.from(sourceCode).toString('base64'),
+        sha256: sourceHash,
+      },
+    };
+
+    let buildResponse: FastRunnerCheckerBuildResponse;
+    try {
+      buildResponse = await this.fastRunner.buildCheckerArtifact(buildRequest);
+    } catch (error) {
+      const message = buildJudgeFailureMessage(error);
+      await this.mainPrisma.$transaction([
+        this.mainPrisma.checkerBuild.update({
+          where: { id: build.id },
+          data: {
+            status: CheckerBuildStatus.FAILED,
+            buildError: message,
+            completedAt: new Date(),
+          },
+        }),
+        this.mainPrisma.problemJudgeRevision.update({
+          where: { id: revision.id },
+          data: {
+            status: ProblemJudgeRevisionStatus.FAILED,
+            buildError: message,
+            buildCompletedAt: new Date(),
+          },
+        }),
+      ]);
+      throw new InternalServerErrorException(message);
+    }
+
+    if (buildResponse.toolchainFingerprint !== toolchain.toolchainFingerprint) {
+      throw new InternalServerErrorException(
+        `Fast runner returned mismatched checker toolchain fingerprint for ${checker.languageKey}.`,
+      );
+    }
+
+    const artifactBuffer = Buffer.from(buildResponse.artifactBase64, 'base64');
+    const artifactKey = [
+      'judge-checkers',
+      revision.checkerSpecHash,
+      `${toolchain.toolchainFingerprint}.tar.gz`,
+    ].join('/');
+    await this.storage.putProblemBuffer(artifactKey, artifactBuffer, 'application/gzip');
+
+    const completedAt = new Date();
+    return this.mainPrisma.checkerBuild.update({
+      where: { id: build.id },
+      data: {
+        status: CheckerBuildStatus.READY,
+        artifactKey,
+        artifactSha256: buildResponse.artifactSha256,
+        artifactSizeBytes: Number(buildResponse.artifactSizeBytes),
+        compileOutput: trimPreview(buildResponse.compileOutput),
+        buildError: null,
+        completedAt,
+      },
+    });
+  }
+
+  private async activateProblemJudgeRevision(
+    revision: {
+      id: string;
+      problemId: string;
+      revisionNumber: number;
+      storageManifestKey: string;
+      storageBundleKey: string;
+      problem: {
+        id: string;
+        number: number;
+        activeJudgeRevisionId: string | null;
+      };
+    },
+    manifest: ProblemManifest,
+    checkerBuild:
+      | {
+          id: string;
+          artifactKey: string | null;
+          artifactSha256: string | null;
+        }
+      | null,
+  ) {
+    const runtimeManifest = attachCheckerArtifact(manifest, checkerBuild);
+    await this.storage.putProblemText(
+      revision.storageManifestKey,
+      JSON.stringify(runtimeManifest, null, 2),
+      'application/json; charset=utf-8',
+    );
+
+    const latestRevision = await this.mainPrisma.problemJudgeRevision.findFirst({
+      where: { problemId: revision.problemId },
+      orderBy: { revisionNumber: 'desc' },
+      select: {
+        id: true,
+        revisionNumber: true,
+      },
+    });
+    const activated = latestRevision?.id === revision.id;
+    const completedAt = new Date();
+
+    await this.mainPrisma.$transaction(async (tx) => {
+      await tx.problemJudgeRevision.update({
+        where: { id: revision.id },
+        data: {
+          status: ProblemJudgeRevisionStatus.READY,
+          checkerBuildId: checkerBuild?.id ?? null,
+          buildError: null,
+          buildCompletedAt: completedAt,
+          activatedAt: activated ? completedAt : undefined,
+        },
+      });
+
+      if (!activated) {
+        return;
+      }
+
+      await tx.problem.update({
+        where: { id: revision.problemId },
+        data: {
+          activeJudgeRevisionId: revision.id,
+          bundleManifestKey: revision.storageManifestKey,
+          testcaseBundleKey: revision.storageBundleKey,
+          judgeDataStatus: ProblemJudgeDataStatus.READY,
+        },
+      });
+    });
+
+    return { activated };
+  }
+
+  private async readPreparedJudgeRevision(
+    revisionId: string,
+    activated: boolean,
+  ) {
+    const refreshedRevision =
+      await this.mainPrisma.problemJudgeRevision.findUniqueOrThrow({
+        where: { id: revisionId },
+        select: {
+          id: true,
+          revisionNumber: true,
+          status: true,
+          buildError: true,
+          checkerBuildId: true,
+          checkerBuild: {
+            select: {
+              status: true,
+            },
+          },
+        },
+      });
+
+    return {
+      revisionId: refreshedRevision.id,
+      revisionNumber: refreshedRevision.revisionNumber,
+      revisionStatus: refreshedRevision.status,
+      activated,
+      checkerBuildId: refreshedRevision.checkerBuildId,
+      checkerBuildStatus: refreshedRevision.checkerBuild?.status ?? null,
+      buildError: refreshedRevision.buildError,
+    };
+  }
+
   async getSubmissionProgress(submissionId: string) {
     const submission = await this.mainPrisma.submission.findUnique({
       where: { id: submissionId },
@@ -774,20 +1109,20 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         isExecutionTerminal(execution.state),
       ).length ?? 0;
 
-    const currentExecution =
+    const processingExecution =
       judgeBatch?.executions.find(
         (execution) => execution.state === JudgeExecutionState.PROCESSING,
-      ) ??
+      ) ?? null;
+    const nextExecution =
       judgeBatch?.executions.find(
         (execution) =>
           execution.state === JudgeExecutionState.SENT ||
           execution.state === JudgeExecutionState.PENDING,
-      ) ??
-      null;
+      ) ?? null;
     const caseDisplayOffset = getCaseDisplayOffset(judgeBatch);
     const visibleProgressCases =
       completedCases +
-      (status === SubmissionStatus.RUNNING && currentExecution ? 1 : 0);
+      (status === SubmissionStatus.RUNNING && processingExecution ? 1 : 0);
 
     const percent =
       status === SubmissionStatus.COMPLETED ||
@@ -810,12 +1145,15 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       totalCases,
       completedCases,
       processingCases:
-        currentExecution?.state === JudgeExecutionState.PROCESSING ? 1 : 0,
+        processingExecution?.state === JudgeExecutionState.PROCESSING ? 1 : 0,
       currentCase:
-        currentExecution && Number.isInteger(currentExecution.caseIndex)
-          ? currentExecution.caseIndex + caseDisplayOffset
+        processingExecution && Number.isInteger(processingExecution.caseIndex)
+          ? processingExecution.caseIndex + caseDisplayOffset
           : null,
-      currentStatusDescription: currentExecution?.statusDescription ?? null,
+      currentStatusDescription:
+        processingExecution?.statusDescription ??
+        nextExecution?.statusDescription ??
+        null,
       pollAttempts: judgeBatch?.pollAttempts ?? 0,
       queueDepth:
         status !== SubmissionStatus.QUEUED ||
@@ -872,7 +1210,17 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         where: { id: job.data.submissionId },
         include: {
           user: true,
-          problem: true,
+          problem: {
+            include: {
+              activeJudgeRevision: {
+                select: {
+                  id: true,
+                  revisionNumber: true,
+                  checkerBuildId: true,
+                },
+              },
+            },
+          },
           contest: {
             select: {
               id: true,
@@ -968,6 +1316,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       const judgeAttempt = await this.createJudgeAttempt({
         submission,
         manifest,
+        judgeRevisionId: submission.problem.activeJudgeRevision?.id,
+        checkerBuildId:
+          submission.problem.activeJudgeRevision?.checkerBuildId ?? null,
         kind: rejudgeTaskId
           ? JudgeAttemptKind.REJUDGE
           : JudgeAttemptKind.INITIAL,
@@ -1220,6 +1571,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
   private async createJudgeAttempt(input: {
     submission: LoadedSubmission;
     manifest: ProblemManifest;
+    judgeRevisionId?: string | null;
+    checkerBuildId?: string | null;
     kind: JudgeAttemptKind;
     rejudgeTaskId?: string;
     triggeredById?: string | null;
@@ -1252,6 +1605,8 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         judgeBackend: input.judgeBackend,
         judgeBatchId: input.judgeBatchId,
         rejudgeTaskId: input.rejudgeTaskId,
+        judgeRevisionId: input.judgeRevisionId ?? undefined,
+        checkerBuildId: input.checkerBuildId ?? undefined,
         triggeredById:
           input.triggeredById ??
           (input.kind === JudgeAttemptKind.INITIAL
@@ -1340,6 +1695,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           stderrPreview: trimPreview(submission.stderrPreview ?? undefined),
           judgeBackend: 'legacy',
           judgeBatchId: submission.judgeBatchId,
+          judgeRevisionId: submission.problem.activeJudgeRevision?.id,
+          checkerBuildId:
+            submission.problem.activeJudgeRevision?.checkerBuildId ?? undefined,
           triggeredById: submission.userId,
           reason: 'Legacy visible result snapshot before rejudge.',
           problemNumber: submission.problem.number,
@@ -2023,7 +2381,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             statusId: result ? mapFastRunnerStatusId(result.verdict) : null,
             statusDescription: result
               ? `Fast runner ${result.verdict}`
-              : `Fast runner job ${snapshot.jobId}`,
+              : describeFastRunnerPhase(snapshot.phase, snapshot.jobId),
             checkerMessage: result?.checkerMessage,
             timeSeconds:
               result?.runtimeMs === undefined ? null : result.runtimeMs / 1000,
@@ -2111,8 +2469,48 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         outputLimitKb: 65536,
         wallTimeMultiplier: 2,
       },
-      checker: buildFastRunnerChecker(manifest.checker),
+      checker: await this.buildFastRunnerChecker(manifest.checker),
       cases,
+    };
+  }
+
+  private async buildFastRunnerChecker(
+    checker: ProblemManifestChecker | undefined,
+  ): Promise<FastRunnerJobRequest['checker']> {
+    if (checker?.type === 'numeric') {
+      return {
+        type: 'numeric',
+        policy: 'loj-numeric-v1',
+        absEps: normalizeFastRunnerEps(checker.absEps),
+        relEps: normalizeFastRunnerEps(checker.relEps),
+      };
+    }
+    if (isExecutableManifestChecker(checker)) {
+      if (!checker.artifactKey || !checker.artifactSha256) {
+        throw new InternalServerErrorException(
+          'Fast runner custom checker requires prepared checker artifact metadata.',
+        );
+      }
+
+      return {
+        type: 'custom',
+        policy: 'loj-special-v1',
+        languageKey: checker.languageKey,
+        checkerBuildId: checker.checkerBuildId,
+        artifact: {
+          storageKey: checker.artifactKey,
+          downloadUrl: await this.storage.getProblemDownloadUrl(
+            checker.artifactKey,
+            FAST_RUNNER_ASSET_URL_TTL_SECONDS,
+          ),
+          sha256: checker.artifactSha256,
+        },
+      };
+    }
+
+    return {
+      type: 'default',
+      policy: 'loj-default-v1',
     };
   }
 
@@ -4388,8 +4786,8 @@ function getFastRunnerCheckerEligibilityError(
     if (!checker.languageKey) {
       return 'Fast runner custom checker requires languageKey.';
     }
-    if (!checker.sourceCode) {
-      return 'Fast runner custom checker requires inline sourceCode.';
+    if (!checker.artifactKey || !checker.artifactSha256) {
+      return 'Fast runner custom checker requires prepared checker artifact metadata.';
     }
     if (!isFastRunnerSupportedLanguageKey(checker.languageKey)) {
       return `Fast runner does not support checker language ${checker.languageKey}.`;
@@ -4414,40 +4812,58 @@ function toFastRunnerStrategy(
   throw new Error(`Fast runner does not support ${strategy} strategy.`);
 }
 
-function buildFastRunnerChecker(
-  checker: ProblemManifestChecker | undefined,
-): FastRunnerJobRequest['checker'] {
-  if (checker?.type === 'numeric') {
-    return {
-      type: 'numeric',
-      policy: 'loj-numeric-v1',
-      absEps: normalizeFastRunnerEps(checker.absEps),
-      relEps: normalizeFastRunnerEps(checker.relEps),
-    };
-  }
-  if (isExecutableManifestChecker(checker)) {
-    const sourceCode = checker.sourceCode ?? '';
-    return {
-      type: 'custom',
-      policy: 'loj-special-v1',
-      languageKey: checker.languageKey,
-      source: {
-        contentBase64: Buffer.from(sourceCode).toString('base64'),
-        sha256: sha256Hex(sourceCode),
-      },
-    };
-  }
-
-  return {
-    type: 'default',
-    policy: 'loj-default-v1',
-  };
-}
-
 function isExecutableManifestChecker(
   checker: ProblemManifestChecker | undefined,
 ): checker is ProblemManifestExecutableChecker {
   return !!checker && typeof checker === 'object' && 'languageKey' in checker;
+}
+
+function attachCheckerArtifact(
+  manifest: ProblemManifest,
+  checkerBuild:
+    | {
+        id: string;
+        artifactKey: string | null;
+        artifactSha256: string | null;
+      }
+    | null,
+): ProblemManifest {
+  if (!isExecutableManifestChecker(manifest.checker) || !checkerBuild) {
+    return manifest;
+  }
+  if (!checkerBuild.artifactKey || !checkerBuild.artifactSha256) {
+    throw new InternalServerErrorException(
+      'Prepared checker build is missing artifact metadata.',
+    );
+  }
+
+  return {
+    ...manifest,
+    checker: {
+      ...manifest.checker,
+      checkerBuildId: checkerBuild.id,
+      artifactKey: checkerBuild.artifactKey,
+      artifactSha256: checkerBuild.artifactSha256,
+    },
+  };
+}
+
+function describeFastRunnerPhase(
+  phase: FastRunnerJobSnapshot['phase'],
+  jobId: string,
+) {
+  switch (phase) {
+    case 'COMPILING_SUBMISSION':
+      return 'Compiling submission';
+    case 'PREPARING_CHECKER':
+      return 'Preparing checker';
+    case 'RUNNING_CASES':
+      return `Fast runner job ${jobId}`;
+    case 'COMPLETED':
+      return 'Completed';
+    default:
+      return 'Dispatching to fast runner';
+  }
 }
 
 function normalizeFastRunnerEps(value: unknown) {

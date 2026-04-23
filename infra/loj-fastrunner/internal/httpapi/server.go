@@ -15,6 +15,7 @@ type Server struct {
 	cfg     config.Config
 	version string
 	jobs    *JobManager
+	engine  *runner.Engine
 	mux     *http.ServeMux
 }
 
@@ -27,12 +28,15 @@ func NewServer(cfg config.Config, version string) *Server {
 		cfg:     cfg,
 		version: version,
 		jobs:    NewJobManager(cfg, version),
+		engine:  runner.NewEngine(cfg, version),
 		mux:     http.NewServeMux(),
 	}
 
 	server.mux.HandleFunc("GET /healthz", server.handleHealth)
 	server.mux.HandleFunc("GET /readyz", server.handleReady)
 	server.mux.HandleFunc("GET /v1/capacity", server.handleCapacity)
+	server.mux.HandleFunc("GET /v1/checkers/toolchains/", server.handleCheckerToolchain)
+	server.mux.HandleFunc("POST /v1/checkers:build", server.handleBuildChecker)
 	server.mux.HandleFunc("POST /v1/jobs", server.handleSubmitJob)
 	server.mux.HandleFunc("GET /v1/jobs/", server.handleGetJob)
 	server.mux.HandleFunc("DELETE /v1/jobs/", server.handleCancelJob)
@@ -85,6 +89,52 @@ func (server *Server) handleCapacity(w http.ResponseWriter, r *http.Request) {
 		"jobs":               stats,
 		"config":             server.cfg,
 	})
+}
+
+func (server *Server) handleCheckerToolchain(w http.ResponseWriter, r *http.Request) {
+	if !server.requireAuthorized(w, r) {
+		return
+	}
+
+	languageKey := strings.TrimPrefix(r.URL.Path, "/v1/checkers/toolchains/")
+	if strings.TrimSpace(languageKey) == "" {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "checker_language_not_found"})
+		return
+	}
+
+	toolchain, err := server.engine.CheckerToolchain(languageKey)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]any{
+			"error":  "checker_language_not_found",
+			"detail": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, toolchain)
+}
+
+func (server *Server) handleBuildChecker(w http.ResponseWriter, r *http.Request) {
+	if !server.requireAuthorized(w, r) {
+		return
+	}
+	if !server.requireReadyForSandbox(w) {
+		return
+	}
+
+	request, ok := server.decodeCheckerBuildRequest(w, r)
+	if !ok {
+		return
+	}
+
+	response, err := server.engine.BuildCheckerArtifact(r.Context(), request)
+	if err != nil {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":  "checker_build_failed",
+			"detail": err.Error(),
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (server *Server) handleSubmitJob(w http.ResponseWriter, r *http.Request) {
@@ -203,6 +253,45 @@ func (server *Server) decodeAndValidateJob(w http.ResponseWriter, r *http.Reques
 	return request, true
 }
 
+func (server *Server) decodeCheckerBuildRequest(w http.ResponseWriter, r *http.Request) (runner.CheckerBuildRequest, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+	defer r.Body.Close()
+
+	var request runner.CheckerBuildRequest
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"error":  "invalid_json",
+			"detail": err.Error(),
+		})
+		return runner.CheckerBuildRequest{}, false
+	}
+
+	if _, ok := runner.LanguageProfiles[request.LanguageKey]; !ok {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":  "invalid_checker_build_request",
+			"detail": []string{`unsupported languageKey`},
+		})
+		return runner.CheckerBuildRequest{}, false
+	}
+	if strings.TrimSpace(request.Source.DownloadURL) == "" && strings.TrimSpace(request.Source.ContentBase64) == "" {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":  "invalid_checker_build_request",
+			"detail": []string{"source.downloadUrl or source.contentBase64 is required"},
+		})
+		return runner.CheckerBuildRequest{}, false
+	}
+	if strings.TrimSpace(request.Source.Sha256) == "" {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{
+			"error":  "invalid_checker_build_request",
+			"detail": []string{"source.sha256 is required"},
+		})
+		return runner.CheckerBuildRequest{}, false
+	}
+	return request, true
+}
+
 func (server *Server) requireReadyForExecution(w http.ResponseWriter) bool {
 	report := host.RunPreflight(server.cfg)
 	if !report.Ready {
@@ -221,6 +310,18 @@ func (server *Server) requireReadyForExecution(w http.ResponseWriter) bool {
 		return false
 	}
 
+	return true
+}
+
+func (server *Server) requireReadyForSandbox(w http.ResponseWriter) bool {
+	report := host.RunPreflight(server.cfg)
+	if !report.Ready {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"error":     "runner_not_ready",
+			"preflight": report,
+		})
+		return false
+	}
 	return true
 }
 

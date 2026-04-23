@@ -26,7 +26,9 @@ type CheckerSpec struct {
 	AbsEps      *float64  `json:"absEps,omitempty"`
 	RelEps      *float64  `json:"relEps,omitempty"`
 	LanguageKey string    `json:"languageKey,omitempty"`
+	CheckerBuildID string  `json:"checkerBuildId,omitempty"`
 	Source      SourceRef `json:"source,omitempty"`
+	Artifact    SourceRef `json:"artifact,omitempty"`
 }
 
 type CaseSpec struct {
@@ -52,6 +54,26 @@ type JobRequest struct {
 	Limits       Limits      `json:"limits"`
 	Checker      CheckerSpec `json:"checker"`
 	Cases        []CaseSpec  `json:"cases"`
+}
+
+type CheckerToolchain struct {
+	LanguageKey          string `json:"languageKey"`
+	ToolchainFingerprint string `json:"toolchainFingerprint"`
+}
+
+type CheckerBuildRequest struct {
+	LanguageKey string    `json:"languageKey"`
+	Source      SourceRef `json:"source"`
+}
+
+type CheckerBuildResponse struct {
+	LanguageKey          string `json:"languageKey"`
+	ToolchainFingerprint string `json:"toolchainFingerprint"`
+	ArtifactSchemaVersion string `json:"artifactSchemaVersion"`
+	ArtifactBase64       string `json:"artifactBase64"`
+	ArtifactSha256       string `json:"artifactSha256"`
+	ArtifactSizeBytes    int64  `json:"artifactSizeBytes"`
+	CompileOutput        string `json:"compileOutput,omitempty"`
 }
 
 type CaseResult struct {
@@ -136,11 +158,11 @@ func (request JobRequest) Validate() []string {
 		if _, ok := LanguageProfiles[request.Checker.LanguageKey]; !ok {
 			errors = append(errors, fmt.Sprintf("unsupported checker.languageKey %q", request.Checker.LanguageKey))
 		}
-		if strings.TrimSpace(request.Checker.Source.DownloadURL) == "" && strings.TrimSpace(request.Checker.Source.ContentBase64) == "" {
-			errors = append(errors, "checker.source.downloadUrl or checker.source.contentBase64 is required")
+		if strings.TrimSpace(request.Checker.Artifact.DownloadURL) == "" && strings.TrimSpace(request.Checker.Artifact.ContentBase64) == "" {
+			errors = append(errors, "checker.artifact.downloadUrl or checker.artifact.contentBase64 is required")
 		}
-		if strings.TrimSpace(request.Checker.Source.Sha256) == "" {
-			errors = append(errors, "checker.source.sha256 is required")
+		if strings.TrimSpace(request.Checker.Artifact.Sha256) == "" {
+			errors = append(errors, "checker.artifact.sha256 is required")
 		}
 	default:
 		errors = append(errors, "checker.type must be default, numeric, or custom")

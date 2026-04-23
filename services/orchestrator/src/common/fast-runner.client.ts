@@ -49,7 +49,8 @@ export type FastRunnerJobRequest = {
         type: 'custom';
         policy: 'loj-special-v1';
         languageKey: string;
-        source: FastRunnerSourceRef;
+        checkerBuildId?: string;
+        artifact: FastRunnerSourceRef;
       };
   cases: FastRunnerCase[];
 };
@@ -80,6 +81,12 @@ export type FastRunnerJobResponse = {
 export type FastRunnerJobSnapshot = {
   jobId: string;
   status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'CANCELED';
+  phase?:
+    | 'QUEUED'
+    | 'COMPILING_SUBMISSION'
+    | 'PREPARING_CHECKER'
+    | 'RUNNING_CASES'
+    | 'COMPLETED';
   response?: FastRunnerJobResponse;
   error?: string;
   cases: Array<{
@@ -87,6 +94,26 @@ export type FastRunnerJobSnapshot = {
     status: 'PENDING' | 'RUNNING' | 'COMPLETED';
     result?: FastRunnerCaseResult;
   }>;
+};
+
+export type FastRunnerCheckerToolchain = {
+  languageKey: string;
+  toolchainFingerprint: string;
+};
+
+export type FastRunnerCheckerBuildRequest = {
+  languageKey: string;
+  source: FastRunnerSourceRef;
+};
+
+export type FastRunnerCheckerBuildResponse = {
+  languageKey: string;
+  toolchainFingerprint: string;
+  artifactSchemaVersion: string;
+  artifactBase64: string;
+  artifactSha256: string;
+  artifactSizeBytes: number;
+  compileOutput?: string;
 };
 
 type FastRunnerCapacity = {
@@ -166,6 +193,32 @@ export class FastRunnerClient {
         method: 'POST',
         body: JSON.stringify(request),
       },
+    );
+  }
+
+  async getCheckerToolchain(
+    languageKey: string,
+  ): Promise<FastRunnerCheckerToolchain> {
+    const runnerUrl = await this.selectRunnerUrl();
+    return this.requestJsonFrom<FastRunnerCheckerToolchain>(
+      runnerUrl,
+      `/v1/checkers/toolchains/${encodeURIComponent(languageKey)}`,
+      { method: 'GET' },
+    );
+  }
+
+  async buildCheckerArtifact(
+    request: FastRunnerCheckerBuildRequest,
+  ): Promise<FastRunnerCheckerBuildResponse> {
+    const runnerUrl = await this.selectRunnerUrl();
+    return this.requestJsonFrom<FastRunnerCheckerBuildResponse>(
+      runnerUrl,
+      '/v1/checkers:build',
+      {
+        method: 'POST',
+        body: JSON.stringify(request),
+      },
+      Math.max(orchestratorConfig.fastRunner.requestTimeoutMs, 60000),
     );
   }
 

@@ -24,6 +24,7 @@ type EventType string
 
 const (
 	EventCompileStarted EventType = "compile_started"
+	EventCheckerPrepareStarted EventType = "checker_prepare_started"
 	EventCaseStarted    EventType = "case_started"
 	EventCaseFinished   EventType = "case_finished"
 )
@@ -150,59 +151,24 @@ func (engine *Engine) ExecuteWithSandbox(ctx context.Context, request JobRequest
 	checkerProfile := LanguageProfile{}
 	if request.Checker.Type == "custom" {
 		checkerProfile = LanguageProfiles[request.Checker.LanguageKey]
-		checkerBuildDir = filepath.Join(buildDir, "checker")
-		if err := recreateDir(checkerBuildDir, sandbox.UID, sandbox.GID); err != nil {
-			return systemError(engine.version, err), nil
+		emit(onEvent, Event{Type: EventCheckerPrepareStarted})
+		if strings.TrimSpace(request.Checker.Artifact.Sha256) == "" {
+			return systemError(engine.version, fmt.Errorf("special checker artifact is missing")), nil
 		}
-
-		checkerSourcePath := filepath.Join(checkerBuildDir, checkerProfile.SourceFilename)
-		checkerSourceRef := assetRef{
-			Key:           request.Checker.Source.StorageKey,
-			DownloadURL:   request.Checker.Source.DownloadURL,
-			ContentBase64: request.Checker.Source.ContentBase64,
-			Sha256:        request.Checker.Source.Sha256,
-		}
-		if err := engine.assets.fetchSource(ctx, checkerSourceRef, checkerSourcePath); err != nil {
-			return systemError(engine.version, fmt.Errorf("fetch checker source: %w", err)), nil
-		}
-		_ = os.Chown(checkerSourcePath, int(sandbox.UID), int(sandbox.GID))
-
-		checkerCompileResult, err := engine.exec.Run(ctx, ExecSpec{
-			Name:           jobID + "-checker-compile",
-			Dir:            checkerBuildDir,
-			Command:        checkerProfile.CompileCommand,
-			UID:            sandbox.UID,
-			GID:            sandbox.GID,
-			WallTimeLimit:  time.Duration(checkerProfile.CompileTimeoutS) * time.Second,
-			CPUTimeLimitMs: int64(checkerProfile.CompileTimeoutS * 1000),
-			MemoryLimitKb:  checkerProfile.CompileMemoryLimitKb,
-			OutputLimitKb:  checkerProfile.CompileOutputLimitKb,
-			ProcessLimit:   checkerProfile.CompileProcessLimit,
-			SeccompEnabled: true,
-			SeccompPolicy:  "compile",
-		})
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return systemError(engine.version, err), err
+		var prepareErr error
+		checkerBuildDir, prepareErr = engine.prepareCheckerArtifact(
+			ctx,
+			sandbox,
+			jobID,
+			request.Checker,
+			checkerProfile,
+			buildDir,
+		)
+		if prepareErr != nil {
+			if errors.Is(prepareErr, context.Canceled) {
+				return systemError(engine.version, prepareErr), prepareErr
 			}
-			return systemError(engine.version, fmt.Errorf("checker compile execution: %w", err)), nil
-		}
-		if checkerCompileResult.CPUTimeExceeded || checkerCompileResult.WallTimeExceeded {
-			return systemError(engine.version, fmt.Errorf("checker compilation timed out")), nil
-		}
-		if checkerCompileResult.MemoryExceeded {
-			return systemError(engine.version, fmt.Errorf("checker compilation exceeded memory limit")), nil
-		}
-		if checkerCompileResult.OutputExceeded {
-			return systemError(engine.version, fmt.Errorf("checker compilation output exceeded limit")), nil
-		}
-		if checkerCompileResult.ExitCode == nil || *checkerCompileResult.ExitCode != 0 {
-			return systemError(engine.version, fmt.Errorf("checker compilation failed: %s", truncateString(checkerCompileResult.Stderr, 4096))), nil
-		}
-
-		requiredCheckerArtifactPath := filepath.Join(checkerBuildDir, checkerProfile.ExecutableFilename)
-		if _, err := os.Stat(requiredCheckerArtifactPath); err != nil {
-			return systemError(engine.version, fmt.Errorf("compiled checker executable missing: %w", err)), nil
+			return systemError(engine.version, fmt.Errorf("prepare checker artifact: %w", prepareErr)), nil
 		}
 	}
 

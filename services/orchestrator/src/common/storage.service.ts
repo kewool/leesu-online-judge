@@ -64,6 +64,36 @@ export class StorageService {
     );
   }
 
+  async putProblemText(
+    key: string,
+    body: string,
+    contentType = 'text/plain; charset=utf-8',
+  ): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: orchestratorConfig.s3.problemsBucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
+  }
+
+  async putProblemBuffer(
+    key: string,
+    body: Buffer,
+    contentType = 'application/octet-stream',
+  ): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: orchestratorConfig.s3.problemsBucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
+  }
+
   async getSubmissionText(key: string): Promise<string> {
     const response = await this.client.send(
       new GetObjectCommand({

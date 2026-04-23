@@ -21,12 +21,14 @@ import {
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  CheckerBuildStatus,
   JudgeStrategy,
   ProblemJudgeType,
   ProblemJudgeDataStatus,
+  ProblemJudgeRevisionStatus,
   ProblemTrack,
   ProblemVerificationStatus,
   ProblemVisibility,
@@ -315,6 +317,9 @@ type ProblemCustomCheckerInput = {
   policy: 'loj-special-v1';
   languageKey: string;
   sourceCode: string;
+  checkerBuildId?: string;
+  artifactKey?: string;
+  artifactSha256?: string;
 };
 
 type ProblemCheckerInput =
@@ -1452,6 +1457,11 @@ export class ProblemsService {
           .deleteProblemObject(problem.testcaseBundleKey)
           .catch(() => undefined),
         this.storage
+          .deleteProblemObjectsByPrefix(
+            `problems/${problem.number}/judge-revisions/`,
+          )
+          .catch(() => undefined),
+        this.storage
           .deleteProblemObjectsByPrefix(`${storage.assetPrefix}/`)
           .catch(() => undefined),
       ]);
@@ -1469,15 +1479,18 @@ export class ProblemsService {
     actor: AuthenticatedUser | undefined,
   ) {
     const problem = await this.getManageableProblem(problemNumber, actor);
+    const latestRevision = await this.getLatestProblemJudgeRevision(problem.id);
     let caseCount = 0;
     let subtaskCount = 0;
     let totalScore = 0;
     let checker: ProblemCheckerInput = defaultProblemChecker();
 
     try {
-      const manifest = await this.storage.getProblemJson<StoredProblemManifest>(
-        problem.bundleManifestKey,
-      );
+      const manifest =
+        latestRevision?.manifestSnapshot ??
+        (await this.storage.getProblemJson<StoredProblemManifest>(
+          problem.bundleManifestKey,
+        ));
       caseCount = manifest.cases.length;
       const subtasks = normalizeStoredManifestSubtasks(manifest);
       subtaskCount = subtasks.length;
@@ -1494,13 +1507,21 @@ export class ProblemsService {
 
     return {
       judgeData: {
-        status: problem.judgeDataStatus,
+        status:
+          latestRevision?.status !== undefined
+            ? judgeDataStatusFromRevisionStatus(latestRevision.status)
+            : problem.judgeDataStatus,
         strategy: problem.judgeStrategy,
         duelEligible: problem.duelEligible,
         caseCount,
         subtaskCount,
         totalScore,
         checker,
+        revisionId: latestRevision?.id ?? null,
+        revisionNumber: latestRevision?.revisionNumber ?? null,
+        activeRevisionNumber: problem.activeJudgeRevision?.revisionNumber ?? null,
+        buildError: latestRevision?.buildError ?? null,
+        checkerBuildId: latestRevision?.checkerBuildId ?? null,
       },
     };
   }
@@ -1510,14 +1531,17 @@ export class ProblemsService {
     actor: AuthenticatedUser | undefined,
   ) {
     const problem = await this.getManageableProblem(problemNumber, actor);
+    const latestRevision = await this.getLatestProblemJudgeRevision(problem.id);
 
     let cases: Array<{ input: string; output: string }> = [];
     let subtasks: UpsertProblemJudgeSubtaskInput[] = [];
     let checker: ProblemCheckerInput = defaultProblemChecker();
     try {
-      const manifest = await this.storage.getProblemJson<StoredProblemManifest>(
-        problem.bundleManifestKey,
-      );
+      const manifest =
+        latestRevision?.manifestSnapshot ??
+        (await this.storage.getProblemJson<StoredProblemManifest>(
+          problem.bundleManifestKey,
+        ));
       cases = await Promise.all(
         manifest.cases.map(async (testcase) => ({
           input: await this.storage.getProblemText(testcase.inputKey),
@@ -1557,8 +1581,14 @@ export class ProblemsService {
     }
 
     const parsed = parseJudgeDataUploadFile(file, problem.judgeStrategy);
-    const normalizedCases = normalizeJudgeCases(
+    const latestRevision = await this.getLatestProblemJudgeRevision(problem.id);
+    const revisionNumber = (latestRevision?.revisionNumber ?? 0) + 1;
+    const revisionStorage = resolveProblemJudgeRevisionStorage(
       problem.number,
+      revisionNumber,
+    );
+    const normalizedCases = normalizeJudgeCases(
+      revisionStorage.casePrefix,
       parsed.cases,
       parsed.subtasks,
       problem.timeLimitMs,
@@ -1575,12 +1605,12 @@ export class ProblemsService {
 
     await Promise.all([
       this.storage.putProblemText(
-        problem.bundleManifestKey,
+        revisionStorage.bundleManifestKey,
         JSON.stringify(manifest, null, 2),
         'application/json; charset=utf-8',
       ),
       this.storage.putProblemBuffer(
-        problem.testcaseBundleKey,
+        revisionStorage.testcaseBundleKey,
         bundle,
         'application/zip',
       ),
@@ -1590,19 +1620,47 @@ export class ProblemsService {
       ]),
     ]);
 
-    const updated = await this.prisma.problem.update({
+    const createdRevision = await this.prisma.$transaction(async (tx) => {
+      const revision = await tx.problemJudgeRevision.create({
+        data: {
+          problemId: problem.id,
+          revisionNumber,
+          status: ProblemJudgeRevisionStatus.BUILDING,
+          strategy: problem.judgeStrategy,
+          manifestSnapshot: manifest as Prisma.JsonObject,
+          manifestHash: hashProblemManifest(manifest),
+          checkerSpecHash: hashProblemChecker(parsed.checker),
+          storageManifestKey: revisionStorage.bundleManifestKey,
+          storageBundleKey: revisionStorage.testcaseBundleKey,
+          assetPrefix: revisionStorage.assetPrefix,
+          buildStartedAt: new Date(),
+        },
+      });
+
+      await tx.problem.update({
+        where: { id: problem.id },
+        data: {
+          judgeDataStatus:
+            problem.activeJudgeRevisionId || problem.judgeDataStatus === ProblemJudgeDataStatus.READY
+              ? undefined
+              : ProblemJudgeDataStatus.BUILDING,
+          verificationStatus: ProblemVerificationStatus.PENDING,
+          verificationRequiredAt: new Date(),
+          verifiedAt: null,
+          verifiedSubmissionId: null,
+          visibility:
+            problem.visibility === ProblemVisibility.PUBLIC
+              ? ProblemVisibility.DRAFT
+              : undefined,
+        },
+      });
+
+      return revision;
+    });
+
+    const prepared = await this.prepareJudgeRevision(createdRevision.id);
+    const updated = await this.prisma.problem.findUniqueOrThrow({
       where: { id: problem.id },
-      data: {
-        judgeDataStatus: ProblemJudgeDataStatus.READY,
-        verificationStatus: ProblemVerificationStatus.PENDING,
-        verificationRequiredAt: new Date(),
-        verifiedAt: null,
-        verifiedSubmissionId: null,
-        visibility:
-          problem.visibility === ProblemVisibility.PUBLIC
-            ? ProblemVisibility.DRAFT
-            : undefined,
-      },
       include: {
         createdBy: {
           select: {
@@ -1611,18 +1669,21 @@ export class ProblemsService {
             displayName: true,
           },
         },
+        activeJudgeRevision: {
+          select: {
+            revisionNumber: true,
+          },
+        },
         tags: {
           include: { tag: true },
         },
       },
     });
 
-    await this.syncProblemToJudgeBackend(updated.number);
-
     return {
       problem: serializeProblem(updated, actor),
       judgeData: {
-        status: ProblemJudgeDataStatus.READY,
+        status: judgeDataStatusFromRevisionStatus(prepared.revisionStatus),
         strategy: problem.judgeStrategy,
         duelEligible: updated.duelEligible,
         caseCount: normalizedCases.length,
@@ -1632,6 +1693,11 @@ export class ProblemsService {
           0,
         ),
         removedEmptyCaseCount: parsed.removedEmptyCaseCount,
+        revisionId: prepared.revisionId,
+        revisionNumber: prepared.revisionNumber,
+        activeRevisionNumber: updated.activeJudgeRevision?.revisionNumber ?? null,
+        buildError: prepared.buildError,
+        checkerBuildId: prepared.checkerBuildId,
       },
     };
   }
@@ -2579,6 +2645,12 @@ export class ProblemsService {
         bundleManifestKey: true,
         testcaseBundleKey: true,
         assetPrefix: true,
+        activeJudgeRevisionId: true,
+        activeJudgeRevision: {
+          select: {
+            revisionNumber: true,
+          },
+        },
       },
     });
 
@@ -2598,6 +2670,31 @@ export class ProblemsService {
     }
 
     return problem;
+  }
+
+  private async getLatestProblemJudgeRevision(problemId: string) {
+    const revision = await this.prisma.problemJudgeRevision.findFirst({
+      where: { problemId },
+      orderBy: { revisionNumber: 'desc' },
+      select: {
+        id: true,
+        revisionNumber: true,
+        status: true,
+        buildError: true,
+        checkerBuildId: true,
+        manifestSnapshot: true,
+        storageManifestKey: true,
+      },
+    });
+
+    if (!revision) {
+      return null;
+    }
+
+    return {
+      ...revision,
+      manifestSnapshot: revision.manifestSnapshot as StoredProblemManifest,
+    } satisfies ProblemJudgeRevisionSummary;
   }
 
   private async migrateDraftAssetsForCreate(
@@ -2747,6 +2844,44 @@ export class ProblemsService {
         error instanceof Error ? error.stack : undefined,
       );
       throw new BadGatewayException('Failed to sync problem to judge backend.');
+    }
+  }
+
+  private async prepareJudgeRevision(revisionId: string) {
+    const prepareUrl = `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/problem-judge-revisions/${revisionId}/prepare`;
+
+    try {
+      const response = await fetch(prepareUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-internal-token': apiConfig.internalServiceToken,
+        },
+      });
+
+      if (!response.ok) {
+        const responseBody = await response.text();
+        this.logger.error(
+          `Judge revision prepare failed with ${response.status} for revision ${revisionId}. url=${prepareUrl} body=${truncateForLog(responseBody)}`,
+        );
+        throw new BadGatewayException(
+          'Failed to prepare judge revision on judge backend.',
+        );
+      }
+
+      return (await response.json()) as PreparedJudgeRevisionResponse;
+    } catch (error) {
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
+
+      this.logger.error(
+        `Judge revision prepare request threw for revision ${revisionId}. url=${prepareUrl} error=${error instanceof Error ? error.message : String(error)}`,
+        error instanceof Error ? error.stack : undefined,
+      );
+      throw new BadGatewayException(
+        'Failed to prepare judge revision on judge backend.',
+      );
     }
   }
 
@@ -3801,6 +3936,20 @@ function resolveProblemStorage(problemNumber: number) {
   };
 }
 
+function resolveProblemJudgeRevisionStorage(
+  problemNumber: number,
+  revisionNumber: number,
+) {
+  const baseKey = `problems/${problemNumber}/judge-revisions/${revisionNumber}`;
+
+  return {
+    bundleManifestKey: `${baseKey}/manifest.json`,
+    testcaseBundleKey: `${baseKey}/bundle.zip`,
+    casePrefix: `${baseKey}/cases`,
+    assetPrefix: `assets/${baseKey}`,
+  };
+}
+
 function resolveStoredProblemAssetPrefix(problem: {
   number: number;
   assetPrefix?: string | null;
@@ -3808,6 +3957,42 @@ function resolveStoredProblemAssetPrefix(problem: {
   return (
     problem.assetPrefix ?? resolveProblemStorage(problem.number).assetPrefix
   );
+}
+
+function hashProblemManifest(manifest: StoredProblemManifest) {
+  return createHash('sha256')
+    .update(JSON.stringify(manifest), 'utf8')
+    .digest('hex');
+}
+
+function hashProblemChecker(checker: ProblemCheckerInput) {
+  if (checker.type !== 'custom') {
+    return null;
+  }
+
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        policy: checker.policy,
+        languageKey: checker.languageKey,
+        sourceCode: checker.sourceCode,
+      }),
+      'utf8',
+    )
+    .digest('hex');
+}
+
+function judgeDataStatusFromRevisionStatus(
+  status: ProblemJudgeRevisionStatus,
+): ProblemJudgeDataStatus {
+  switch (status) {
+    case ProblemJudgeRevisionStatus.READY:
+      return ProblemJudgeDataStatus.READY;
+    case ProblemJudgeRevisionStatus.FAILED:
+      return ProblemJudgeDataStatus.FAILED;
+    default:
+      return ProblemJudgeDataStatus.BUILDING;
+  }
 }
 
 function resolveProblemAssetStorage(problem: {
@@ -4067,6 +4252,26 @@ type StoredProblemManifest = {
     score: number;
     caseIndexes: number[];
   }>;
+};
+
+type ProblemJudgeRevisionSummary = {
+  id: string;
+  revisionNumber: number;
+  status: ProblemJudgeRevisionStatus;
+  buildError: string | null;
+  checkerBuildId: string | null;
+  manifestSnapshot: StoredProblemManifest;
+  storageManifestKey: string;
+};
+
+type PreparedJudgeRevisionResponse = {
+  revisionId: string;
+  revisionNumber: number;
+  revisionStatus: ProblemJudgeRevisionStatus;
+  activated: boolean;
+  checkerBuildId: string | null;
+  checkerBuildStatus: CheckerBuildStatus | null;
+  buildError: string | null;
 };
 
 type StoredJudgeCase = JudgeEditorCase & {
@@ -4467,7 +4672,7 @@ function normalizePositiveInteger(value: unknown, label: string) {
 }
 
 function normalizeJudgeCases(
-  problemNumber: number,
+  casePrefix: string,
   cases: ParsedProblemJudgeCaseInput[],
   subtasks: UpsertProblemJudgeSubtaskInput[],
   defaultTimeLimitMs: number,
@@ -4495,8 +4700,8 @@ function normalizeJudgeCases(
     score: representativeScores.get(index + 1) ?? 0,
     timeLimitMs: defaultTimeLimitMs,
     memoryLimitKb: defaultMemoryLimitKb,
-    inputKey: `problems/${problemNumber}/cases/${index + 1}.in`,
-    outputKey: `problems/${problemNumber}/cases/${index + 1}.out`,
+    inputKey: `${casePrefix}/${index + 1}.in`,
+    outputKey: `${casePrefix}/${index + 1}.out`,
   }));
 }
 

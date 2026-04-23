@@ -32,6 +32,11 @@ export class JudgeController {
     );
   }
 
+  @Post('problem-judge-revisions/:revisionId/prepare')
+  async prepareJudgeRevision(@Param('revisionId') revisionId: string) {
+    return this.judgeService.prepareJudgeRevision(revisionId.trim());
+  }
+
   @Get('submissions/:submissionId/progress')
   async progress(@Param('submissionId') submissionId: string) {
     return this.judgeService.getSubmissionProgress(submissionId);

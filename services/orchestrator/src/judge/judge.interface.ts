@@ -30,9 +30,14 @@ export type ProblemManifestNumericChecker = {
 
 export type ProblemManifestExecutableChecker = {
   type?: 'custom';
+  policy?: 'loj-special-v1';
   languageKey: string;
   sourceCode?: string;
   sourceKey?: string;
+  checkerBuildId?: string;
+  checkerSpecHash?: string;
+  artifactKey?: string;
+  artifactSha256?: string;
 };
 
 export type ProblemManifestChecker =

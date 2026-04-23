@@ -20,7 +20,21 @@ enum ProblemVisibility {
 
 enum ProblemJudgeDataStatus {
   EMPTY
+  BUILDING
   READY
+  FAILED
+}
+
+enum ProblemJudgeRevisionStatus {
+  BUILDING
+  READY
+  FAILED
+}
+
+enum CheckerBuildStatus {
+  BUILDING
+  READY
+  FAILED
 }
 
 enum ProblemVerificationStatus {
@@ -315,6 +329,7 @@ model Problem {
   bundleManifestKey      String
   testcaseBundleKey      String
   assetPrefix            String?
+  activeJudgeRevisionId  String?                      @unique
   domjudgeProblemId      String?
   domjudgeSyncHash       String?
   domjudgeSyncedAt       DateTime?
@@ -326,6 +341,7 @@ model Problem {
   updatedAt              DateTime                     @updatedAt
   deletedAt              DateTime?
   createdBy              User                         @relation(fields: [createdById], references: [id])
+  activeJudgeRevision    ProblemJudgeRevision?        @relation("ProblemActiveJudgeRevision", fields: [activeJudgeRevisionId], references: [id], onDelete: SetNull)
   tags                   ProblemTagOnProblem[]
   difficultyVotes        ProblemDifficultyVote[]
   bookmarks              ProblemBookmark[]
@@ -337,10 +353,63 @@ model Problem {
   duelMatches            DuelMatch[]
   similarityReviews      SubmissionSimilarityReview[]
   automationReviews      SubmissionAutomationReview[]
+  judgeRevisions         ProblemJudgeRevision[]       @relation("ProblemJudgeRevisions")
 
+  @@unique([track, trackNumber])
   @@index([deletedAt])
   @@index([track, deletedAt])
-  @@unique([track, trackNumber])
+  @@index([activeJudgeRevisionId])
+}
+
+model ProblemJudgeRevision {
+  id                 String                     @id @default(cuid())
+  problemId          String
+  revisionNumber     Int
+  status             ProblemJudgeRevisionStatus @default(BUILDING)
+  strategy           JudgeStrategy
+  manifestSnapshot   Json
+  manifestHash       String                     @db.VarChar(64)
+  checkerSpecHash    String?                    @db.VarChar(64)
+  checkerBuildId     String?
+  storageManifestKey String
+  storageBundleKey   String
+  assetPrefix        String?
+  buildError         String?                    @db.Text
+  createdAt          DateTime                   @default(now())
+  buildStartedAt     DateTime?
+  buildCompletedAt   DateTime?
+  activatedAt        DateTime?
+  problem            Problem                    @relation("ProblemJudgeRevisions", fields: [problemId], references: [id], onDelete: Cascade)
+  activeForProblem   Problem?                   @relation("ProblemActiveJudgeRevision")
+  checkerBuild       CheckerBuild?              @relation(fields: [checkerBuildId], references: [id], onDelete: SetNull)
+  judgeAttempts      JudgeAttempt[]
+
+  @@unique([problemId, revisionNumber])
+  @@index([problemId, createdAt])
+  @@index([status, createdAt])
+  @@index([checkerBuildId])
+}
+
+model CheckerBuild {
+  id                   String                 @id @default(cuid())
+  checkerSpecHash      String                 @db.VarChar(64)
+  toolchainFingerprint String                 @db.VarChar(64)
+  status               CheckerBuildStatus     @default(BUILDING)
+  languageKey          String                 @db.VarChar(32)
+  sourceHash           String                 @db.VarChar(64)
+  artifactKey          String?
+  artifactSha256       String?                @db.VarChar(64)
+  artifactSizeBytes    Int?
+  compileOutput        String?                @db.Text
+  buildError           String?                @db.Text
+  createdAt            DateTime               @default(now())
+  buildStartedAt       DateTime?
+  completedAt          DateTime?
+  revisions            ProblemJudgeRevision[]
+  judgeAttempts        JudgeAttempt[]
+
+  @@unique([checkerSpecHash, toolchainFingerprint])
+  @@index([status, createdAt])
 }
 
 model DuelQueueEntry {
@@ -720,38 +789,42 @@ model SubmissionSubtaskResult {
 }
 
 model JudgeAttempt {
-  id                   String                   @id @default(cuid())
+  id                   String                      @id @default(cuid())
   submissionId         String
   attemptNumber        Int
   kind                 JudgeAttemptKind
-  status               JudgeAttemptStatus       @default(RUNNING)
+  status               JudgeAttemptStatus          @default(RUNNING)
   verdict              SubmissionVerdict?
   score                Int?
   runtimeMs            Float?
   memoryKb             Int?
-  compilerOutput       String?                  @db.Text
-  stdoutPreview        String?                  @db.Text
-  stderrPreview        String?                  @db.Text
-  judgeBackend         String?                  @db.VarChar(64)
+  compilerOutput       String?                     @db.Text
+  stdoutPreview        String?                     @db.Text
+  stderrPreview        String?                     @db.Text
+  judgeBackend         String?                     @db.VarChar(64)
   judgeBatchId         String?
   rejudgeTaskId        String?
   triggeredById        String?
-  reason               String?                  @db.Text
+  judgeRevisionId      String?
+  checkerBuildId       String?
+  reason               String?                     @db.Text
   problemNumber        Int?
-  languageKey          String                   @db.VarChar(32)
-  sourceHash           String?                  @db.VarChar(64)
-  judgeFingerprint     String?                  @db.VarChar(64)
+  languageKey          String                      @db.VarChar(32)
+  sourceHash           String?                     @db.VarChar(64)
+  judgeFingerprint     String?                     @db.VarChar(64)
   manifestSnapshot     Json?
-  errorMessage         String?                  @db.Text
-  startedAt            DateTime                 @default(now())
+  errorMessage         String?                     @db.Text
+  startedAt            DateTime                    @default(now())
   finishedAt           DateTime?
   appliedAt            DateTime?
-  createdAt            DateTime                 @default(now())
-  updatedAt            DateTime                 @updatedAt
-  submission           Submission               @relation("SubmissionJudgeAttempts", fields: [submissionId], references: [id], onDelete: Cascade)
-  currentForSubmission Submission?              @relation("SubmissionCurrentJudgeAttempt")
-  rejudgeTask          RejudgeTask?             @relation(fields: [rejudgeTaskId], references: [id], onDelete: SetNull)
-  triggeredBy          User?                    @relation("JudgeAttemptsTriggered", fields: [triggeredById], references: [id], onDelete: SetNull)
+  createdAt            DateTime                    @default(now())
+  updatedAt            DateTime                    @updatedAt
+  submission           Submission                  @relation("SubmissionJudgeAttempts", fields: [submissionId], references: [id], onDelete: Cascade)
+  currentForSubmission Submission?                 @relation("SubmissionCurrentJudgeAttempt")
+  rejudgeTask          RejudgeTask?                @relation(fields: [rejudgeTaskId], references: [id], onDelete: SetNull)
+  triggeredBy          User?                       @relation("JudgeAttemptsTriggered", fields: [triggeredById], references: [id], onDelete: SetNull)
+  judgeRevision        ProblemJudgeRevision?       @relation(fields: [judgeRevisionId], references: [id], onDelete: SetNull)
+  checkerBuild         CheckerBuild?               @relation(fields: [checkerBuildId], references: [id], onDelete: SetNull)
   cases                JudgeAttemptCaseResult[]
   subtasks             JudgeAttemptSubtaskResult[]
 
@@ -760,6 +833,8 @@ model JudgeAttempt {
   @@index([rejudgeTaskId, createdAt])
   @@index([status, createdAt])
   @@index([judgeBatchId])
+  @@index([judgeRevisionId])
+  @@index([checkerBuildId])
 }
 
 model JudgeAttemptCaseResult {

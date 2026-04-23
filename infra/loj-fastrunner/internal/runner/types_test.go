@@ -73,7 +73,7 @@ func TestJobRequestAcceptsCustomChecker(t *testing.T) {
 		Type:        "custom",
 		Policy:      SpecialCheckerPolicy,
 		LanguageKey: "cpp17",
-		Source: SourceRef{
+		Artifact: SourceRef{
 			ContentBase64: "aW50IG1haW4oKXtyZXR1cm4gNDI7fQ==",
 			Sha256:        strings.Repeat("3", 64),
 		},
@@ -90,7 +90,7 @@ func TestJobRequestRejectsCustomCheckerForStandardStrategy(t *testing.T) {
 		Type:        "custom",
 		Policy:      SpecialCheckerPolicy,
 		LanguageKey: "cpp17",
-		Source: SourceRef{
+		Artifact: SourceRef{
 			ContentBase64: "aW50IG1haW4oKXtyZXR1cm4gNDI7fQ==",
 			Sha256:        strings.Repeat("3", 64),
 		},

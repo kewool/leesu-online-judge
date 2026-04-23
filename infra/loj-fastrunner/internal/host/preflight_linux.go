@@ -8,9 +8,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -18,6 +21,13 @@ import (
 )
 
 const tmpfsMagic = 0x01021994
+
+var secureExecSmokeCache struct {
+	mu      sync.Mutex
+	ready   bool
+	ok      bool
+	message string
+}
 
 func runPreflightPlatform(cfg config.Config, report PreflightReport) PreflightReport {
 	ensureDirectory(&report, "work_dir", cfg.WorkDir)
@@ -28,6 +38,7 @@ func runPreflightPlatform(cfg config.Config, report PreflightReport) PreflightRe
 		checkExecutable(&report, "secure_exec_binary", "/usr/local/bin/loj-secure-exec")
 		checkCgroupV2(&report, cfg)
 		checkCgroupRoot(&report, cfg)
+		checkSecureExecSpawn(&report, cfg)
 	}
 	checkTmpfsWorkdir(&report, cfg)
 	checkDiskSpace(&report, "cache_dir_disk", cfg.CacheDir, cfg.MinFreeDiskMB)
@@ -75,6 +86,96 @@ func checkExecutable(report *PreflightReport, name string, path string) {
 		return
 	}
 	report.add(name, CheckOK, path)
+}
+
+func checkSecureExecSpawn(report *PreflightReport, cfg config.Config) {
+	secureExecSmokeCache.mu.Lock()
+	if secureExecSmokeCache.ready {
+		ok := secureExecSmokeCache.ok
+		message := secureExecSmokeCache.message
+		secureExecSmokeCache.mu.Unlock()
+		if ok {
+			report.add("secure_exec_spawn", CheckOK, message)
+		} else {
+			report.add("secure_exec_spawn", CheckFailed, message)
+		}
+		return
+	}
+	secureExecSmokeCache.mu.Unlock()
+
+	ok, message := runSecureExecSpawnSmoke(cfg)
+
+	secureExecSmokeCache.mu.Lock()
+	secureExecSmokeCache.ready = true
+	secureExecSmokeCache.ok = ok
+	secureExecSmokeCache.message = message
+	secureExecSmokeCache.mu.Unlock()
+
+	if ok {
+		report.add("secure_exec_spawn", CheckOK, message)
+	} else {
+		report.add("secure_exec_spawn", CheckFailed, message)
+	}
+}
+
+func runSecureExecSpawnSmoke(cfg config.Config) (bool, string) {
+	workDir, err := os.MkdirTemp(cfg.WorkDir, ".secure-exec-smoke-")
+	if err != nil {
+		return false, fmt.Sprintf("create work dir: %v", err)
+	}
+	defer os.RemoveAll(workDir)
+	if err := os.MkdirAll(filepath.Join(workDir, ".tmp"), 0o700); err != nil {
+		return false, fmt.Sprintf("create tmp dir: %v", err)
+	}
+
+	cgroupDir := filepath.Join(cfg.CgroupRoot, fmt.Sprintf(".secure-exec-smoke-%d", time.Now().UnixNano()))
+	if err := os.MkdirAll(cgroupDir, 0o755); err != nil {
+		return false, fmt.Sprintf("create cgroup: %v", err)
+	}
+	defer os.Remove(cgroupDir)
+	fd, err := os.Open(cgroupDir)
+	if err != nil {
+		return false, fmt.Sprintf("open cgroup: %v", err)
+	}
+	defer fd.Close()
+
+	cmd := exec.Command(
+		"/usr/local/bin/loj-secure-exec",
+		"--uid="+strconv.FormatUint(uint64(cfg.RunUID), 10),
+		"--gid="+strconv.FormatUint(uint64(cfg.RunGID), 10),
+		"--work-dir="+workDir,
+		"--seccomp-policy=none",
+		"--rlimit-fsize=1048576",
+		"--rlimit-nofile=1024",
+		"--rlimit-cpu=1",
+		"--",
+		"/bin/true",
+	)
+	cmd.Dir = workDir
+	cmd.Env = []string{
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME=" + workDir,
+		"TMPDIR=" + filepath.Join(workDir, ".tmp"),
+		"LANG=C.UTF-8",
+		"LC_ALL=C.UTF-8",
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		Setpgid:     true,
+		Pdeathsig:   syscall.SIGKILL,
+		Cloneflags:  syscall.CLONE_NEWNET | syscall.CLONE_NEWNS | syscall.CLONE_NEWIPC | syscall.CLONE_NEWUTS | syscall.CLONE_NEWPID,
+		UseCgroupFD: true,
+		CgroupFD:    int(fd.Fd()),
+	}
+
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if message != "" {
+			return false, fmt.Sprintf("%v (%s)", err, message)
+		}
+		return false, err.Error()
+	}
+	return true, "secure-exec spawn smoke passed"
 }
 
 func ensureDirectory(report *PreflightReport, name string, path string) {
