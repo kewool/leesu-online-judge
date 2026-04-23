@@ -1007,7 +1007,7 @@ export class ProblemsService {
               migratedDraftAssets?.examples ?? dto.examples,
             ),
             hintMd: migratedDraftAssets?.hintMd ?? dto.hintMd,
-            source: dto.source,
+            source: normalizeProblemSourceInput(dto.source),
             timeLimitMs: dto.timeLimitMs,
             memoryLimitKb: dto.memoryLimitKb,
             outputLimitKb: dto.outputLimitKb ?? 1024,
@@ -1274,7 +1274,7 @@ export class ProblemsService {
               ? undefined
               : normalizeExamples(dto.examples)),
           hintMd: renumberedProblemAssets?.hintMd ?? dto.hintMd,
-          source: dto.source,
+          source: normalizeProblemSourceInput(dto.source),
           timeLimitMs: dto.timeLimitMs,
           memoryLimitKb: dto.memoryLimitKb,
           outputLimitKb: dto.outputLimitKb,
@@ -4473,6 +4473,15 @@ function normalizeCheckerSourceCode(value: unknown) {
     throw new BadRequestException('checker.sourceCode must be at most 512KB.');
   }
   return value.replace(/\r\n/g, '\n');
+}
+
+function normalizeProblemSourceInput(value: string | undefined) {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  const normalized = value.trim();
+  return normalized ? normalized : null;
 }
 
 function defaultProblemChecker(): ProblemDefaultCheckerInput {

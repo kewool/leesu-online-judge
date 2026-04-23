@@ -18,6 +18,7 @@ if (migratedSchemas.length === 0) {
 
 migrateProblemManifestsIfConfigured()
 migrateDeletedProblemIdentifiersIfConfigured()
+migrateProblemSourcesIfConfigured()
 
 function hasFlag(flag) {
   if (process.argv.includes(flag)) {
@@ -68,6 +69,16 @@ function migrateDeletedProblemIdentifiersIfConfigured() {
   }
 
   run(process.execPath, ['scripts/migrate-deleted-problem-identifiers.mjs'])
+  return true
+}
+
+function migrateProblemSourcesIfConfigured() {
+  if (!process.env.MAIN_DATABASE_URL) {
+    console.log('[problem-sources] Skipping migration because MAIN_DATABASE_URL is not set.')
+    return false
+  }
+
+  run(process.execPath, ['scripts/migrate-problem-sources.mjs'])
   return true
 }
 

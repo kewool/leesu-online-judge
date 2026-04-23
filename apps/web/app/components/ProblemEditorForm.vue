@@ -259,7 +259,7 @@ function handleSubmit() {
         explanation: example.explanation?.trim() || undefined,
       })),
     hintMd: form.hintMd.trim() || undefined,
-    source: form.source.trim() || undefined,
+    source: form.source,
     timeLimitMs: Number(form.timeLimitMs),
     memoryLimitKb: Number(form.memoryLimitKb),
     outputLimitKb: Number(form.outputLimitKb),
