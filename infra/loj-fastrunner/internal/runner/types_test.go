@@ -84,6 +84,23 @@ func TestJobRequestAcceptsCustomChecker(t *testing.T) {
 	}
 }
 
+func TestJobRequestAcceptsTestcaseBundleWithoutPerCaseDownloads(t *testing.T) {
+	request := validJobRequest()
+	request.TestcaseBundle = &BundleRef{
+		StorageKey:  "problems/100/judge-revisions/1/bundle.zip",
+		DownloadURL: "https://example.com/problems/100/bundle.zip",
+		Format:      "zip",
+	}
+	request.Cases[0].InputContentBase64 = ""
+	request.Cases[0].InputSha256 = ""
+	request.Cases[0].OutputContentBase64 = ""
+	request.Cases[0].OutputSha256 = ""
+
+	if errors := request.Validate(); len(errors) != 0 {
+		t.Fatalf("expected testcase bundle request to be valid, got %v", errors)
+	}
+}
+
 func TestJobRequestRejectsCustomCheckerForStandardStrategy(t *testing.T) {
 	request := validJobRequest()
 	request.Checker = CheckerSpec{

@@ -82,6 +82,46 @@ func (store assetStore) ensureCached(ctx context.Context, ref assetRef) (string,
 	return cachePath, nil
 }
 
+func (store assetStore) ensureCachedByKey(ctx context.Context, namespace string, ref assetRef) (string, error) {
+	cacheKey := strings.TrimSpace(ref.Key)
+	if cacheKey == "" {
+		return "", fmt.Errorf("storageKey is required for keyed cache")
+	}
+	keyHashBytes := sha256.Sum256([]byte(namespace + "\x00" + cacheKey))
+	keyHash := hex.EncodeToString(keyHashBytes[:])
+	cachePath := filepath.Join(store.cacheDir, "keyed", safePathComponent(namespace), keyHash[:2], keyHash+".blob")
+	if info, err := os.Stat(cachePath); err == nil && info.Mode().IsRegular() {
+		now := time.Now()
+		_ = os.Chtimes(cachePath, now, now)
+		return cachePath, nil
+	} else if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+
+	if err := os.Remove(cachePath); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+		return "", err
+	}
+
+	tmpFile, err := os.CreateTemp(filepath.Dir(cachePath), ".download-*")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	defer os.Remove(tmpPath)
+
+	if err := store.writeOpaqueAsset(ctx, ref, tmpPath); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmpPath, cachePath); err != nil {
+		return "", err
+	}
+	return cachePath, nil
+}
+
 func (store assetStore) writeAsset(ctx context.Context, ref assetRef, destPath string) error {
 	hash, err := normalizeSha256(ref.Sha256)
 	if err != nil {
@@ -107,6 +147,30 @@ func (store assetStore) writeAsset(ctx context.Context, ref assetRef, destPath s
 	if err := verifyFileSha256(tmpPath, hash); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
+	}
+	if err := os.Rename(tmpPath, destPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func (store assetStore) writeOpaqueAsset(ctx context.Context, ref assetRef, destPath string) error {
+	tmpPath := destPath + ".tmp"
+	out, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+
+	writeErr := store.copyAsset(ctx, ref, out)
+	closeErr := out.Close()
+	if writeErr != nil {
+		_ = os.Remove(tmpPath)
+		return writeErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return closeErr
 	}
 	if err := os.Rename(tmpPath, destPath); err != nil {
 		_ = os.Remove(tmpPath)

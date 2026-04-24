@@ -46,6 +46,7 @@ const MATCH_CANDIDATE_SLICE = 20;
 const FORCED_MATCH_WAIT_SECONDS = 60;
 const UNRATED_DUEL_DIFFICULTY_SNAPSHOT = -1;
 const UNRATED_DUEL_PROBLEM_SCORE = getProblemScoring(0).problemScore ?? 100;
+const CHECKER_ERROR_VERDICT = 'CHECKER_ERROR' as SubmissionVerdict;
 
 @Injectable()
 export class DuelsService {
@@ -732,7 +733,10 @@ export class DuelsService {
         problemId: match.problemId,
         kind: SubmissionKind.NORMAL,
         verdict: {
-          not: SubmissionVerdict.SYSTEM_ERROR,
+          notIn: [
+            SubmissionVerdict.SYSTEM_ERROR,
+            CHECKER_ERROR_VERDICT,
+          ],
         },
         submittedAt: {
           gte: match.startedAt,

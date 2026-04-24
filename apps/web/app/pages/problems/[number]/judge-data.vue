@@ -78,6 +78,10 @@ const duelEligible = computed(() => judgeData.value?.duelEligible ?? problem.val
 const currentCaseCount = computed(() => Number(judgeData.value?.caseCount ?? 0))
 const currentSubtaskCount = computed(() => Number(judgeData.value?.subtaskCount ?? 0))
 const currentTotalScore = computed(() => Number(judgeData.value?.totalScore ?? 0))
+const currentBuildError = computed(() => {
+  const value = judgeData.value?.buildError
+  return typeof value === 'string' ? value.trim() : ''
+})
 
 if (problem.value && !problem.value.canEdit) {
   await navigateTo(problemBasePath.value)
@@ -256,6 +260,10 @@ async function updateDuelEligible(nextValue: boolean) {
 
         <div v-if="errorMessage" class="ui-alert ui-alert-destructive">
           {{ errorMessage }}
+        </div>
+
+        <div v-if="currentBuildError" class="ui-alert ui-alert-destructive">
+          {{ currentBuildError }}
         </div>
 
         <div v-if="isAdmin" class="ui-card">

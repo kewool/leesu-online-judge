@@ -219,6 +219,7 @@ onBeforeUnmount(() => {
         </div>
         <select v-model="statusFilter" class="ui-select w-full sm:w-44">
           <option value="all">{{ text('전체 상태', 'All statuses') }}</option>
+          <option value="CHECKER_ERROR">{{ text("체커 에러", "Checker error") }}</option>
           <option value="ACCEPTED">{{ text('정답', 'Accepted') }}</option>
           <option value="WRONG_ANSWER">{{ text('오답', 'Wrong answer') }}</option>
           <option value="PARTIAL">{{ text('부분 점수', 'Partial score') }}</option>

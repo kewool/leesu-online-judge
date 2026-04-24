@@ -25,7 +25,24 @@ const DEFAULT_FASTRUNNER_MAX_PARALLEL_JOBS = '4'
 const DEFAULT_FASTRUNNER_MAX_QUEUE_SIZE = '64'
 const DEFAULT_FASTRUNNER_CACHE_MAX_MB = '8192'
 const DEFAULT_FASTRUNNER_CPU_AFFINITY = '0,1,2,3'
+const DEFAULT_FASTRUNNER_HOST_CHECK_INTERVAL_MS = 30 * 1000
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
+const FASTRUNNER_HOST_CHECK_GO_IMAGE =
+  process.env.FASTRUNNER_HOST_CHECK_GO_IMAGE ?? 'public.ecr.aws/docker/library/golang:1.25-bookworm'
+const FASTRUNNER_HOST_WORK_DIR = '/run/loj/fastrunner-work'
+const FASTRUNNER_HOST_CGROUP_ROOT = '/sys/fs/cgroup/loj-fastrunner'
+const SSM_TERMINAL_STATUSES = new Set([
+  'Success',
+  'Cancelled',
+  'TimedOut',
+  'Failed',
+  'Delivery Timed Out',
+  'Execution Timed Out',
+  'Undeliverable',
+  'Terminated',
+  'Invalid Platform',
+  'AccessDenied',
+])
 const DEPLOY_ORDER = [
   'orchestrator',
   'api',
@@ -1052,7 +1069,44 @@ function runMigrations(region, cluster, taskDefinition, container, subnets, secu
   ])
 }
 
-function fastrunnerDeploymentConfiguration() {
+function fastrunnerHostCheckIntervalMs() {
+  return parsePositiveInteger(
+    readArg(
+      '--fastrunner-host-check-interval-ms',
+      process.env.FASTRUNNER_HOST_CHECK_INTERVAL_MS ?? String(DEFAULT_FASTRUNNER_HOST_CHECK_INTERVAL_MS),
+    ),
+    '--fastrunner-host-check-interval-ms',
+  )
+}
+
+function shouldValidateFastrunnerHosts() {
+  return !hasFlag('--skip-fastrunner-host-validation')
+}
+
+function createFastrunnerHostValidationState() {
+  return {
+    passedInstanceIds: new Set(),
+    failedInstanceIds: new Set(),
+    drainedContainerInstances: new Set(),
+    terminatedInstanceIds: new Set(),
+    lastCheckedAt: new Map(),
+    nextCheckAt: 0,
+    intervalMs: fastrunnerHostCheckIntervalMs(),
+  }
+}
+
+function fastrunnerDeploymentConfiguration(validatedHealthyHostCount = 2) {
+  if (validatedHealthyHostCount <= 1) {
+    return {
+      deploymentCircuitBreaker: {
+        enable: true,
+        rollback: true,
+      },
+      maximumPercent: 200,
+      minimumHealthyPercent: 0,
+    }
+  }
+
   return {
     deploymentCircuitBreaker: {
       enable: true,
@@ -1063,7 +1117,317 @@ function fastrunnerDeploymentConfiguration() {
   }
 }
 
-function updateService(region, cluster, service, serviceName, taskDefinitionArn) {
+function listContainerInstanceArns(region, cluster, status) {
+  const described = tryAwsJson(region, [
+    'ecs',
+    'list-container-instances',
+    '--cluster',
+    cluster,
+    '--status',
+    status,
+  ])
+  return described?.containerInstanceArns ?? []
+}
+
+function describeContainerInstances(region, cluster, containerInstanceArns) {
+  if (containerInstanceArns.length === 0) {
+    return []
+  }
+
+  const instances = []
+  for (let index = 0; index < containerInstanceArns.length; index += 100) {
+    const chunk = containerInstanceArns.slice(index, index + 100)
+    const described = awsJson(region, [
+      'ecs',
+      'describe-container-instances',
+      '--cluster',
+      cluster,
+      '--container-instances',
+      ...chunk,
+    ])
+    instances.push(...(described.containerInstances ?? []))
+  }
+
+  return instances
+}
+
+function listJudgeContainerInstances(region, cluster) {
+  const arns = [...new Set([
+    ...listContainerInstanceArns(region, cluster, 'ACTIVE'),
+    ...listContainerInstanceArns(region, cluster, 'DRAINING'),
+  ])]
+
+  return describeContainerInstances(region, cluster, arns).map((instance) => ({
+    containerInstanceArn: instance.containerInstanceArn,
+    ec2InstanceId: instance.ec2InstanceId,
+    status: instance.status,
+    agentConnected: Boolean(instance.agentConnected),
+    runningTasksCount: Number(instance.runningTasksCount ?? 0),
+    pendingTasksCount: Number(instance.pendingTasksCount ?? 0),
+  }))
+}
+
+function fastrunnerHostCheckCommands() {
+  return [
+    'set -euo pipefail',
+    `workdir_fs=$(stat -f -c %T ${FASTRUNNER_HOST_WORK_DIR} 2>/dev/null || echo missing)`,
+    'if [ "$workdir_fs" != "tmpfs" ]; then',
+    '  echo "fastrunner_workdir_fs=$workdir_fs"',
+    '  exit 21',
+    'fi',
+    "cat >/tmp/fastrunner-host-check.go <<'EOF'",
+    'package main',
+    'import (',
+    '  "fmt"',
+    '  "os"',
+    '  "os/exec"',
+    '  "syscall"',
+    ')',
+    'func main() {',
+    `  root := "${FASTRUNNER_HOST_CGROUP_ROOT}"`,
+    '  if err := os.MkdirAll(root, 0o755); err != nil {',
+    '    fmt.Fprintln(os.Stderr, "mkdir root:", err)',
+    '    os.Exit(10)',
+    '  }',
+    '  dir, err := os.MkdirTemp(root, ".deploy-smoke-")',
+    '  if err != nil {',
+    '    fmt.Fprintln(os.Stderr, "mkdir temp:", err)',
+    '    os.Exit(11)',
+    '  }',
+    '  defer os.RemoveAll(dir)',
+    '  fd, err := os.Open(dir)',
+    '  if err != nil {',
+    '    fmt.Fprintln(os.Stderr, "open cgroup:", err)',
+    '    os.Exit(12)',
+    '  }',
+    '  defer fd.Close()',
+    '  cmd := exec.Command("/bin/true")',
+    '  cmd.SysProcAttr = &syscall.SysProcAttr{',
+    '    UseCgroupFD: true,',
+    '    CgroupFD:    int(fd.Fd()),',
+    '  }',
+    '  if err := cmd.Run(); err != nil {',
+    '    fmt.Fprintln(os.Stderr, err)',
+    '    os.Exit(13)',
+    '  }',
+    '  fmt.Println("fastrunner_host_canary=ok")',
+    '}',
+    'EOF',
+    `docker run --rm --privileged --env CGO_ENABLED=0 --env GO111MODULE=off --mount type=bind,src=/sys/fs/cgroup,dst=/sys/fs/cgroup --mount type=bind,src=/tmp/fastrunner-host-check.go,dst=/tmp/check.go,ro ${FASTRUNNER_HOST_CHECK_GO_IMAGE} go run /tmp/check.go`,
+    'rm -f /tmp/fastrunner-host-check.go',
+  ]
+}
+
+function sendSsmShellCommand(region, instanceIds, commands, comment, timeoutSeconds = 90) {
+  const input = {
+    DocumentName: 'AWS-RunShellScript',
+    InstanceIds: instanceIds,
+    Comment: comment,
+    TimeoutSeconds: timeoutSeconds,
+    Parameters: {
+      commands,
+    },
+  }
+
+  const response = awsJson(region, ['ssm', 'send-command', '--cli-input-json', JSON.stringify(input)])
+  return response.Command?.CommandId
+}
+
+function waitForSsmCommand(region, commandId, instanceIds, timeoutMs = 2 * 60 * 1000) {
+  const startedAt = Date.now()
+  const remaining = new Set(instanceIds)
+  const results = new Map()
+
+  while (remaining.size > 0 && Date.now() - startedAt < timeoutMs) {
+    const described = awsJson(region, [
+      'ssm',
+      'list-command-invocations',
+      '--command-id',
+      commandId,
+      '--details',
+    ])
+
+    for (const invocation of described.CommandInvocations ?? []) {
+      const instanceId = invocation.InstanceId
+      if (!remaining.has(instanceId)) {
+        continue
+      }
+      const status = invocation.StatusDetails ?? invocation.Status ?? 'Unknown'
+      if (!SSM_TERMINAL_STATUSES.has(status)) {
+        continue
+      }
+
+      const plugins = invocation.CommandPlugins ?? []
+      remaining.delete(instanceId)
+      results.set(instanceId, {
+        instanceId,
+        status,
+        responseCode:
+          plugins.length > 0
+            ? Math.max(...plugins.map((item) => Number(item.ResponseCode ?? 0)))
+            : Number(invocation.ResponseCode ?? -1),
+        stdout:
+          plugins.map((item) => item.StandardOutputContent ?? item.Output ?? '').join('\n') ?? '',
+        stderr: plugins.map((item) => item.StandardErrorContent ?? '').join('\n') ?? '',
+      })
+    }
+
+    if (remaining.size === 0) {
+      break
+    }
+
+    sleep(3000)
+  }
+
+  for (const instanceId of remaining) {
+    results.set(instanceId, {
+      instanceId,
+      status: 'TimedOut',
+      responseCode: -1,
+      stdout: '',
+      stderr: 'Timed out waiting for SSM host validation command.',
+    })
+  }
+
+  return instanceIds.map((instanceId) => results.get(instanceId))
+}
+
+function setContainerInstanceDraining(region, cluster, containerInstanceArn) {
+  awsJson(region, [
+    'ecs',
+    'update-container-instances-state',
+    '--cluster',
+    cluster,
+    '--container-instances',
+    containerInstanceArn,
+    '--status',
+    'DRAINING',
+  ])
+}
+
+function setContainerInstanceActive(region, cluster, containerInstanceArn) {
+  awsJson(region, [
+    'ecs',
+    'update-container-instances-state',
+    '--cluster',
+    cluster,
+    '--container-instances',
+    containerInstanceArn,
+    '--status',
+    'ACTIVE',
+  ])
+}
+
+function terminateInstance(region, instanceId) {
+  awsJson(region, ['ec2', 'terminate-instances', '--instance-ids', instanceId])
+}
+
+function summarizeHostResult(result) {
+  return [result.stderr, result.stdout].map((item) => item.trim()).filter(Boolean).join(' | ')
+}
+
+function validateFastrunnerJudgeHosts(region, cluster, state, options = {}) {
+  const knownInstances = listJudgeContainerInstances(region, cluster).filter((instance) => instance.ec2InstanceId)
+  const now = Date.now()
+  const candidates = knownInstances.filter(
+    (instance) => !state.lastCheckedAt.has(instance.ec2InstanceId),
+  )
+
+  if (candidates.length > 0) {
+    const instanceIds = candidates.map((instance) => instance.ec2InstanceId)
+    console.log(`  fastrunner: validating judge hosts ${instanceIds.join(', ')}`)
+    const commandId = sendSsmShellCommand(
+      region,
+      instanceIds,
+      fastrunnerHostCheckCommands(),
+      'loj fastrunner host validation',
+    )
+    const results = waitForSsmCommand(region, commandId, instanceIds)
+    for (const result of results) {
+      const passed =
+        result.status === 'Success' &&
+        result.responseCode === 0 &&
+        result.stdout.includes('fastrunner_host_canary=ok')
+      state.lastCheckedAt.set(result.instanceId, now)
+      if (passed) {
+        state.passedInstanceIds.add(result.instanceId)
+        state.failedInstanceIds.delete(result.instanceId)
+        console.log(`  fastrunner: host ${result.instanceId} validation ok`)
+      } else {
+        state.failedInstanceIds.add(result.instanceId)
+        state.passedInstanceIds.delete(result.instanceId)
+        console.warn(`  fastrunner: host ${result.instanceId} validation failed: ${summarizeHostResult(result)}`)
+      }
+    }
+  }
+
+  const healthyInstances = knownInstances.filter((instance) => state.passedInstanceIds.has(instance.ec2InstanceId))
+  const healthyActiveInstances = healthyInstances.filter((instance) => instance.status === 'ACTIVE')
+  const healthyDrainingInstances = healthyInstances.filter((instance) => instance.status === 'DRAINING')
+  const failedInstances = knownInstances.filter((instance) => state.failedInstanceIds.has(instance.ec2InstanceId))
+
+  if (healthyInstances.length === 0) {
+    if (!options.allowZeroHealthy) {
+      throw new Error(
+        'No validated judge hosts are available for fastrunner rollout. Refusing to quarantine every host.',
+      )
+    }
+    console.warn('  fastrunner: no validated judge hosts yet; skipping bad-host quarantine')
+    return { knownInstances, healthyInstances, healthyActiveInstances, failedInstances }
+  }
+
+  if (healthyActiveInstances.length === 0 && healthyDrainingInstances.length > 0) {
+    for (const instance of healthyDrainingInstances) {
+      console.warn(
+        `  fastrunner: re-activating validated host ${instance.ec2InstanceId} (${instance.containerInstanceArn})`,
+      )
+      setContainerInstanceActive(region, cluster, instance.containerInstanceArn)
+    }
+    return validateFastrunnerJudgeHosts(region, cluster, state, options)
+  }
+
+  for (const instance of failedInstances) {
+    if (instance.status === 'ACTIVE' && !state.drainedContainerInstances.has(instance.containerInstanceArn)) {
+      console.warn(
+        `  fastrunner: draining bad host ${instance.ec2InstanceId} (${instance.containerInstanceArn})`,
+      )
+      setContainerInstanceDraining(region, cluster, instance.containerInstanceArn)
+      state.drainedContainerInstances.add(instance.containerInstanceArn)
+    }
+
+    if (instance.runningTasksCount === 0 && !state.terminatedInstanceIds.has(instance.ec2InstanceId)) {
+      console.warn(`  fastrunner: terminating bad host ${instance.ec2InstanceId}`)
+      terminateInstance(region, instance.ec2InstanceId)
+      state.terminatedInstanceIds.add(instance.ec2InstanceId)
+    }
+  }
+
+  return { knownInstances, healthyInstances, healthyActiveInstances, failedInstances }
+}
+
+function prepareFastrunnerRollout(region, cluster) {
+  const hostState = createFastrunnerHostValidationState()
+  let validatedHealthyHostCount = 2
+
+  if (shouldValidateFastrunnerHosts()) {
+    const assessment = validateFastrunnerJudgeHosts(region, cluster, hostState)
+    validatedHealthyHostCount = assessment.healthyActiveInstances.length
+    hostState.nextCheckAt = Date.now() + hostState.intervalMs
+  }
+
+  if (validatedHealthyHostCount <= 1) {
+    console.warn(
+      `  fastrunner: only ${validatedHealthyHostCount} validated judge host(s) available; using in-place rollout`,
+    )
+  }
+
+  return {
+    hostState,
+    deploymentConfiguration: fastrunnerDeploymentConfiguration(validatedHealthyHostCount),
+  }
+}
+
+function updateService(region, cluster, service, serviceName, taskDefinitionArn, options = {}) {
   console.log(`Updating service ${serviceName} -> ${taskDefinitionArn}`)
   const args = [
     '--region',
@@ -1079,7 +1443,10 @@ function updateService(region, cluster, service, serviceName, taskDefinitionArn)
   ]
 
   if (service === 'fastrunner') {
-    args.push('--deployment-configuration', JSON.stringify(fastrunnerDeploymentConfiguration()))
+    args.push(
+      '--deployment-configuration',
+      JSON.stringify(options.deploymentConfiguration ?? fastrunnerDeploymentConfiguration()),
+    )
   }
 
   args.push(
@@ -1158,7 +1525,7 @@ function fastrunnerServiceConnectConfiguration() {
   }
 }
 
-function createFastrunnerService(region, cluster, serviceName, taskDefinitionArn) {
+function createFastrunnerService(region, cluster, serviceName, taskDefinitionArn, options = {}) {
   const template =
     describeService(region, cluster, 'domjudge-judgehost') ??
     describeService(region, cluster, 'domjudge-server')
@@ -1174,7 +1541,7 @@ function createFastrunnerService(region, cluster, serviceName, taskDefinitionArn
     serviceName,
     taskDefinition: taskDefinitionArn,
     desiredCount: 1,
-    deploymentConfiguration: fastrunnerDeploymentConfiguration(),
+    deploymentConfiguration: options.deploymentConfiguration ?? fastrunnerDeploymentConfiguration(),
     networkConfiguration: template.networkConfiguration,
     healthCheckGracePeriodSeconds: 0,
     schedulingStrategy: 'REPLICA',
@@ -1196,18 +1563,18 @@ function createFastrunnerService(region, cluster, serviceName, taskDefinitionArn
   awsJson(region, ['ecs', 'create-service', '--cli-input-json', JSON.stringify(input)])
 }
 
-function deployService(region, cluster, service, serviceName, taskDefinitionArn) {
+function deployService(region, cluster, service, serviceName, taskDefinitionArn, options = {}) {
   if (describeService(region, cluster, serviceName)) {
-    updateService(region, cluster, service, serviceName, taskDefinitionArn)
+    updateService(region, cluster, service, serviceName, taskDefinitionArn, options)
     return
   }
 
   if (service === 'fastrunner') {
-    createFastrunnerService(region, cluster, serviceName, taskDefinitionArn)
+    createFastrunnerService(region, cluster, serviceName, taskDefinitionArn, options)
     return
   }
 
-  updateService(region, cluster, serviceName, taskDefinitionArn)
+  updateService(region, cluster, service, serviceName, taskDefinitionArn, options)
 }
 
 function scaleServiceDesired(region, cluster, serviceName, desiredCount) {
@@ -1251,7 +1618,7 @@ function deployWaitTimeoutMs() {
   )
 }
 
-function waitForServices(region, cluster, serviceNames) {
+function waitForServices(region, cluster, serviceNames, options = {}) {
   console.log(`Waiting for primary deployments to become ready...`)
   const startedAt = Date.now()
   const timeoutMs = deployWaitTimeoutMs()
@@ -1259,6 +1626,17 @@ function waitForServices(region, cluster, serviceNames) {
   const printedReady = new Set()
 
   while (pending.size > 0 && Date.now() - startedAt < timeoutMs) {
+    if (
+      options.fastrunnerHostState &&
+      shouldValidateFastrunnerHosts() &&
+      Date.now() >= options.fastrunnerHostState.nextCheckAt
+    ) {
+      validateFastrunnerJudgeHosts(region, cluster, options.fastrunnerHostState, {
+        allowZeroHealthy: true,
+      })
+      options.fastrunnerHostState.nextCheckAt = Date.now() + options.fastrunnerHostState.intervalMs
+    }
+
     const described = awsJson(region, [
       'ecs',
       'describe-services',
@@ -1393,6 +1771,8 @@ Options:
   --fastrunner-max-parallel-jobs Max parallel jobs inside one fastrunner task (default: 4)
   --fastrunner-max-queue-size Max queued jobs inside one fastrunner task (default: 64)
   --fastrunner-cpu-affinity CPU affinity list passed to fastrunner (default: 0,1,2,3)
+  --fastrunner-host-check-interval-ms Judge host validation interval during fastrunner rollout (default: 30000)
+  --skip-fastrunner-host-validation Disable judge host validation/quarantine before fastrunner rollout
   --retire-domjudge     Scale domjudge-server and domjudge-judgehost to 0 before fastrunner rollout
   --skip-build          Skip docker build/push
   --allow-image-tag-overwrite Allow docker push to overwrite an existing ECR tag
@@ -1435,6 +1815,7 @@ printResolvedServices(serviceNames, clusterNames)
 const accountId = awsText(region, ['sts', 'get-caller-identity', '--query', 'Account', '--output', 'text'])
 const images = {}
 const taskDefinitions = {}
+const deployOptions = {}
 
 if (shouldBuild) {
   ensureDockerLogin(region, accountId)
@@ -1464,14 +1845,30 @@ if (shouldMigrate && (services.includes('orchestrator') || services.includes('ap
   )
 }
 
+if (services.includes('fastrunner')) {
+  deployOptions.fastrunner = prepareFastrunnerRollout(region, judgeCluster)
+}
+
 for (const service of services) {
-  deployService(region, clusterNames[service], service, serviceNames[service], taskDefinitions[service])
+  deployService(
+    region,
+    clusterNames[service],
+    service,
+    serviceNames[service],
+    taskDefinitions[service],
+    deployOptions[service] ?? {},
+  )
 }
 
 if (shouldWait) {
   const groupedServices = groupServicesByCluster(services, clusterNames, serviceNames)
   for (const [clusterName, names] of groupedServices.entries()) {
-    waitForServices(region, clusterName, names)
+    waitForServices(region, clusterName, names, {
+      fastrunnerHostState:
+        clusterName === judgeCluster && names.includes(serviceNames.fastrunner)
+          ? deployOptions.fastrunner?.hostState
+          : undefined,
+    })
   }
 }
 

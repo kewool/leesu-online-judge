@@ -23,10 +23,10 @@ type Engine struct {
 type EventType string
 
 const (
-	EventCompileStarted EventType = "compile_started"
+	EventCompileStarted        EventType = "compile_started"
 	EventCheckerPrepareStarted EventType = "checker_prepare_started"
-	EventCaseStarted    EventType = "case_started"
-	EventCaseFinished   EventType = "case_finished"
+	EventCaseStarted           EventType = "case_started"
+	EventCaseFinished          EventType = "case_finished"
 )
 
 type Event struct {
@@ -172,6 +172,23 @@ func (engine *Engine) ExecuteWithSandbox(ctx context.Context, request JobRequest
 		}
 	}
 
+	var testcaseBundle *preparedTestcaseBundle
+	if request.usesTestcaseBundle() {
+		var bundleErr error
+		testcaseBundle, bundleErr = engine.prepareTestcaseBundle(
+			ctx,
+			request,
+			sandbox,
+			buildDir,
+		)
+		if bundleErr != nil {
+			if errors.Is(bundleErr, context.Canceled) {
+				return systemError(engine.version, bundleErr), bundleErr
+			}
+			return systemError(engine.version, fmt.Errorf("prepare testcase bundle: %w", bundleErr)), nil
+		}
+	}
+
 	cases := append([]CaseSpec(nil), request.Cases...)
 	sort.Slice(cases, func(i int, j int) bool {
 		return cases[i].Index < cases[j].Index
@@ -185,7 +202,7 @@ func (engine *Engine) ExecuteWithSandbox(ctx context.Context, request JobRequest
 
 	for _, testcase := range cases {
 		emit(onEvent, Event{Type: EventCaseStarted, CaseIndex: testcase.Index})
-		caseResult := engine.executeCase(ctx, sandbox, jobID, profile, buildDir, checkerProfile, checkerBuildDir, testcase, request.Checker, request.Limits)
+		caseResult := engine.executeCase(ctx, sandbox, jobID, profile, buildDir, checkerProfile, checkerBuildDir, testcaseBundle, testcase, request.Checker, request.Limits)
 		emit(onEvent, Event{Type: EventCaseFinished, CaseIndex: testcase.Index, Result: &caseResult})
 		response.Cases = append(response.Cases, caseResult)
 		if caseResult.RuntimeMs > response.RuntimeMs {
@@ -220,34 +237,10 @@ func emit(handler EventHandler, event Event) {
 	}
 }
 
-func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, jobID string, profile LanguageProfile, buildDir string, checkerProfile LanguageProfile, checkerBuildDir string, testcase CaseSpec, checker CheckerSpec, limits Limits) CaseResult {
-	inputPath, err := engine.assets.ensureCached(ctx, assetRef{
-		Key:           testcase.InputKey,
-		DownloadURL:   testcase.InputDownloadURL,
-		ContentBase64: testcase.InputContentBase64,
-		Sha256:        testcase.InputSha256,
-	})
+func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, jobID string, profile LanguageProfile, buildDir string, checkerProfile LanguageProfile, checkerBuildDir string, testcaseBundle *preparedTestcaseBundle, testcase CaseSpec, checker CheckerSpec, limits Limits) CaseResult {
+	inputPath, expected, err := engine.prepareCaseAssets(ctx, testcaseBundle, testcase)
 	if err != nil {
-		return infrastructureCaseResult(testcase.Index, fmt.Errorf("fetch input: %w", err))
-	}
-
-	expected := ""
-	if hasOutputAsset(testcase) {
-		expectedPath, err := engine.assets.ensureCached(ctx, assetRef{
-			Key:           testcase.OutputKey,
-			DownloadURL:   testcase.OutputDownloadURL,
-			ContentBase64: testcase.OutputContentBase64,
-			Sha256:        testcase.OutputSha256,
-		})
-		if err != nil {
-			return infrastructureCaseResult(testcase.Index, fmt.Errorf("fetch output: %w", err))
-		}
-
-		expectedBytes, err := os.ReadFile(expectedPath)
-		if err != nil {
-			return infrastructureCaseResult(testcase.Index, fmt.Errorf("read expected output: %w", err))
-		}
-		expected = string(expectedBytes)
+		return infrastructureCaseResult(testcase.Index, err)
 	}
 
 	runRoot := filepath.Join(engine.cfg.WorkDir, "run")
@@ -347,6 +340,55 @@ func (engine *Engine) executeCase(ctx context.Context, sandbox SandboxIdentity, 
 	return caseResult
 }
 
+func (engine *Engine) prepareCaseAssets(ctx context.Context, testcaseBundle *preparedTestcaseBundle, testcase CaseSpec) (string, string, error) {
+	inputPath := ""
+	expectedPath := ""
+	if testcaseBundle != nil {
+		inputPath = testcaseBundle.inputPath(testcase)
+		if _, err := os.Stat(inputPath); err != nil {
+			return "", "", fmt.Errorf("prepare input: testcase bundle missing input for case %d: %w", testcase.Index, err)
+		}
+		if strings.TrimSpace(testcase.OutputKey) != "" {
+			expectedPath = testcaseBundle.outputPath(testcase)
+			if _, err := os.Stat(expectedPath); err != nil {
+				return "", "", fmt.Errorf("prepare output: testcase bundle missing output for case %d: %w", testcase.Index, err)
+			}
+		}
+	} else {
+		var err error
+		inputPath, err = engine.assets.ensureCached(ctx, assetRef{
+			Key:           testcase.InputKey,
+			DownloadURL:   testcase.InputDownloadURL,
+			ContentBase64: testcase.InputContentBase64,
+			Sha256:        testcase.InputSha256,
+		})
+		if err != nil {
+			return "", "", fmt.Errorf("fetch input: %w", err)
+		}
+		if hasOutputAsset(testcase) {
+			expectedPath, err = engine.assets.ensureCached(ctx, assetRef{
+				Key:           testcase.OutputKey,
+				DownloadURL:   testcase.OutputDownloadURL,
+				ContentBase64: testcase.OutputContentBase64,
+				Sha256:        testcase.OutputSha256,
+			})
+			if err != nil {
+				return "", "", fmt.Errorf("fetch output: %w", err)
+			}
+		}
+	}
+
+	expected := ""
+	if expectedPath != "" {
+		expectedBytes, err := os.ReadFile(expectedPath)
+		if err != nil {
+			return "", "", fmt.Errorf("read expected output: %w", err)
+		}
+		expected = string(expectedBytes)
+	}
+	return inputPath, expected, nil
+}
+
 func (engine *Engine) runSpecialChecker(ctx context.Context, sandbox SandboxIdentity, jobID string, checkerProfile LanguageProfile, checkerBuildDir string, runDir string, testcase CaseSpec, inputPath string, expected string, actual string, caseResult *CaseResult) {
 	if checkerBuildDir == "" || checkerProfile.Key == "" {
 		caseResult.Verdict = "SYSTEM_ERROR"
@@ -411,27 +453,27 @@ func (engine *Engine) runSpecialChecker(ctx context.Context, sandbox SandboxIden
 		return
 	}
 	if checkerResult.CPUTimeExceeded || checkerResult.WallTimeExceeded {
-		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.Verdict = "CHECKER_ERROR"
 		caseResult.CheckerMessage = "Special checker timed out."
 		return
 	}
 	if checkerResult.MemoryExceeded {
-		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.Verdict = "CHECKER_ERROR"
 		caseResult.CheckerMessage = "Special checker exceeded memory limit."
 		return
 	}
 	if checkerResult.OutputExceeded {
-		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.Verdict = "CHECKER_ERROR"
 		caseResult.CheckerMessage = "Special checker output exceeded limit."
 		return
 	}
 	if err != nil {
-		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.Verdict = "CHECKER_ERROR"
 		caseResult.CheckerMessage = fmt.Sprintf("Special checker execution failed: %v", err)
 		return
 	}
 	if checkerResult.ExitCode == nil {
-		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.Verdict = "CHECKER_ERROR"
 		caseResult.CheckerMessage = "Special checker did not exit normally."
 		return
 	}
@@ -449,7 +491,7 @@ func (engine *Engine) runSpecialChecker(ctx context.Context, sandbox SandboxIden
 			message = "Special checker rejected output."
 		}
 	default:
-		caseResult.Verdict = "SYSTEM_ERROR"
+		caseResult.Verdict = "CHECKER_ERROR"
 		if message == "" {
 			message = fmt.Sprintf("Special checker exited with code %d; expected 42 for accepted or 43 for wrong answer.", *checkerResult.ExitCode)
 		}

@@ -13,6 +13,13 @@ type SourceRef struct {
 	Sha256        string `json:"sha256"`
 }
 
+type BundleRef struct {
+	StorageKey    string `json:"storageKey,omitempty"`
+	DownloadURL   string `json:"downloadUrl,omitempty"`
+	ContentBase64 string `json:"contentBase64,omitempty"`
+	Format        string `json:"format"`
+}
+
 type Limits struct {
 	TimeLimitMs        int `json:"timeLimitMs"`
 	MemoryLimitKb      int `json:"memoryLimitKb"`
@@ -21,14 +28,14 @@ type Limits struct {
 }
 
 type CheckerSpec struct {
-	Type        string    `json:"type"`
-	Policy      string    `json:"policy"`
-	AbsEps      *float64  `json:"absEps,omitempty"`
-	RelEps      *float64  `json:"relEps,omitempty"`
-	LanguageKey string    `json:"languageKey,omitempty"`
-	CheckerBuildID string  `json:"checkerBuildId,omitempty"`
-	Source      SourceRef `json:"source,omitempty"`
-	Artifact    SourceRef `json:"artifact,omitempty"`
+	Type           string    `json:"type"`
+	Policy         string    `json:"policy"`
+	AbsEps         *float64  `json:"absEps,omitempty"`
+	RelEps         *float64  `json:"relEps,omitempty"`
+	LanguageKey    string    `json:"languageKey,omitempty"`
+	CheckerBuildID string    `json:"checkerBuildId,omitempty"`
+	Source         SourceRef `json:"source,omitempty"`
+	Artifact       SourceRef `json:"artifact,omitempty"`
 }
 
 type CaseSpec struct {
@@ -47,13 +54,14 @@ type CaseSpec struct {
 }
 
 type JobRequest struct {
-	SubmissionID string      `json:"submissionId"`
-	Strategy     string      `json:"strategy,omitempty"`
-	LanguageKey  string      `json:"languageKey"`
-	Source       SourceRef   `json:"source"`
-	Limits       Limits      `json:"limits"`
-	Checker      CheckerSpec `json:"checker"`
-	Cases        []CaseSpec  `json:"cases"`
+	SubmissionID   string      `json:"submissionId"`
+	Strategy       string      `json:"strategy,omitempty"`
+	LanguageKey    string      `json:"languageKey"`
+	Source         SourceRef   `json:"source"`
+	Limits         Limits      `json:"limits"`
+	Checker        CheckerSpec `json:"checker"`
+	TestcaseBundle *BundleRef  `json:"testcaseBundle,omitempty"`
+	Cases          []CaseSpec  `json:"cases"`
 }
 
 type CheckerToolchain struct {
@@ -67,13 +75,13 @@ type CheckerBuildRequest struct {
 }
 
 type CheckerBuildResponse struct {
-	LanguageKey          string `json:"languageKey"`
-	ToolchainFingerprint string `json:"toolchainFingerprint"`
+	LanguageKey           string `json:"languageKey"`
+	ToolchainFingerprint  string `json:"toolchainFingerprint"`
 	ArtifactSchemaVersion string `json:"artifactSchemaVersion"`
-	ArtifactBase64       string `json:"artifactBase64"`
-	ArtifactSha256       string `json:"artifactSha256"`
-	ArtifactSizeBytes    int64  `json:"artifactSizeBytes"`
-	CompileOutput        string `json:"compileOutput,omitempty"`
+	ArtifactBase64        string `json:"artifactBase64"`
+	ArtifactSha256        string `json:"artifactSha256"`
+	ArtifactSizeBytes     int64  `json:"artifactSizeBytes"`
+	CompileOutput         string `json:"compileOutput,omitempty"`
 }
 
 type CaseResult struct {
@@ -170,6 +178,15 @@ func (request JobRequest) Validate() []string {
 	if len(request.Cases) == 0 {
 		errors = append(errors, "cases must not be empty")
 	}
+	usesBundle := request.usesTestcaseBundle()
+	if request.TestcaseBundle != nil {
+		if request.TestcaseBundle.Format != "zip" {
+			errors = append(errors, "testcaseBundle.format must be zip")
+		}
+		if strings.TrimSpace(request.TestcaseBundle.DownloadURL) == "" && strings.TrimSpace(request.TestcaseBundle.ContentBase64) == "" {
+			errors = append(errors, "testcaseBundle.downloadUrl or testcaseBundle.contentBase64 is required")
+		}
+	}
 
 	seenCaseIndexes := make(map[int]struct{}, len(request.Cases))
 	for index, c := range request.Cases {
@@ -180,17 +197,20 @@ func (request JobRequest) Validate() []string {
 			errors = append(errors, fmt.Sprintf("duplicate case index %d", c.Index))
 		}
 		seenCaseIndexes[c.Index] = struct{}{}
-		if strings.TrimSpace(c.InputDownloadURL) == "" && strings.TrimSpace(c.InputContentBase64) == "" {
+		if !usesBundle && strings.TrimSpace(c.InputDownloadURL) == "" && strings.TrimSpace(c.InputContentBase64) == "" {
 			errors = append(errors, fmt.Sprintf("cases[%d].inputDownloadUrl or inputContentBase64 is required", index))
 		}
-		if strings.TrimSpace(c.InputSha256) == "" {
+		if !usesBundle && strings.TrimSpace(c.InputSha256) == "" {
 			errors = append(errors, fmt.Sprintf("cases[%d].inputSha256 is required", index))
 		}
-		if request.Checker.Type != "custom" && strings.TrimSpace(c.OutputDownloadURL) == "" && strings.TrimSpace(c.OutputContentBase64) == "" {
+		if !usesBundle && request.Checker.Type != "custom" && strings.TrimSpace(c.OutputDownloadURL) == "" && strings.TrimSpace(c.OutputContentBase64) == "" {
 			errors = append(errors, fmt.Sprintf("cases[%d].outputDownloadUrl or outputContentBase64 is required", index))
 		}
-		if request.Checker.Type != "custom" && strings.TrimSpace(c.OutputSha256) == "" {
+		if !usesBundle && request.Checker.Type != "custom" && strings.TrimSpace(c.OutputSha256) == "" {
 			errors = append(errors, fmt.Sprintf("cases[%d].outputSha256 is required", index))
+		}
+		if usesBundle && request.Checker.Type != "custom" && strings.TrimSpace(c.OutputKey) == "" {
+			errors = append(errors, fmt.Sprintf("cases[%d].outputKey is required when testcaseBundle is used for STANDARD judging", index))
 		}
 		if c.TimeLimitMs <= 0 {
 			errors = append(errors, fmt.Sprintf("cases[%d].timeLimitMs must be positive", index))
@@ -209,6 +229,13 @@ func (request JobRequest) EffectiveStrategy() string {
 		return "STANDARD"
 	}
 	return strategy
+}
+
+func (request JobRequest) usesTestcaseBundle() bool {
+	return request.TestcaseBundle != nil &&
+		request.TestcaseBundle.Format == "zip" &&
+		(strings.TrimSpace(request.TestcaseBundle.DownloadURL) != "" ||
+			strings.TrimSpace(request.TestcaseBundle.ContentBase64) != "")
 }
 
 func (checker CheckerSpec) EffectiveAbsEps() float64 {

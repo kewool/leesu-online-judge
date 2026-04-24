@@ -75,6 +75,8 @@ import {
   getProblemTierScale,
 } from './scoring';
 
+const CHECKER_ERROR_VERDICT = 'CHECKER_ERROR' as SubmissionVerdict;
+
 type ProblemExampleInput = {
   input?: string;
   output?: string;
@@ -429,7 +431,10 @@ export class ProblemsService {
             },
             kind: SubmissionKind.NORMAL,
             verdict: {
-              not: SubmissionVerdict.SYSTEM_ERROR,
+              notIn: [
+                SubmissionVerdict.SYSTEM_ERROR,
+                CHECKER_ERROR_VERDICT,
+              ],
             },
           },
         },
@@ -1542,13 +1547,11 @@ export class ProblemsService {
         (await this.storage.getProblemJson<StoredProblemManifest>(
           problem.bundleManifestKey,
         ));
-      cases = await Promise.all(
-        manifest.cases.map(async (testcase) => ({
-          input: await this.storage.getProblemText(testcase.inputKey),
-          output: testcase.outputKey
-            ? await this.storage.getProblemText(testcase.outputKey)
-            : '',
-        })),
+      const testcaseBundleKey =
+        latestRevision?.storageBundleKey ?? problem.testcaseBundleKey;
+      cases = await this.loadStoredJudgeCases(
+        testcaseBundleKey,
+        manifest.cases,
       );
       subtasks = normalizeStoredManifestSubtasks(manifest);
       checker = normalizeStoredProblemChecker(manifest.checker);
@@ -1565,6 +1568,67 @@ export class ProblemsService {
         'utf8',
       ),
     };
+  }
+
+  private async loadStoredJudgeCases(
+    testcaseBundleKey: string | null | undefined,
+    cases: StoredProblemManifest['cases'],
+  ): Promise<Array<{ input: string; output: string }>> {
+    if (testcaseBundleKey) {
+      try {
+        return await this.loadStoredJudgeCasesFromBundle(
+          testcaseBundleKey,
+          cases,
+        );
+      } catch (error) {
+        this.logger.warn(
+          `Failed to load testcase bundle ${testcaseBundleKey}; falling back to per-case objects: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    return Promise.all(
+      cases.map(async (testcase) => ({
+        input: await this.storage.getProblemText(testcase.inputKey),
+        output: testcase.outputKey
+          ? await this.storage.getProblemText(testcase.outputKey)
+          : '',
+      })),
+    );
+  }
+
+  private async loadStoredJudgeCasesFromBundle(
+    testcaseBundleKey: string,
+    cases: StoredProblemManifest['cases'],
+  ): Promise<Array<{ input: string; output: string }>> {
+    const bundle = await this.storage.getProblemObject(testcaseBundleKey);
+    const zip = await JSZip.loadAsync(bundle.body);
+
+    return Promise.all(
+      cases.map(async (testcase) => {
+        const inputEntry = zip.file(`cases/${testcase.index}.in`);
+        if (!inputEntry) {
+          throw new Error(
+            `bundle ${testcaseBundleKey} is missing cases/${testcase.index}.in`,
+          );
+        }
+        const outputEntry = testcase.outputKey
+          ? zip.file(`cases/${testcase.index}.out`)
+          : null;
+        if (testcase.outputKey && !outputEntry) {
+          throw new Error(
+            `bundle ${testcaseBundleKey} is missing cases/${testcase.index}.out`,
+          );
+        }
+
+        return {
+          input: await inputEntry.async('string'),
+          output: outputEntry ? await outputEntry.async('string') : '',
+        };
+      }),
+    );
   }
 
   async upsertJudgeData(
@@ -1614,10 +1678,6 @@ export class ProblemsService {
         bundle,
         'application/zip',
       ),
-      ...normalizedCases.flatMap((testcase) => [
-        this.storage.putProblemText(testcase.inputKey, testcase.input),
-        this.storage.putProblemText(testcase.outputKey, testcase.output),
-      ]),
     ]);
 
     const createdRevision = await this.prisma.$transaction(async (tx) => {
@@ -1659,6 +1719,7 @@ export class ProblemsService {
     });
 
     const prepared = await this.prepareJudgeRevision(createdRevision.id);
+    this.assertPreparedJudgeRevisionSucceeded(prepared);
     const updated = await this.prisma.problem.findUniqueOrThrow({
       where: { id: problem.id },
       include: {
@@ -1700,6 +1761,27 @@ export class ProblemsService {
         checkerBuildId: prepared.checkerBuildId,
       },
     };
+  }
+
+  private assertPreparedJudgeRevisionSucceeded(
+    prepared: PreparedJudgeRevisionResponse,
+  ) {
+    if (prepared.revisionStatus !== ProblemJudgeRevisionStatus.FAILED) {
+      return;
+    }
+
+    const message =
+      prepared.buildError?.trim() ||
+      'Judge data could not be prepared. Check the custom checker and test case file.';
+
+    throw new BadRequestException({
+      message,
+      buildError: prepared.buildError,
+      revisionId: prepared.revisionId,
+      revisionNumber: prepared.revisionNumber,
+      checkerBuildId: prepared.checkerBuildId,
+      checkerBuildStatus: prepared.checkerBuildStatus,
+    });
   }
 
   private async resolveProblemTags(inputs: Array<string | number>) {
@@ -2684,6 +2766,7 @@ export class ProblemsService {
         checkerBuildId: true,
         manifestSnapshot: true,
         storageManifestKey: true,
+        storageBundleKey: true,
       },
     });
 
@@ -4262,6 +4345,7 @@ type ProblemJudgeRevisionSummary = {
   checkerBuildId: string | null;
   manifestSnapshot: StoredProblemManifest;
   storageManifestKey: string;
+  storageBundleKey: string;
 };
 
 type PreparedJudgeRevisionResponse = {

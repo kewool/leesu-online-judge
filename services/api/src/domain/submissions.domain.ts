@@ -62,6 +62,8 @@ import {
   serializeSubmissionRuntimeMs,
 } from './submission-metrics';
 
+const CHECKER_ERROR_VERDICT = 'CHECKER_ERROR' as SubmissionVerdict;
+
 class CreateSubmissionDto {
   @IsInt()
   @Min(1)
@@ -156,6 +158,7 @@ const ADMIN_RECENT_VERDICT_FILTERS = new Set<SubmissionVerdict>([
   SubmissionVerdict.COMPILATION_ERROR,
   SubmissionVerdict.OUTPUT_LIMIT_EXCEEDED,
   SubmissionVerdict.PRESENTATION_ERROR,
+  CHECKER_ERROR_VERDICT,
   SubmissionVerdict.SYSTEM_ERROR,
 ]);
 

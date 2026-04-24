@@ -80,6 +80,8 @@ import {
   type SubmissionSimilarityProfile,
 } from './code-similarity';
 
+const CHECKER_ERROR_VERDICT = 'CHECKER_ERROR' as SubmissionVerdict;
+
 const DUEL_RATING_K = 32;
 const JUDGE0_BATCH_LIMIT = 20;
 const PROGRAM_CASE_BATCH_CONCURRENCY = 4;
@@ -93,7 +95,6 @@ const PROGRAM_RUN_MANY_RESULTS_VERSION = 'run-many-v1';
 const SUBMISSION_PROCESSING_LOCK_TTL_MS = 2 * 60 * 1000;
 const SUBMISSION_PROCESSING_LOCK_RENEW_INTERVAL_MS = 30 * 1000;
 const SUBMISSION_LOCK_BUSY_RETRY_DELAY_MS = 5 * 1000;
-const FAST_RUNNER_SHADOW_CASE_FETCH_CHUNK_SIZE = 16;
 const FAST_RUNNER_SHADOW_POLL_INTERVAL_MS = 250;
 const FAST_RUNNER_ASSET_URL_TTL_SECONDS = 3600;
 const FAST_RUNNER_TRANSIENT_RETRY_DELAY_MS = 15 * 1000;
@@ -212,6 +213,7 @@ type LoadedSubmission = {
     number: number;
     createdById: string;
     bundleManifestKey: string;
+    testcaseBundleKey: string;
     timeLimitMs: number;
     memoryLimitKb: number;
     activeJudgeRevisionId: string | null;
@@ -539,6 +541,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         memoryLimitKb: true,
         outputLimitKb: true,
         bundleManifestKey: true,
+        testcaseBundleKey: true,
         domjudgeProblemId: true,
         domjudgeSyncHash: true,
       },
@@ -1375,7 +1378,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
               : JudgeBatchState.FAILED,
             errorMessage: finalizeResult.applied
               ? null
-              : 'Rejudge produced SYSTEM_ERROR; previous submission result was preserved.',
+              : 'Rejudge produced judge error; previous submission result was preserved.',
           },
         });
         if (rejudgeTaskId) {
@@ -1388,7 +1391,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             await this.markRejudgeTaskItemFailed(
               rejudgeTaskId,
               submission.id,
-              'Rejudge produced SYSTEM_ERROR; previous submission result was preserved.',
+              'Rejudge produced judge error; previous submission result was preserved.',
             );
           }
         }
@@ -2398,58 +2401,29 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     submission: LoadedSubmission,
     manifest: ProblemManifest,
   ): Promise<FastRunnerJobRequest> {
-    const cases: FastRunnerJobRequest['cases'] = [];
-
-    for (const testcaseChunk of chunkArray(
-      manifest.cases,
-      FAST_RUNNER_SHADOW_CASE_FETCH_CHUNK_SIZE,
-    )) {
-      const loadedCases = await Promise.all(
-        testcaseChunk.map(async (testcase) => {
-          if (manifest.strategy === 'STANDARD' && !testcase.outputKey) {
-            throw new Error(
-              `Fast runner requires outputKey for STANDARD case ${testcase.index}.`,
-            );
-          }
-
-          const [stdin, expectedOutput, inputDownloadUrl, outputDownloadUrl] =
-            await Promise.all([
-              this.storage.getProblemText(testcase.inputKey),
-              testcase.outputKey
-                ? this.storage.getProblemText(testcase.outputKey)
-                : Promise.resolve(''),
-              this.storage.getProblemDownloadUrl(
-                testcase.inputKey,
-                FAST_RUNNER_ASSET_URL_TTL_SECONDS,
-              ),
-              testcase.outputKey
-                ? this.storage.getProblemDownloadUrl(
-                    testcase.outputKey,
-                    FAST_RUNNER_ASSET_URL_TTL_SECONDS,
-                  )
-                : Promise.resolve(undefined),
-            ]);
-
-          return {
-            index: testcase.index,
-            score: testcase.score,
-            inputKey: testcase.inputKey,
-            inputDownloadUrl,
-            inputSha256: sha256Hex(stdin),
-            ...(testcase.outputKey ? { outputKey: testcase.outputKey } : {}),
-            ...(outputDownloadUrl ? { outputDownloadUrl } : {}),
-            outputContentBase64: testcase.outputKey
-              ? undefined
-              : Buffer.from('').toString('base64'),
-            outputSha256: sha256Hex(expectedOutput ?? ''),
-            timeLimitMs: testcase.timeLimitMs ?? submission.problem.timeLimitMs,
-            memoryLimitKb:
-              testcase.memoryLimitKb ?? submission.problem.memoryLimitKb,
-          };
-        }),
-      );
-      cases.push(...loadedCases);
+    for (const testcase of manifest.cases) {
+      if (manifest.strategy === 'STANDARD' && !testcase.outputKey) {
+        throw new Error(
+          `Fast runner requires outputKey for STANDARD case ${testcase.index}.`,
+        );
+      }
     }
+
+    const testcaseBundleDownloadUrl = await this.storage.getProblemDownloadUrl(
+      submission.problem.testcaseBundleKey,
+      FAST_RUNNER_ASSET_URL_TTL_SECONDS,
+    );
+    const cases: FastRunnerJobRequest['cases'] = manifest.cases.map(
+      (testcase) => ({
+        index: testcase.index,
+        score: testcase.score,
+        inputKey: testcase.inputKey,
+        ...(testcase.outputKey ? { outputKey: testcase.outputKey } : {}),
+        timeLimitMs: testcase.timeLimitMs ?? submission.problem.timeLimitMs,
+        memoryLimitKb:
+          testcase.memoryLimitKb ?? submission.problem.memoryLimitKb,
+      }),
+    );
 
     return {
       submissionId: submission.id,
@@ -2470,6 +2444,11 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         wallTimeMultiplier: 2,
       },
       checker: await this.buildFastRunnerChecker(manifest.checker),
+      testcaseBundle: {
+        storageKey: submission.problem.testcaseBundleKey,
+        downloadUrl: testcaseBundleDownloadUrl,
+        format: 'zip',
+      },
       cases,
     };
   }
@@ -3064,7 +3043,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       manifest.cases,
       PROGRAM_CASE_BATCH_CONCURRENCY,
     )) {
-      const loadedBatch = await this.loadProgramCases(testcaseBatch);
+      const loadedBatch = await this.loadProgramCases(
+        submission.problem.testcaseBundleKey,
+        testcaseBatch,
+      );
 
       const tokens = await this.submitProgramRequests(
         loadedBatch.map(({ testcase, stdin, expectedOutput }) => ({
@@ -3181,7 +3163,10 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     judgeBatchId: string,
     artifactKey: string,
   ): Promise<FinalizedCase[]> {
-    const loadedCases = await this.loadProgramCases(manifest.cases);
+    const loadedCases = await this.loadProgramCases(
+      submission.problem.testcaseBundleKey,
+      manifest.cases,
+    );
 
     await this.judgePrisma.judgeExecution.createMany({
       data: loadedCases.map(({ testcase }) => ({
@@ -3361,25 +3346,91 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private async loadProgramCases(
+  private async loadCasesFromBundleOrStorage(
+    testcaseBundleKey: string | null | undefined,
     cases: ProblemManifest['cases'],
-  ): Promise<LoadedProgramCase[]> {
+  ): Promise<
+    Array<{
+      testcase: ProblemManifest['cases'][number];
+      input: string;
+      output?: string;
+    }>
+  > {
+    if (testcaseBundleKey) {
+      try {
+        return await this.loadCasesFromBundle(testcaseBundleKey, cases);
+      } catch (error) {
+        this.logger.warn(
+          `Failed to load testcase bundle ${testcaseBundleKey}; falling back to per-case objects: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+
+    return Promise.all(
+      cases.map(async (testcase) => ({
+        testcase,
+        input: await this.storage.getProblemText(testcase.inputKey),
+        output: testcase.outputKey
+          ? await this.storage.getProblemText(testcase.outputKey)
+          : undefined,
+      })),
+    );
+  }
+
+  private async loadCasesFromBundle(
+    testcaseBundleKey: string,
+    cases: ProblemManifest['cases'],
+  ): Promise<
+    Array<{
+      testcase: ProblemManifest['cases'][number];
+      input: string;
+      output?: string;
+    }>
+  > {
+    const bundle = await this.storage.getProblemObject(testcaseBundleKey);
+    const zip = await JSZip.loadAsync(bundle.body);
+
     return Promise.all(
       cases.map(async (testcase) => {
-        const [stdin, expectedOutput] = await Promise.all([
-          this.storage.getProblemText(testcase.inputKey),
-          testcase.outputKey
-            ? this.storage.getProblemText(testcase.outputKey)
-            : Promise.resolve(undefined),
-        ]);
+        const inputEntry = zip.file(`cases/${testcase.index}.in`);
+        if (!inputEntry) {
+          throw new Error(
+            `bundle ${testcaseBundleKey} is missing cases/${testcase.index}.in`,
+          );
+        }
+        const outputEntry = testcase.outputKey
+          ? zip.file(`cases/${testcase.index}.out`)
+          : null;
+        if (testcase.outputKey && !outputEntry) {
+          throw new Error(
+            `bundle ${testcaseBundleKey} is missing cases/${testcase.index}.out`,
+          );
+        }
 
         return {
           testcase,
-          stdin,
-          expectedOutput,
+          input: await inputEntry.async('string'),
+          output: outputEntry ? await outputEntry.async('string') : undefined,
         };
       }),
     );
+  }
+
+  private async loadProgramCases(
+    testcaseBundleKey: string,
+    cases: ProblemManifest['cases'],
+  ): Promise<LoadedProgramCase[]> {
+    const loadedCases = await this.loadCasesFromBundleOrStorage(
+      testcaseBundleKey,
+      cases,
+    );
+    return loadedCases.map(({ testcase, input, output }) => ({
+      testcase,
+      stdin: input,
+      expectedOutput: output,
+    }));
   }
 
   private async compileProgramArtifact(
@@ -3923,7 +3974,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       where: { id: attemptId },
       data: {
         status:
-          aggregate.verdict === SubmissionVerdict.SYSTEM_ERROR
+          isJudgeErrorVerdict(aggregate.verdict)
             ? JudgeAttemptStatus.FAILED
             : JudgeAttemptStatus.COMPLETED,
         verdict: aggregate.verdict,
@@ -3934,8 +3985,11 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         stdoutPreview: trimPreview(aggregate.stdoutPreview),
         stderrPreview: trimPreview(aggregate.stderrPreview),
         errorMessage:
-          aggregate.verdict === SubmissionVerdict.SYSTEM_ERROR
-            ? (trimPreview(aggregate.compilerOutput) ?? 'Judge system error')
+          isJudgeErrorVerdict(aggregate.verdict)
+            ? (trimPreview(aggregate.compilerOutput) ??
+              (aggregate.verdict === CHECKER_ERROR_VERDICT
+                ? 'Checker error'
+                : 'Judge system error'))
             : null,
         finishedAt,
         appliedAt,
@@ -3968,7 +4022,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
 
     if (
       options.preserveExistingOnSystemError &&
-      aggregate.verdict === SubmissionVerdict.SYSTEM_ERROR
+      isJudgeErrorVerdict(aggregate.verdict)
     ) {
       await this.mainPrisma.$transaction(async (tx) => {
         await this.writeJudgeAttemptResult(
@@ -4042,7 +4096,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
         data: {
           judgeBatchId,
           status:
-            aggregate.verdict === SubmissionVerdict.SYSTEM_ERROR
+            isJudgeErrorVerdict(aggregate.verdict)
               ? SubmissionStatus.FAILED
               : SubmissionStatus.COMPLETED,
           verdict: aggregate.verdict,
@@ -4111,7 +4165,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       if (
         options.notifyUser !== false &&
         submission.kind === SubmissionKind.NORMAL &&
-        aggregate.verdict !== SubmissionVerdict.SYSTEM_ERROR
+        !isJudgeErrorVerdict(aggregate.verdict)
       ) {
         const notification = await tx.notification.create({
           data: {
@@ -4201,6 +4255,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       timeLimitMs: number;
       memoryLimitKb: number;
       outputLimitKb: number;
+      testcaseBundleKey: string;
     },
     manifest: ProblemManifest,
   ): Promise<DomjudgeProblemSyncPackage> {
@@ -4216,17 +4271,17 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const cases = await Promise.all(
-      [...manifest.cases]
-        .sort((left, right) => left.index - right.index)
-        .map(async (testcase) => ({
-          ...testcase,
-          input: await this.storage.getProblemText(testcase.inputKey),
-          output: testcase.outputKey
-            ? await this.storage.getProblemText(testcase.outputKey)
-            : '',
-        })),
+    const bundleCases = await this.loadCasesFromBundleOrStorage(
+      problem.testcaseBundleKey,
+      manifest.cases,
     );
+    const cases = [...bundleCases]
+      .sort((left, right) => left.testcase.index - right.testcase.index)
+      .map(({ testcase, input, output }) => ({
+        ...testcase,
+        input,
+        output: output ?? '',
+      }));
 
     const problemId = buildDomjudgeProblemId(problem.number);
     const packageModel = {
@@ -4754,6 +4809,8 @@ function mapFastRunnerVerdict(verdict: string): SubmissionVerdict {
       return SubmissionVerdict.RUNTIME_ERROR;
     case 'COMPILATION_ERROR':
       return SubmissionVerdict.COMPILATION_ERROR;
+    case 'CHECKER_ERROR':
+      return CHECKER_ERROR_VERDICT;
     default:
       return SubmissionVerdict.SYSTEM_ERROR;
   }
@@ -4771,6 +4828,8 @@ function mapFastRunnerStatusId(verdict: string): number {
       return 6;
     case 'MEMORY_LIMIT_EXCEEDED':
       return 12;
+    case 'CHECKER_ERROR':
+      return 13;
     case 'RUNTIME_ERROR':
     case 'OUTPUT_LIMIT_EXCEEDED':
       return 11;
@@ -5250,14 +5309,18 @@ function aggregateVerdict(cases: FinalizedCase[], subtasks: FinalizedSubtask[] =
       : cases.reduce((total, item) => total + item.score, 0);
   const runtimeMs = maxNullable(cases.map((item) => item.runtimeMs));
   const memoryKb = maxNullable(cases.map((item) => item.memoryKb));
-  const compilerOutput = cases.find(
-    (item) => item.compilerOutput,
-  )?.compilerOutput;
+  const compilerOutput =
+    cases.find((item) => item.compilerOutput)?.compilerOutput ??
+    cases.find(
+      (item) =>
+        item.verdict === CHECKER_ERROR_VERDICT &&
+        item.checkerMessage,
+    )?.checkerMessage;
 
   let verdict: SubmissionVerdict = SubmissionVerdict.ACCEPTED;
   if (firstNonAccepted) {
     verdict =
-      score > 0 && firstNonAccepted.verdict !== SubmissionVerdict.SYSTEM_ERROR
+      score > 0 && !isJudgeErrorVerdict(firstNonAccepted.verdict)
         ? SubmissionVerdict.PARTIAL
         : firstNonAccepted.verdict;
   }
@@ -5285,7 +5348,7 @@ function mapVisibleSubmissionAttemptStatus(
   }
   if (
     status === SubmissionStatus.FAILED ||
-    verdict === SubmissionVerdict.SYSTEM_ERROR
+    isJudgeErrorVerdict(verdict)
   ) {
     return JudgeAttemptStatus.FAILED;
   }
@@ -5315,6 +5378,13 @@ function maxNullable(values: Array<number | null | undefined>) {
   return numericValues.length === 0 ? null : Math.max(...numericValues);
 }
 
+function isJudgeErrorVerdict(verdict: SubmissionVerdict) {
+  return (
+    verdict === SubmissionVerdict.SYSTEM_ERROR ||
+    verdict === CHECKER_ERROR_VERDICT
+  );
+}
+
 async function syncUserAndProblemStats(
   tx: Prisma.TransactionClient,
   userId: string,
@@ -5340,7 +5410,10 @@ async function syncUserAndProblemStats(
         userId,
         kind: SubmissionKind.NORMAL,
         verdict: {
-          not: SubmissionVerdict.SYSTEM_ERROR,
+          notIn: [
+            SubmissionVerdict.SYSTEM_ERROR,
+            CHECKER_ERROR_VERDICT,
+          ],
         },
         problem: {
           createdById: {
@@ -5423,6 +5496,7 @@ async function countProblemAcceptanceStats(
       WHERE submissions."problemId" = ${problemId}
         AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
         AND submissions."verdict" <> CAST(${SubmissionVerdict.SYSTEM_ERROR} AS "SubmissionVerdict")
+        AND submissions."verdict" <> CAST(${CHECKER_ERROR_VERDICT} AS "SubmissionVerdict")
         AND submissions."userId" <> problems."createdById"
         AND users."role" = CAST(${UserRole.USER} AS "UserRole")
     ),
@@ -5474,7 +5548,10 @@ async function syncContestStats(
         userId: participant.userId,
         kind: SubmissionKind.NORMAL,
         verdict: {
-          not: SubmissionVerdict.SYSTEM_ERROR,
+          notIn: [
+            SubmissionVerdict.SYSTEM_ERROR,
+            CHECKER_ERROR_VERDICT,
+          ],
         },
       },
       select: {

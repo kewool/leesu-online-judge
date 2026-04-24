@@ -1,0 +1,1 @@
+ALTER TYPE "SubmissionVerdict" ADD VALUE 'CHECKER_ERROR';

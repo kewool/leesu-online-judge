@@ -46,6 +46,28 @@ export class StorageService {
     return response.Body.transformToString();
   }
 
+  async getProblemObject(key: string): Promise<{
+    body: Buffer;
+    contentType: string;
+  }> {
+    const response = await this.client.send(
+      new GetObjectCommand({
+        Bucket: orchestratorConfig.s3.problemsBucket,
+        Key: key,
+      }),
+    );
+
+    if (!response.Body) {
+      throw new NotFoundException(`Object does not exist: ${key}`);
+    }
+
+    const bytes = await response.Body.transformToByteArray();
+    return {
+      body: Buffer.from(bytes),
+      contentType: response.ContentType ?? 'application/octet-stream',
+    };
+  }
+
   async getProblemJson<T>(key: string): Promise<T> {
     return JSON.parse(await this.getProblemText(key)) as T;
   }

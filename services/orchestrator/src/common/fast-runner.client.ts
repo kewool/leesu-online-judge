@@ -8,17 +8,24 @@ export type FastRunnerSourceRef = {
   sha256: string;
 };
 
+export type FastRunnerBundleRef = {
+  storageKey?: string;
+  downloadUrl?: string;
+  contentBase64?: string;
+  format: 'zip';
+};
+
 export type FastRunnerCase = {
   index: number;
   score: number;
   inputKey?: string;
   inputDownloadUrl?: string;
   inputContentBase64?: string;
-  inputSha256: string;
+  inputSha256?: string;
   outputKey?: string;
   outputDownloadUrl?: string;
   outputContentBase64?: string;
-  outputSha256: string;
+  outputSha256?: string;
   timeLimitMs: number;
   memoryLimitKb: number;
 };
@@ -52,6 +59,7 @@ export type FastRunnerJobRequest = {
         checkerBuildId?: string;
         artifact: FastRunnerSourceRef;
       };
+  testcaseBundle?: FastRunnerBundleRef;
   cases: FastRunnerCase[];
 };
 

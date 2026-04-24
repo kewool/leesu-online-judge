@@ -75,6 +75,7 @@ export class RankingsService {
         INNER JOIN "Problem" p ON p."id" = s."problemId"
         WHERE s."kind" = 'NORMAL'
           AND s."verdict" <> 'SYSTEM_ERROR'
+          AND s."verdict" <> 'CHECKER_ERROR'
           AND p."track" = CAST(${track} AS "ProblemTrack")
         GROUP BY s."userId"
       ),

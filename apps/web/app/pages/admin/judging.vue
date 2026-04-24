@@ -33,6 +33,7 @@ const recentKindOptions = computed(() => [
 
 const recentVerdictOptions = computed(() => [
   { value: "ALL", label: text("전체 판정", "All verdicts") },
+  { value: "CHECKER_ERROR", label: text("체커 에러", "Checker Error") },
   { value: "ACCEPTED", label: text("정답", "Accepted") },
   { value: "WRONG_ANSWER", label: text("오답", "Wrong Answer") },
   { value: "PARTIAL", label: text("부분 점수", "Partial") },

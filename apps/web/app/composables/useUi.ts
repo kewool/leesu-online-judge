@@ -119,6 +119,7 @@ function getVerdictClass(status?: string | null, verdict?: string | null) {
     key === 'RUNTIME_ERROR' ||
     key === 'COMPILATION_ERROR' ||
     key === 'SYSTEM_ERROR' ||
+    key === 'CHECKER_ERROR' ||
     key === 'PRESENTATION_ERROR'
   ) {
     return 'bg-red-500/10 text-red-600 border-red-500/20'
@@ -138,6 +139,7 @@ function getVerdictLabel(status?: string | null, verdict?: string | null) {
     OUTPUT_LIMIT_EXCEEDED: text('출력 초과', 'Output limit exceeded'),
     PRESENTATION_ERROR: text('출력 형식 오류', 'Presentation error'),
     SYSTEM_ERROR: text('시스템 에러', 'System error'),
+    CHECKER_ERROR: text('체커 에러', 'Checker error'),
     PARTIAL: text('부분 점수', 'Partial score'),
     PENDING: text('채점 대기', 'Pending'),
     RUNNING: text('채점 중', 'Running'),

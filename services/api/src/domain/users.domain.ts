@@ -59,6 +59,8 @@ import { StorageService } from '../common/storage.service';
 import type { Response } from 'express';
 import { buildProblemScoreCase } from './scoring';
 
+const CHECKER_ERROR_VERDICT = 'CHECKER_ERROR' as SubmissionVerdict;
+
 class UpdateProfileDto {
   @IsOptional()
   @IsString()
@@ -254,6 +256,7 @@ export class UsersService {
         WHERE s."userId" = ${user.id}
           AND s."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
           AND s."verdict" <> CAST(${SubmissionVerdict.SYSTEM_ERROR} AS "SubmissionVerdict")
+          AND s."verdict" <> CAST(${CHECKER_ERROR_VERDICT} AS "SubmissionVerdict")
           ${visibleProblemFilter}
       ),
       ranked AS (
@@ -471,7 +474,10 @@ export class UsersService {
       userId,
       kind: SubmissionKind.NORMAL,
       verdict: {
-        not: SubmissionVerdict.SYSTEM_ERROR,
+        notIn: [
+          SubmissionVerdict.SYSTEM_ERROR,
+          CHECKER_ERROR_VERDICT,
+        ],
       },
       problem: submissionProblemWhere,
     };
@@ -1581,6 +1587,7 @@ async function countProblemAcceptanceStats(
       WHERE submissions."problemId" = ${problemId}
         AND submissions."kind" = CAST(${SubmissionKind.NORMAL} AS "SubmissionKind")
         AND submissions."verdict" <> CAST(${SubmissionVerdict.SYSTEM_ERROR} AS "SubmissionVerdict")
+        AND submissions."verdict" <> CAST(${CHECKER_ERROR_VERDICT} AS "SubmissionVerdict")
         AND submissions."userId" <> problems."createdById"
         AND users."role" = CAST(${UserRole.USER} AS "UserRole")
     ),

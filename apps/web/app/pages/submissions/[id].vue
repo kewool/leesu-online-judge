@@ -174,7 +174,7 @@ function caseOutputKey(item: any) {
 }
 
 function hasCaseOutput(item: any) {
-  return Boolean(item?.stdoutPreview || item?.stderrPreview);
+  return Boolean(item?.stdoutPreview || item?.stderrPreview || item?.checkerMessage);
 }
 
 function isCaseOutputExpanded(item: any) {
@@ -546,7 +546,11 @@ onBeforeUnmount(() => {
         <div class="ui-card">
           <div class="ui-card-header">
             <div class="ui-card-title">
-              {{ text("컴파일 출력", "Compiler output") }}
+              {{
+                submission.verdict === "CHECKER_ERROR"
+                  ? text("체커 메시지", "Checker message")
+                  : text("컴파일 출력", "Compiler output")
+              }}
             </div>
           </div>
           <div class="ui-card-content">
@@ -661,6 +665,17 @@ onBeforeUnmount(() => {
                   >
                     <td colspan="5" class="p-4">
                       <div class="grid gap-4 lg:grid-cols-2">
+                        <div v-if="item.checkerMessage">
+                          <div
+                            class="mb-2 text-xs font-semibold text-muted-foreground"
+                          >
+                            checker
+                          </div>
+                          <pre
+                            class="max-h-[260px] overflow-auto border border-border bg-background p-4 font-mono text-xs leading-6 whitespace-pre"
+                            >{{ item.checkerMessage }}</pre
+                          >
+                        </div>
                         <div v-if="item.stdoutPreview">
                           <div
                             class="mb-2 text-xs font-semibold text-muted-foreground"
