@@ -117,6 +117,43 @@ function hasRefreshCookie() {
   return cookieHeader.includes('oj_refresh=')
 }
 
+function getClientSessionSnapshot() {
+  return {
+    user: useState<any | null>('session-user', () => null),
+    loaded: useState<boolean>('session-loaded', () => false),
+  }
+}
+
+function shouldClearClientSessionFromRefreshError(error: any) {
+  const status = error?.response?.status ?? error?.statusCode ?? error?.status
+  return status === 401 || status === 403
+}
+
+async function ensureClientAccessToken(path: string) {
+  if (import.meta.server || path.startsWith('/auth/')) {
+    return
+  }
+
+  if (getStoredAccessToken()) {
+    return
+  }
+
+  const session = getClientSessionSnapshot()
+  if (!session.user.value) {
+    return
+  }
+
+  try {
+    await refreshAccessToken()
+  } catch (error: any) {
+    if (shouldClearClientSessionFromRefreshError(error)) {
+      session.user.value = null
+      session.loaded.value = true
+      clearAccessToken()
+    }
+  }
+}
+
 async function ensureServerAccessToken() {
   if (!import.meta.server) {
     return
@@ -207,6 +244,8 @@ async function performApiRequest<T>(
 ): Promise<T> {
   if (import.meta.server && !path.startsWith('/auth/')) {
     await ensureServerAccessToken()
+  } else {
+    await ensureClientAccessToken(path)
   }
 
   const request = buildApiRequestOptions(path, options)
@@ -236,6 +275,8 @@ async function performApiRawRequest<T>(
 ): Promise<RawFetchResponse<T>> {
   if (import.meta.server && !path.startsWith('/auth/')) {
     await ensureServerAccessToken()
+  } else {
+    await ensureClientAccessToken(path)
   }
 
   const request = buildApiRequestOptions(path, options)

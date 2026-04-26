@@ -174,7 +174,11 @@ function caseOutputKey(item: any) {
 }
 
 function hasCaseOutput(item: any) {
-  return Boolean(item?.stdoutPreview || item?.stderrPreview || item?.checkerMessage);
+  return Boolean(item?.stdoutPreview || item?.stderrPreview || hasVisibleCheckerMessage(item));
+}
+
+function hasVisibleCheckerMessage(item: any) {
+  return Boolean(item?.checkerMessage && item?.verdict !== "ACCEPTED");
 }
 
 function isCaseOutputExpanded(item: any) {
@@ -665,7 +669,7 @@ onBeforeUnmount(() => {
                   >
                     <td colspan="5" class="p-4">
                       <div class="grid gap-4 lg:grid-cols-2">
-                        <div v-if="item.checkerMessage">
+                        <div v-if="hasVisibleCheckerMessage(item)">
                           <div
                             class="mb-2 text-xs font-semibold text-muted-foreground"
                           >

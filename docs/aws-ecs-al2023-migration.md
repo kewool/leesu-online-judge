@@ -103,7 +103,7 @@ IAM instance profile: loj-prod-judge-ec2-role
 KeyName: loj-prod-judge-key
 SecurityGroupIds: sg-0dff6e831b1cfa9fb
 Root volume: /dev/xvda, 30 GiB, gp3, 3000 IOPS, 125 MiB/s, DeleteOnTermination=true
-UserData: echo ECS_CLUSTER=loj-prod-judge-cluster >> /etc/ecs/ecs.config
+UserData: configure ECS_CLUSTER and Docker cgroup namespace mode before starting ECS
 ```
 
 Current recommended ECS Optimized AL2023 AMI:
@@ -118,6 +118,38 @@ root volume default: 30 GiB gp3
 
 The AL2 support warning was tied to the judge ECS container instance and launch template. Creating a new launch template version from version 2 with only `ImageId` changed to the AL2023 AMI was the smallest safe infrastructure change.
 
+## Required Judge Host Bootstrap
+
+Fast runner mounts the host cgroup v2 tree into the sandbox helper container. Docker must therefore start judge containers in the host cgroup namespace. ECS task definitions do not expose Docker's `--cgroupns=host`, so this must be configured on the EC2 Docker daemon before ECS starts tasks.
+
+Judge launch template user data must include:
+
+```bash
+#!/bin/bash
+set -euxo pipefail
+
+mkdir -p /etc/ecs /etc/docker /run/loj/fastrunner-work /var/lib/loj/fastrunner/testcase-cache
+echo ECS_CLUSTER=loj-prod-judge-cluster >> /etc/ecs/ecs.config
+mountpoint -q /run/loj/fastrunner-work || mount -t tmpfs -o size=1600m,mode=1777,exec,nosuid,nodev tmpfs /run/loj/fastrunner-work
+
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+path = Path("/etc/docker/daemon.json")
+data = {}
+if path.exists() and path.read_text().strip():
+    data = json.loads(path.read_text())
+data["default-cgroupns-mode"] = "host"
+path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+PY
+
+systemctl restart docker
+systemctl restart ecs
+```
+
+`npm run deploy:ecs -- -- --services fastrunner ...` also validates judge hosts before rollout. If a newly added host is missing this Docker setting, the deploy script writes it, restarts Docker/ECS on that host, and verifies that a container can move a process into `/sys/fs/cgroup/loj-fastrunner`.
+
 ## AL2023 Migration Result
 
 Completed on 2026-04-19.
@@ -131,6 +163,17 @@ new version: 3
 ImageId: ami-0bfaae2d93de73aad
 source version: 2
 description: ECS optimized AL2023 for DOMjudge
+```
+
+Fast runner launch template hardening:
+
+```text
+updated on: 2026-04-26
+launch template version: 9
+default version: 9
+ASG launch template version: $Latest
+description: Force Docker cgroup namespace host on judge boot
+change: user-data now always restarts docker and ecs after writing /etc/docker/daemon.json
 ```
 
 Instance refresh:
@@ -206,10 +249,22 @@ For that reason, the judgehost workload must be smoke-tested before terminating 
 3. Create a new launch template version using the ECS Optimized AL2023 AMI.
 4. Keep the existing IAM instance profile.
 5. Keep the same VPC, subnet, security group, and EBS settings unless intentionally changing them.
-6. Ensure user data still writes the correct ECS cluster name:
+6. Ensure user data still writes the correct ECS cluster name and Docker cgroup namespace mode:
 
 ```bash
+mkdir -p /etc/ecs /etc/docker
 echo ECS_CLUSTER=loj-prod-judge-cluster >> /etc/ecs/ecs.config
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+path = Path("/etc/docker/daemon.json")
+data = {}
+if path.exists() and path.read_text().strip():
+    data = json.loads(path.read_text())
+data["default-cgroupns-mode"] = "host"
+path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+PY
 ```
 
 7. Launch one new AL2023 judge instance.
