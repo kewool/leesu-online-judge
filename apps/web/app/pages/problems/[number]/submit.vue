@@ -148,6 +148,7 @@ watch(languageKey, (value) => {
 async function fetchSubmission(id: string) {
   const detail = await useApi<any>(`/submissions/${id}`);
   result.value = detail.submission;
+  void invalidateAfterTerminalSubmission(detail.submission);
   return detail.submission;
 }
 
@@ -188,6 +189,7 @@ function applySubmissionEvent(payload: any) {
   if (!isResultPending.value) {
     clearCompletionReconcileTimer();
     stopResultStream();
+    void invalidateAfterTerminalSubmission(payload.submission);
     return;
   }
 
@@ -256,6 +258,7 @@ async function submitCode() {
     captchaSiteKey.value = "";
     captchaToken.value = "";
     result.value = response.submission;
+    watchSubmissionProgressForInvalidation(response.submission);
     await fetchSubmission(response.submission.id);
   } catch (error: any) {
     const code = error?.data?.code;

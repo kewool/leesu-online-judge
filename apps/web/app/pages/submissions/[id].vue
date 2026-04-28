@@ -135,7 +135,9 @@ function scheduleCompletionReconcile() {
 
   completionReconcileTimer = setTimeout(() => {
     completionReconcileTimer = null;
-    void refresh().catch(() => undefined);
+    void refresh()
+      .then(() => invalidateAfterTerminalSubmission(submission.value))
+      .catch(() => undefined);
   }, 750);
 }
 
@@ -148,6 +150,7 @@ function applySubmissionEvent(payload: any) {
   if (!isSubmissionPending.value) {
     clearCompletionReconcileTimer();
     stopSubmissionStream();
+    void invalidateAfterTerminalSubmission(payload.submission);
     return;
   }
 

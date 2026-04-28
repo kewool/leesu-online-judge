@@ -111,9 +111,11 @@ async function resolveOgMeta(context: {
   if (problemMatch) {
     const response = await fetchApi<ProblemResponse>(
       context,
-      `/problems/${problemMatch[1]}`,
+      `/problems/track/ALGORITHM/${problemMatch[1]}`,
     )
-    const meta = buildProblemOgMeta(context, response?.problem)
+    const meta = buildProblemOgMeta(context, response?.problem, {
+      labelNumber: response?.problem?.trackNumber ?? Number(problemMatch[1]),
+    })
     if (meta) return meta
   }
 

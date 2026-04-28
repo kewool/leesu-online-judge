@@ -39,9 +39,9 @@ export class MailService {
     });
 
     await transporter.sendMail({
-      from: apiConfig.mail.from!,
+      from: formatMailFrom(apiConfig.mail.from!),
       to: input.email,
-      subject: '[Leesu] 비밀번호 재설정 안내',
+      subject: '[Leesu Online Judge] 비밀번호 재설정 안내',
       text: [
         `${input.displayName}님,`,
         '',
@@ -72,4 +72,21 @@ function escapeHtml(value: string) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+}
+
+function formatMailFrom(value: string) {
+  const trimmed = value.trim();
+  const mailboxMatch = trimmed.match(/^(?:"?[^"]*"?\s*)?<([^<>]+)>$/);
+
+  if (mailboxMatch) {
+    return {
+      name: 'Leesu Online Judge',
+      address: mailboxMatch[1].trim(),
+    };
+  }
+
+  return {
+    name: 'Leesu Online Judge',
+    address: trimmed,
+  };
 }

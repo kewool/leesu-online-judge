@@ -102,6 +102,7 @@ function applySubmissionEvent(payload: any) {
   if (!isSubmissionPending(updated)) {
     clearCompletionReconcileTimer(String(updated.id))
     stopSubmissionStream(String(updated.id))
+    void invalidateAfterTerminalSubmission(updated)
     return
   }
 
