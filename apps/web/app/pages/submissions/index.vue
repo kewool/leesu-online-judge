@@ -269,7 +269,15 @@ onBeforeUnmount(() => {
           <div class="grid grid-cols-2 gap-3 text-xs text-muted-foreground">
             <div>
               <div>{{ text('사용자', 'User') }}</div>
-              <div class="mt-1 font-medium text-foreground">{{ submission.user.displayName }}</div>
+              <div class="mt-1 flex flex-wrap items-center gap-2">
+                <span class="font-medium text-foreground">{{ submission.user.displayName }}</span>
+                <span
+                  v-if="submission.user.excludeFromSubmissionStatus"
+                  class="ui-badge ui-badge-outline border-sky-500/20 bg-sky-500/10 text-sky-700"
+                >
+                  {{ text('가려진 유저', 'Hidden user') }}
+                </span>
+              </div>
             </div>
             <div>
               <div>{{ text('언어', 'Language') }}</div>
@@ -326,9 +334,17 @@ onBeforeUnmount(() => {
                 </div>
               </td>
               <td class="p-4 align-middle">
-                <NuxtLink :to="`/profile/${submission.user.handle}`" class="text-muted-foreground hover:underline">
-                  {{ submission.user.displayName }}
-                </NuxtLink>
+                <div class="flex flex-wrap items-center gap-2">
+                  <NuxtLink :to="`/profile/${submission.user.handle}`" class="text-muted-foreground hover:underline">
+                    {{ submission.user.displayName }}
+                  </NuxtLink>
+                  <span
+                    v-if="submission.user.excludeFromSubmissionStatus"
+                    class="ui-badge ui-badge-outline border-sky-500/20 bg-sky-500/10 text-sky-700"
+                  >
+                    {{ text('가려진 유저', 'Hidden user') }}
+                  </span>
+                </div>
               </td>
               <td class="p-4 align-middle">
                 <span class="ui-badge ui-badge-secondary font-mono text-xs">

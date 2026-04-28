@@ -229,6 +229,7 @@ model User {
   submissionCount              Int                          @default(0)
   acceptedCount                Int                          @default(0)
   excludeFromRanking           Boolean                      @default(false)
+  excludeFromSubmissionStatus  Boolean                      @default(false)
   locale                       String                       @default("ko")
   preferredLanguage            String                       @default("python3")
   emailNotificationsEnabled    Boolean                      @default(true)

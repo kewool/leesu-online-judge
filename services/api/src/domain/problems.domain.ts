@@ -664,6 +664,7 @@ export class ProblemsService {
       pageSize,
       100,
       languageKey,
+      user,
     );
   }
 
@@ -684,6 +685,7 @@ export class ProblemsService {
       pageSize,
       languageKey,
       sort,
+      user,
     );
   }
 
@@ -2435,6 +2437,7 @@ export class ProblemsService {
     pageSize = 20,
     hardCap = 100,
     languageKey?: string,
+    currentUser?: AuthenticatedUser,
   ) {
     type ProblemRankingRow = {
       id: string;
@@ -2445,6 +2448,7 @@ export class ProblemsService {
       submittedAt: Date;
       handle: string;
       displayName: string;
+      excludeFromSubmissionStatus: boolean;
     };
 
     const safePage = Math.max(1, page);
@@ -2456,6 +2460,9 @@ export class ProblemsService {
     const languageFilter = languageKey
       ? Prisma.sql`AND submissions."languageKey" = ${languageKey}`
       : Prisma.empty;
+    const userVisibilityFilter =
+      buildSubmissionStatusUserVisibilitySql(currentUser);
+    const canSeeHiddenUserMarker = isStaffProblemViewer(currentUser);
 
     const [countRows, rows] = await Promise.all([
       this.prisma.$queryRaw<Array<{ count: number }>>(Prisma.sql`
@@ -2485,6 +2492,7 @@ export class ProblemsService {
         INNER JOIN "User" users
           ON users."id" = ranked."userId"
         WHERE users."role" = CAST(${UserRole.USER} AS "UserRole")
+          ${userVisibilityFilter}
       `),
       take > 0
         ? this.prisma.$queryRaw<ProblemRankingRow[]>(Prisma.sql`
@@ -2496,7 +2504,8 @@ export class ProblemsService {
         ranked."sourceLength",
         ranked."submittedAt",
         users."handle",
-        users."displayName"
+        users."displayName",
+        users."excludeFromSubmissionStatus"
       FROM (
         SELECT DISTINCT ON (submissions."userId")
           submissions."id",
@@ -2528,6 +2537,7 @@ export class ProblemsService {
       INNER JOIN "User" users
         ON users."id" = ranked."userId"
       WHERE users."role" = CAST(${UserRole.USER} AS "UserRole")
+        ${userVisibilityFilter}
       ORDER BY
         ranked."sourceLength" ASC,
         ranked."runtimeMs" ASC NULLS LAST,
@@ -2554,6 +2564,8 @@ export class ProblemsService {
         user: {
           handle: entry.handle,
           displayName: entry.displayName,
+          excludeFromSubmissionStatus:
+            canSeeHiddenUserMarker && entry.excludeFromSubmissionStatus,
         },
       })),
       pagination: {
@@ -2570,6 +2582,7 @@ export class ProblemsService {
     pageSize = 20,
     languageKey?: string,
     sort: ProblemSolvedSort = 'time',
+    currentUser?: AuthenticatedUser,
   ) {
     type ProblemSolvedUserRow = {
       id: string;
@@ -2580,6 +2593,7 @@ export class ProblemsService {
       submittedAt: Date;
       handle: string;
       displayName: string;
+      excludeFromSubmissionStatus: boolean;
     };
 
     const safePage = Math.max(1, page);
@@ -2588,6 +2602,9 @@ export class ProblemsService {
     const languageFilter = languageKey
       ? Prisma.sql`AND submissions."languageKey" = ${languageKey}`
       : Prisma.empty;
+    const userVisibilityFilter =
+      buildSubmissionStatusUserVisibilitySql(currentUser);
+    const canSeeHiddenUserMarker = isStaffProblemViewer(currentUser);
     const distinctOrder = getProblemSolvedDistinctOrder(sort);
     const rankingOrder = getProblemSolvedRankingOrder(sort);
 
@@ -2614,6 +2631,7 @@ export class ProblemsService {
         INNER JOIN "User" users
           ON users."id" = solved."userId"
         WHERE users."role" = CAST(${UserRole.USER} AS "UserRole")
+          ${userVisibilityFilter}
       `),
       this.prisma.$queryRaw<ProblemSolvedUserRow[]>(Prisma.sql`
         SELECT
@@ -2624,7 +2642,8 @@ export class ProblemsService {
           ranked."sourceLength",
           ranked."submittedAt",
           users."handle",
-          users."displayName"
+          users."displayName",
+          users."excludeFromSubmissionStatus"
         FROM (
           SELECT DISTINCT ON (submissions."userId")
             submissions."id",
@@ -2651,6 +2670,7 @@ export class ProblemsService {
         INNER JOIN "User" users
           ON users."id" = ranked."userId"
         WHERE users."role" = CAST(${UserRole.USER} AS "UserRole")
+          ${userVisibilityFilter}
         ORDER BY
           ${rankingOrder}
         LIMIT ${safePageSize}
@@ -2672,6 +2692,8 @@ export class ProblemsService {
         user: {
           handle: entry.handle,
           displayName: entry.displayName,
+          excludeFromSubmissionStatus:
+            canSeeHiddenUserMarker && entry.excludeFromSubmissionStatus,
         },
       })),
       pagination: {
@@ -4903,6 +4925,25 @@ function normalizeStoredProblemChecker(
     };
   }
   return defaultProblemChecker();
+}
+
+function buildSubmissionStatusUserVisibilitySql(user?: AuthenticatedUser) {
+  if (isStaffProblemViewer(user)) {
+    return Prisma.empty;
+  }
+
+  if (user) {
+    return Prisma.sql`AND (users."excludeFromSubmissionStatus" = false OR users."id" = ${user.sub})`;
+  }
+
+  return Prisma.sql`AND users."excludeFromSubmissionStatus" = false`;
+}
+
+function isStaffProblemViewer(user?: AuthenticatedUser) {
+  return (
+    !!user &&
+    (user.role === UserRole.ADMIN || user.role === UserRole.MODERATOR)
+  );
 }
 
 function normalizeStoredCheckerEps(value: unknown) {

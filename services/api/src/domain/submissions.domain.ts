@@ -337,6 +337,7 @@ export class SubmissionsService {
             select: {
               handle: true,
               displayName: true,
+              excludeFromSubmissionStatus: true,
             },
           },
         },
@@ -576,6 +577,7 @@ export class SubmissionsService {
             id: true,
             handle: true,
             displayName: true,
+            excludeFromSubmissionStatus: true,
           },
         },
         testcaseResults: {
@@ -1694,7 +1696,11 @@ function serializeSubmission(
       title: string;
       deletedAt?: Date | null;
     };
-    user: { handle: string; displayName: string };
+    user: {
+      handle: string;
+      displayName: string;
+      excludeFromSubmissionStatus?: boolean;
+    };
     testcaseResults?: Array<{
       id: string;
       caseIndex: number;
@@ -1717,6 +1723,8 @@ function serializeSubmission(
   sourceCode?: string,
   currentUser?: AuthenticatedUser,
 ) {
+  const canSeeHiddenUserMarker = currentUser ? isStaffUser(currentUser) : false;
+
   return {
     id: submission.id,
     canViewDetail: canViewSubmission(submission, currentUser),
@@ -1755,7 +1763,12 @@ function serializeSubmission(
           ? submission.problemTitleSnapshot ?? submission.problem.title
           : submission.problem.title,
     },
-    user: submission.user,
+    user: {
+      ...submission.user,
+      excludeFromSubmissionStatus:
+        canSeeHiddenUserMarker &&
+        !!submission.user.excludeFromSubmissionStatus,
+    },
     testcaseResults: submission.testcaseResults?.map((item) => ({
       ...item,
       runtimeMs: serializeSubmissionRuntimeMs(item.runtimeMs, item.verdict),
@@ -1987,8 +2000,37 @@ function buildSubmissionVisibilityWhere(
     );
   }
 
+  const exposureFilters: Prisma.SubmissionWhereInput[] = [
+    {
+      user: {
+        excludeFromSubmissionStatus: false,
+      },
+    },
+  ];
+
+  if (currentUser) {
+    exposureFilters.push(
+      {
+        userId: currentUser.sub,
+      },
+      {
+        problem: {
+          deletedAt: null,
+          createdById: currentUser.sub,
+        },
+      },
+    );
+  }
+
   return {
-    OR: orFilters,
+    AND: [
+      {
+        OR: orFilters,
+      },
+      {
+        OR: exposureFilters,
+      },
+    ],
   };
 }
 

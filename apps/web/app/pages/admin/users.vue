@@ -37,6 +37,7 @@ const profileForm = reactive({
   school: '',
   countryCode: '',
   excludeFromRanking: false,
+  excludeFromSubmissionStatus: false,
 })
 
 const restrictionForms = reactive<
@@ -137,6 +138,7 @@ watch(
     profileForm.school = value.school ?? ''
     profileForm.countryCode = value.countryCode ?? ''
     profileForm.excludeFromRanking = !!value.excludeFromRanking
+    profileForm.excludeFromSubmissionStatus = !!value.excludeFromSubmissionStatus
 
     for (const scope of ['account', 'board', 'submission'] as RestrictionScope[]) {
       const restriction = value.restrictions?.[scope]
@@ -215,6 +217,7 @@ async function updateProfile() {
         school: profileForm.school || undefined,
         countryCode: profileForm.countryCode || undefined,
         excludeFromRanking: profileForm.excludeFromRanking,
+        excludeFromSubmissionStatus: profileForm.excludeFromSubmissionStatus,
       },
     })
     await reloadAdminData()
@@ -346,6 +349,12 @@ async function clearRestriction(scope: RestrictionScope) {
                   >
                     {{ text('랭킹 제외', 'Hidden from rankings') }}
                   </span>
+                  <span
+                    v-if="item.excludeFromSubmissionStatus"
+                    class="ui-badge ui-badge-outline border-sky-500/20 bg-sky-500/10 text-sky-700"
+                  >
+                    {{ text('제출현황 제외', 'Hidden from submissions') }}
+                  </span>
                 </div>
               </div>
               <div class="mt-3 flex flex-wrap gap-2 text-xs">
@@ -379,7 +388,7 @@ async function clearRestriction(scope: RestrictionScope) {
                 @{{ selectedUser.handle }} · {{ selectedUser.email }}
               </div>
             </div>
-            <div class="ui-card-content grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            <div class="ui-card-content grid gap-4 md:grid-cols-2 xl:grid-cols-6">
               <div>
                 <div class="text-xs text-muted-foreground">{{ text('역할', 'Role') }}</div>
                 <div class="mt-1 font-semibold">{{ selectedUser.role }}</div>
@@ -391,6 +400,18 @@ async function clearRestriction(scope: RestrictionScope) {
                 <div class="mt-1 font-semibold">
                   {{
                     selectedUser.excludeFromRanking
+                      ? text('숨김', 'Hidden')
+                      : text('노출', 'Visible')
+                  }}
+                </div>
+              </div>
+              <div>
+                <div class="text-xs text-muted-foreground">
+                  {{ text('제출현황 노출', 'Submission visibility') }}
+                </div>
+                <div class="mt-1 font-semibold">
+                  {{
+                    selectedUser.excludeFromSubmissionStatus
                       ? text('숨김', 'Hidden')
                       : text('노출', 'Visible')
                   }}
@@ -429,8 +450,8 @@ async function clearRestriction(scope: RestrictionScope) {
               <div class="ui-card-description">
                 {{
                   text(
-                    '아이디, 이메일, 닉네임, 소개와 랭킹 노출 여부를 수정합니다.',
-                    'Update profile fields and ranking visibility.',
+                    '아이디, 이메일, 닉네임, 소개와 공개 노출 여부를 수정합니다.',
+                    'Update profile fields and public visibility.',
                   )
                 }}
               </div>
@@ -478,15 +499,26 @@ async function clearRestriction(scope: RestrictionScope) {
                 />
               </div>
 
-              <label class="flex items-center gap-2 text-sm">
-                <input
-                  v-model="profileForm.excludeFromRanking"
-                  type="checkbox"
-                  class="h-4 w-4"
-                  :disabled="!canEditSelectedUser || profileSaving"
-                />
-                {{ text('랭킹에서 제외', 'Hide this user from rankings') }}
-              </label>
+              <div class="grid gap-3 md:grid-cols-2">
+                <label class="flex items-center gap-2 text-sm">
+                  <input
+                    v-model="profileForm.excludeFromRanking"
+                    type="checkbox"
+                    class="h-4 w-4"
+                    :disabled="!canEditSelectedUser || profileSaving"
+                  />
+                  {{ text('랭킹에서 제외', 'Hide this user from rankings') }}
+                </label>
+                <label class="flex items-center gap-2 text-sm">
+                  <input
+                    v-model="profileForm.excludeFromSubmissionStatus"
+                    type="checkbox"
+                    class="h-4 w-4"
+                    :disabled="!canEditSelectedUser || profileSaving"
+                  />
+                  {{ text('제출현황에서 제외', 'Hide this user from submissions') }}
+                </label>
+              </div>
 
               <div class="flex justify-end">
                 <button

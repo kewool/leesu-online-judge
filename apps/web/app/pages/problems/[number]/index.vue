@@ -1062,9 +1062,17 @@ async function toggleBookmark() {
               >
                 <td class="p-4 align-middle font-mono text-sm text-muted-foreground">{{ entry.rank }}</td>
                 <td class="p-4 align-middle">
-                  <NuxtLink :to="`/profile/${entry.user.handle}`" class="font-medium hover:underline">
-                    {{ entry.user.displayName }}
-                  </NuxtLink>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <NuxtLink :to="`/profile/${entry.user.handle}`" class="font-medium hover:underline">
+                      {{ entry.user.displayName }}
+                    </NuxtLink>
+                    <span
+                      v-if="entry.user.excludeFromSubmissionStatus"
+                      class="ui-badge ui-badge-outline border-sky-500/20 bg-sky-500/10 text-sky-700"
+                    >
+                      {{ text('가려진 유저', 'Hidden user') }}
+                    </span>
+                  </div>
                 </td>
                 <td class="p-4 align-middle">
                   <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(entry.languageKey) }}</span>
@@ -1128,9 +1136,17 @@ async function toggleBookmark() {
               >
                 <td class="p-4 align-middle font-mono text-sm text-muted-foreground">{{ entry.rank }}</td>
                 <td class="p-4 align-middle">
-                  <NuxtLink :to="`/profile/${entry.user.handle}`" class="font-medium hover:underline">
-                    {{ entry.user.displayName }}
-                  </NuxtLink>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <NuxtLink :to="`/profile/${entry.user.handle}`" class="font-medium hover:underline">
+                      {{ entry.user.displayName }}
+                    </NuxtLink>
+                    <span
+                      v-if="entry.user.excludeFromSubmissionStatus"
+                      class="ui-badge ui-badge-outline border-sky-500/20 bg-sky-500/10 text-sky-700"
+                    >
+                      {{ text('가려진 유저', 'Hidden user') }}
+                    </span>
+                  </div>
                 </td>
                 <td class="p-4 align-middle">
                   <span class="ui-badge ui-badge-secondary">{{ getLanguageLabel(entry.languageKey) }}</span>

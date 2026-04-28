@@ -147,6 +147,10 @@ class UpdateAdminUserDto {
   @IsOptional()
   @IsBoolean()
   excludeFromRanking?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  excludeFromSubmissionStatus?: boolean;
 }
 
 class UpdateUserRestrictionDto {
@@ -885,6 +889,7 @@ export class UsersService {
         school: true,
         countryCode: true,
         excludeFromRanking: true,
+        excludeFromSubmissionStatus: true,
       },
     });
 
@@ -947,6 +952,12 @@ export class UsersService {
       nextPayload.excludeFromRanking = dto.excludeFromRanking;
     }
 
+    if (dto.excludeFromSubmissionStatus !== undefined) {
+      data.excludeFromSubmissionStatus = dto.excludeFromSubmissionStatus;
+      nextPayload.excludeFromSubmissionStatus =
+        dto.excludeFromSubmissionStatus;
+    }
+
     if (Object.keys(data).length === 0) {
       throw new BadRequestException('No user fields were provided.');
     }
@@ -959,6 +970,7 @@ export class UsersService {
       school: target.school,
       countryCode: target.countryCode,
       excludeFromRanking: target.excludeFromRanking,
+      excludeFromSubmissionStatus: target.excludeFromSubmissionStatus,
     };
     const auditPayload: Prisma.InputJsonObject = {
       previous: previousPayload,
@@ -1374,6 +1386,7 @@ const adminUserListSelect = {
   acceptedCount: true,
   submissionCount: true,
   excludeFromRanking: true,
+  excludeFromSubmissionStatus: true,
   lastActiveAt: true,
   createdAt: true,
   accountBlocked: true,
@@ -1417,6 +1430,7 @@ function serializeAdminUser(
     acceptedCount: number;
     submissionCount: number;
     excludeFromRanking: boolean;
+    excludeFromSubmissionStatus: boolean;
     lastActiveAt: Date | null;
     createdAt: Date;
     bio?: string | null;
@@ -1470,6 +1484,7 @@ function serializeAdminUser(
     acceptedCount: user.acceptedCount,
     submissionCount: user.submissionCount,
     excludeFromRanking: user.excludeFromRanking,
+    excludeFromSubmissionStatus: user.excludeFromSubmissionStatus,
     bio: user.bio ?? null,
     school: user.school ?? null,
     countryCode: user.countryCode ?? null,
