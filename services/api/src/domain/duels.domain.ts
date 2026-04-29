@@ -60,8 +60,13 @@ export class DuelsService {
       throw new UnauthorizedException('Authentication is required.');
     }
 
-    const [profile, queueEntry, activeMatch, recentMatches] = await Promise.all(
-      [
+    const [
+      profile,
+      queueEntry,
+      activeMatch,
+      recentMatches,
+      queueWaitingCount,
+    ] = await Promise.all([
         this.prisma.user.findUnique({
           where: { id: user.sub },
           select: {
@@ -93,8 +98,8 @@ export class DuelsService {
           orderBy: [{ finishedAt: 'desc' }, { startedAt: 'desc' }],
           take: 10,
         }),
-      ],
-    );
+        this.prisma.duelQueueEntry.count(),
+      ]);
 
     if (!profile) {
       throw new UnauthorizedException('User does not exist.');
@@ -109,6 +114,9 @@ export class DuelsService {
       recentMatches: recentMatches.map((match) =>
         serializeDuelMatch(match, user.sub),
       ),
+      queueStats: {
+        waitingCount: queueWaitingCount,
+      },
     };
   }
 
@@ -214,7 +222,10 @@ export class DuelsService {
       },
     );
 
-    await this.tryMatchFromQueue(user.sub);
+    const matched = await this.tryMatchFromQueue(user.sub);
+    if (!matched) {
+      await this.emitDuelQueueUpdateToWaitingUsers();
+    }
     return this.getMyState(user);
   }
 
@@ -229,6 +240,7 @@ export class DuelsService {
       },
     });
 
+    await this.emitDuelQueueUpdateToWaitingUsers();
     return this.getMyState(user);
   }
 
@@ -499,7 +511,7 @@ export class DuelsService {
     );
 
     if (!matchedPayload) {
-      return;
+      return false;
     }
 
     this.emitDuelMatchedForUsers(
@@ -508,6 +520,8 @@ export class DuelsService {
       matchedPayload.problem,
     );
     this.emitDuelUpdateForUsers(matchedPayload.userIds);
+    await this.emitDuelQueueUpdateToWaitingUsers();
+    return true;
   }
 
   private async finalizeMatchIfNeeded(match: {
@@ -696,6 +710,14 @@ export class DuelsService {
         at: new Date().toISOString(),
       });
     }
+  }
+
+  private async emitDuelQueueUpdateToWaitingUsers() {
+    const waitingUsers = await this.prisma.duelQueueEntry.findMany({
+      select: { userId: true },
+    });
+
+    this.emitDuelUpdateForUsers(waitingUsers.map((entry) => entry.userId));
   }
 
   private emitDuelMatchedForUsers(

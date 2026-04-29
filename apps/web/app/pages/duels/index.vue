@@ -57,6 +57,8 @@ const profile = computed(() => state.value?.profile ?? null)
 const queueEntry = computed(() => state.value?.queueEntry ?? null)
 const activeMatch = computed(() => state.value?.activeMatch ?? null)
 const recentMatches = computed(() => state.value?.recentMatches ?? [])
+const queueStats = computed(() => state.value?.queueStats ?? { waitingCount: 0 })
+const queueWaitingCount = computed(() => Number(queueStats.value.waitingCount ?? 0))
 
 const isMutating = ref(false)
 const statusMessage = ref('')
@@ -434,6 +436,7 @@ function getSubmissionHistorySummaryLabel(matchId: string) {
             <template v-else-if="queueEntry">
               <div class="space-y-2">
                 <p class="font-medium">{{ text('매치 대기 중', 'Waiting for a match') }}</p>
+                <p class="text-sm text-muted-foreground">{{ text('현재 대기 인원', 'Players waiting') }}: {{ queueWaitingCount }}</p>
                 <p class="text-sm text-muted-foreground">{{ text('대기 시작', 'Queued at') }}: {{ formatDateTime(queueEntry.joinedAt) }}</p>
                 <p class="text-sm text-muted-foreground">{{ text('대기 시간', 'Elapsed') }}: {{ formatElapsedFrom(queueEntry.joinedAt) }}</p>
               </div>
@@ -588,6 +591,7 @@ function getSubmissionHistorySummaryLabel(matchId: string) {
         <div class="ui-card-content flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div class="text-sm text-muted-foreground">
             <div>{{ text('매치를 찾는 동안 페이지를 닫아도 다시 들어오면 상태가 이어집니다.', 'You can leave the page and return later while matchmaking continues.') }}</div>
+            <div class="mt-1">{{ text('현재 대기 인원', 'Players waiting') }}: {{ queueWaitingCount }}</div>
             <div class="mt-1">{{ text('현재 대기 시간', 'Current wait') }}: {{ formatElapsedFrom(queueEntry.joinedAt) }}</div>
           </div>
           <button
@@ -606,6 +610,9 @@ function getSubmissionHistorySummaryLabel(matchId: string) {
           <div class="ui-card-title">{{ text('매치 시작', 'Start matchmaking') }}</div>
         </div>
         <div class="ui-card-content flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div class="text-sm text-muted-foreground">
+            {{ text('현재 대기 인원', 'Players waiting') }}: {{ queueWaitingCount }}
+          </div>
           <button
             type="button"
             class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
