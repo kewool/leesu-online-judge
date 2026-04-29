@@ -9,15 +9,19 @@ const { user, logout, loaded } = useSession()
 const { text } = useLocale()
 const { isDark, toggleTheme } = useTheme()
 
+const problemNavLinks = computed(() => [
+  { href: '/problems', label: text('알고리즘', 'Algorithm') },
+  { href: '/ai-ml', label: 'AI/ML' },
+  { href: '/problems/random', label: text('랜덤 문제', 'Random problem') },
+])
+
 const navLinks = computed(() => [
-  { href: '/problems', label: text('문제', 'Problems') },
   { href: '/categories', label: text('카테고리', 'Categories') },
   { href: '/submissions', label: text('제출 현황', 'Submissions') },
   { href: '/ranking', label: text('랭킹', 'Ranking') },
   { href: '/workbooks', label: text('문제집', 'Workbooks') },
   { href: '/board', label: text('게시판', 'Board') },
   { href: '/duels', label: '1vs1' },
-  { href: '/ai-ml', label: 'AI/ML' },
 ])
 
 const currentHandle = computed(() => user.value?.handle ?? '')
@@ -70,6 +74,27 @@ watch(
         </NuxtLink>
 
         <nav class="hidden items-center gap-1 md:flex">
+          <div class="group relative">
+            <NuxtLink
+              to="/problems"
+              class="inline-flex items-center gap-1 px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {{ text('문제', 'Problems') }}
+              <ChevronDown class="h-3 w-3" />
+            </NuxtLink>
+            <div class="invisible absolute left-0 top-full z-50 w-48 pt-2 opacity-0 transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100">
+              <div class="rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+                <NuxtLink
+                  v-for="link in problemNavLinks"
+                  :key="link.href"
+                  :to="link.href"
+                  class="block rounded-sm px-3 py-2 text-sm outline-none transition-colors hover:bg-accent"
+                >
+                  {{ link.label }}
+                </NuxtLink>
+              </div>
+            </div>
+          </div>
           <NuxtLink
             v-for="link in navLinks"
             :key="link.href"
@@ -208,6 +233,18 @@ watch(
 
       <div v-if="mobileMenuOpen" id="mobile-navigation" class="border-t border-border py-4 md:hidden">
         <nav class="flex flex-col gap-1">
+          <NuxtLink to="/problems" class="px-3 py-2 text-sm text-muted-foreground hover:text-foreground">
+            {{ text('문제', 'Problems') }}
+          </NuxtLink>
+          <template v-for="link in problemNavLinks" :key="link.href">
+            <NuxtLink
+              v-if="link.href !== '/problems'"
+              :to="link.href"
+              class="px-6 py-2 text-sm text-muted-foreground hover:text-foreground"
+            >
+              {{ link.label }}
+            </NuxtLink>
+          </template>
           <NuxtLink
             v-for="link in navLinks"
             :key="link.href"

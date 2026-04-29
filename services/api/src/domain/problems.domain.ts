@@ -629,6 +629,104 @@ export class ProblemsService {
     };
   }
 
+  async randomUnsolved(
+    query: Record<string, string | undefined>,
+    user: AuthenticatedUser | undefined,
+  ) {
+    if (!user) {
+      throw new UnauthorizedException('Authentication is required.');
+    }
+
+    const track = parseProblemTrackFilter(query.track);
+    const minDifficulty = parseOptionalDifficultyIndex(query.minDifficulty);
+    const maxDifficulty = parseOptionalDifficultyIndex(query.maxDifficulty);
+    const difficulty =
+      minDifficulty !== undefined || maxDifficulty !== undefined
+        ? {
+            gte:
+              minDifficulty !== undefined && maxDifficulty !== undefined
+                ? Math.min(minDifficulty, maxDifficulty)
+                : minDifficulty,
+            lte:
+              minDifficulty !== undefined && maxDifficulty !== undefined
+                ? Math.max(minDifficulty, maxDifficulty)
+                : maxDifficulty,
+          }
+        : undefined;
+
+    const where: Prisma.ProblemWhereInput = {
+      deletedAt: null,
+      track,
+      visibility: ProblemVisibility.PUBLIC,
+      createdById: {
+        not: user.sub,
+      },
+      difficulty,
+      NOT: {
+        submissions: {
+          some: {
+            userId: user.sub,
+            kind: SubmissionKind.NORMAL,
+            verdict: SubmissionVerdict.ACCEPTED,
+          },
+        },
+      },
+    };
+
+    const total = await this.prisma.problem.count({ where });
+    if (total < 1) {
+      throw new NotFoundException('No unsolved problem matches the filters.');
+    }
+
+    const [problem] = await this.prisma.problem.findMany({
+      where,
+      orderBy: [{ trackNumber: 'asc' }, { number: 'asc' }],
+      skip: Math.floor(Math.random() * total),
+      take: 1,
+      include: {
+        createdBy: {
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+          },
+        },
+        bookmarks: {
+          where: {
+            userId: user.sub,
+          },
+          select: {
+            userId: true,
+          },
+          take: 1,
+        },
+        submissions: {
+          where: {
+            userId: user.sub,
+            kind: SubmissionKind.NORMAL,
+            verdict: SubmissionVerdict.ACCEPTED,
+          },
+          select: {
+            id: true,
+          },
+          take: 1,
+        },
+        tags: {
+          include: { tag: true },
+        },
+      },
+    });
+
+    if (!problem) {
+      throw new NotFoundException('No unsolved problem matches the filters.');
+    }
+
+    return {
+      problem: serializeProblem(problem, user),
+      candidateCount: total,
+    };
+  }
+
   async detailByTrackNumber(
     track: ProblemTrack,
     trackNumber: number,
@@ -3155,6 +3253,14 @@ export class ProblemsController {
     return this.problemsService.list(query, user);
   }
 
+  @Get('problems/random')
+  async randomUnsolved(
+    @Query() query: Record<string, string | undefined>,
+    @CurrentUser() user: AuthenticatedUser | undefined,
+  ) {
+    return this.problemsService.randomUnsolved(query, user);
+  }
+
   @Public()
   @Get('problems/track/:track/:trackNumber')
   async detailByTrackNumber(
@@ -3793,6 +3899,19 @@ function parseProblemTrackFilter(value: string | undefined) {
     return ProblemTrack.AI_ML;
   }
   throw new BadRequestException('Invalid problem track.');
+}
+
+function parseOptionalDifficultyIndex(value: string | undefined) {
+  const normalized = value?.trim();
+  if (!normalized) {
+    return undefined;
+  }
+
+  const parsed = Number(normalized);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 28) {
+    throw new BadRequestException('Invalid difficulty tier.');
+  }
+  return parsed;
 }
 
 function stripTrailingSlash(value: string) {
