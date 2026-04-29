@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { Bell, Code, Globe, Trash2 } from 'lucide-vue-next'
+import { Bell, Code, Globe, Palette, Trash2 } from 'lucide-vue-next'
 
 definePageMeta({ titleText: { ko: '설정', en: 'Settings' } })
 
 const { user, fetchMe } = useSession()
 const { localeOptions, setLocale, text } = useLocale()
+const { setThemePreference, themePreference } = useTheme()
 await fetchMe()
 
 if (!user.value) {
@@ -29,6 +30,11 @@ const [{ data, refresh }, { data: languagesData }] = await Promise.all([
 ])
 
 const languages = computed(() => languagesData.value?.items ?? [])
+const themeOptions = computed(() => [
+  { value: 'system', label: text('시스템 설정', 'System setting') },
+  { value: 'light', label: text('라이트 모드', 'Light mode') },
+  { value: 'dark', label: text('다크 모드', 'Dark mode') },
+] as const)
 
 const form = reactive({
   email: '',
@@ -62,6 +68,13 @@ function syncFormFromSettings(settings: SettingsPayload['settings'] | null | und
   form.emailNotificationsEnabled = settings.emailNotificationsEnabled
   form.submissionAlertsEnabled = settings.submissionAlertsEnabled
   setLocale(nextLocale)
+}
+
+function handleThemeChange(event: Event) {
+  const value = (event.target as HTMLSelectElement | null)?.value
+  if (value === 'light' || value === 'dark' || value === 'system') {
+    setThemePreference(value)
+  }
 }
 
 watch(
@@ -165,6 +178,31 @@ async function handleDeleteAccount() {
         </div>
         <div v-if="error" class="ui-alert ui-alert-destructive">
           {{ error }}
+        </div>
+
+        <div class="ui-card">
+          <div class="ui-card-header">
+            <div class="ui-card-title flex items-center gap-2">
+              <Palette class="h-5 w-5" />
+              {{ text('화면', 'Appearance') }}
+            </div>
+            <div class="ui-card-description">{{ text('사이트 색상 모드를 설정합니다.', 'Choose the site color mode.') }}</div>
+          </div>
+          <div class="ui-card-content">
+            <div class="space-y-2">
+              <label for="theme" class="text-sm font-medium">{{ text('테마', 'Theme') }}</label>
+              <select
+                id="theme"
+                :value="themePreference"
+                class="ui-select"
+                @change="handleThemeChange"
+              >
+                <option v-for="item in themeOptions" :key="item.value" :value="item.value">
+                  {{ item.label }}
+                </option>
+              </select>
+            </div>
+          </div>
         </div>
 
         <div class="ui-card">

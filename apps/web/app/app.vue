@@ -2,6 +2,7 @@
 const route = useRoute()
 const { locale, pick } = useLocale()
 const { fetchMe, loaded, user } = useSession()
+const { initTheme, isDark } = useTheme()
 const hasRefreshCookie = useState<boolean>('session-has-refresh-cookie', () => false)
 
 if (import.meta.server) {
@@ -22,6 +23,10 @@ if (import.meta.server) {
   }
 }
 
+onMounted(() => {
+  initTheme()
+})
+
 useHead(() => {
   const titleText = route.meta.titleText as { ko?: string; en?: string } | undefined
   const titleChunk =
@@ -34,7 +39,16 @@ useHead(() => {
     title: titleChunk || undefined,
     htmlAttrs: {
       lang: locale.value,
+      class: isDark.value ? 'dark' : undefined,
+      style: `color-scheme: ${isDark.value ? 'dark' : 'light'}`,
     },
+    script: [
+      {
+        key: 'theme-init',
+        innerHTML:
+          "(function(){try{var t=localStorage.getItem('loj-theme');var d=t==='dark'||((!t||t==='system')&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);document.documentElement.style.colorScheme=d?'dark':'light';}catch(e){}})();",
+      },
+    ],
     link: [
       {
         rel: 'icon',

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const { text } = useLocale();
+const currentYear = new Date().getFullYear();
 </script>
 
 <template>
@@ -41,6 +42,9 @@ const { text } = useLocale();
               >[removed]</a
             >
           </span>
+        </div>
+        <div class="text-xs text-muted-foreground">
+          &copy; {{ currentYear }} Leesu Online Judge. All rights reserved.
         </div>
       </div>
       <div

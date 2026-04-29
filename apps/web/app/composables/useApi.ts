@@ -25,6 +25,36 @@ function getStoredAccessToken() {
   return clientAccessToken
 }
 
+function decodeBase64Url(value: string) {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = normalized.padEnd(
+    normalized.length + ((4 - (normalized.length % 4)) % 4),
+    '=',
+  )
+
+  if (import.meta.server) {
+    return Buffer.from(padded, 'base64').toString('utf8')
+  }
+
+  const binary = window.atob(padded)
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+  return new TextDecoder().decode(bytes)
+}
+
+function isAccessTokenExpiring(token: string, skewSeconds = 30) {
+  try {
+    const payload = JSON.parse(decodeBase64Url(token.split('.')[1] ?? '')) as {
+      exp?: unknown
+    }
+    return (
+      typeof payload.exp !== 'number' ||
+      payload.exp * 1000 <= Date.now() + skewSeconds * 1000
+    )
+  } catch {
+    return true
+  }
+}
+
 function getRefreshRequestPromise() {
   if (import.meta.server) {
     const event = getRequestEventWithAccessToken()
@@ -134,7 +164,8 @@ async function ensureClientAccessToken(path: string) {
     return
   }
 
-  if (getStoredAccessToken()) {
+  const token = getStoredAccessToken()
+  if (token && !isAccessTokenExpiring(token)) {
     return
   }
 
@@ -160,7 +191,14 @@ async function ensureServerAccessToken() {
   }
 
   const event = getRequestEventWithAccessToken()
-  if (!event?.context || event.context.ojAccessToken || !hasRefreshCookie()) {
+  if (!event?.context || !hasRefreshCookie()) {
+    return
+  }
+
+  if (
+    event.context.ojAccessToken &&
+    !isAccessTokenExpiring(event.context.ojAccessToken)
+  ) {
     return
   }
 

@@ -1062,15 +1062,17 @@ async function toggleBookmark() {
               >
                 <td class="p-4 align-middle font-mono text-sm text-muted-foreground">{{ entry.rank }}</td>
                 <td class="p-4 align-middle">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <NuxtLink :to="`/profile/${entry.user.handle}`" class="font-medium hover:underline">
+                  <div class="flex min-w-0 items-center gap-1.5">
+                    <NuxtLink :to="`/profile/${entry.user.handle}`" class="truncate font-medium hover:underline">
                       {{ entry.user.displayName }}
                     </NuxtLink>
                     <span
                       v-if="entry.user.excludeFromSubmissionStatus"
-                      class="ui-badge ui-badge-outline border-sky-500/20 bg-sky-500/10 text-sky-700"
+                      :aria-label="text('가려진 유저', 'Hidden user')"
+                      class="ui-badge ui-badge-outline shrink-0 border-sky-500/20 bg-sky-500/10 px-1.5 py-0 text-[10px] text-sky-700"
+                      :title="text('가려진 유저', 'Hidden user')"
                     >
-                      {{ text('가려진 유저', 'Hidden user') }}
+                      {{ text('가림', 'Hidden') }}
                     </span>
                   </div>
                 </td>
@@ -1136,15 +1138,17 @@ async function toggleBookmark() {
               >
                 <td class="p-4 align-middle font-mono text-sm text-muted-foreground">{{ entry.rank }}</td>
                 <td class="p-4 align-middle">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <NuxtLink :to="`/profile/${entry.user.handle}`" class="font-medium hover:underline">
+                  <div class="flex min-w-0 items-center gap-1.5">
+                    <NuxtLink :to="`/profile/${entry.user.handle}`" class="truncate font-medium hover:underline">
                       {{ entry.user.displayName }}
                     </NuxtLink>
                     <span
                       v-if="entry.user.excludeFromSubmissionStatus"
-                      class="ui-badge ui-badge-outline border-sky-500/20 bg-sky-500/10 text-sky-700"
+                      :aria-label="text('가려진 유저', 'Hidden user')"
+                      class="ui-badge ui-badge-outline shrink-0 border-sky-500/20 bg-sky-500/10 px-1.5 py-0 text-[10px] text-sky-700"
+                      :title="text('가려진 유저', 'Hidden user')"
                     >
-                      {{ text('가려진 유저', 'Hidden user') }}
+                      {{ text('가림', 'Hidden') }}
                     </span>
                   </div>
                 </td>

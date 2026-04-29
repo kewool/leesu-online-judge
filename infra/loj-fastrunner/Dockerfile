@@ -13,6 +13,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/loj-fas
 FROM swift:6.0-jammy
 
 ENV DEBIAN_FRONTEND=noninteractive
+ENV NODE_PATH=/usr/local/lib/node_modules
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -26,6 +27,7 @@ RUN apt-get update \
         nasm \
         nodejs \
         npm \
+        ocaml-nox \
         openjdk-17-jdk-headless \
         php-cli \
         pypy3 \
@@ -39,7 +41,7 @@ RUN apt-get update \
     && ln -sf /opt/kotlinc/bin/kotlinc /usr/local/bin/kotlinc \
     && ln -sf /opt/kotlinc/bin/kotlin /usr/local/bin/kotlin \
     && rm -f /tmp/kotlin-compiler.zip \
-    && npm install -g typescript@4.9.5 \
+    && npm install -g typescript@4.9.5 taheui@0.2.1 \
     && rm -rf /var/lib/apt/lists/* \
     && rm -rf /root/.npm \
     && groupadd --gid 50000 lojrunner \
@@ -50,6 +52,11 @@ RUN apt-get update \
 COPY --from=build /out/loj-fastrunner /usr/local/bin/loj-fastrunner
 COPY --from=build /out/loj-sandboxd /usr/local/bin/loj-sandboxd
 COPY --from=build /out/loj-secure-exec /usr/local/bin/loj-secure-exec
+COPY tools/loj-aheui-runner.js /usr/local/bin/loj-aheui-runner
+COPY tools/loj-brainfuck.py /usr/local/bin/loj-brainfuck
+COPY tools/loj-text-runner.py /usr/local/bin/loj-text-runner
+COPY tools/loj-umjunsik.py /usr/local/bin/loj-umjunsik
+RUN chmod 0755 /usr/local/bin/loj-aheui-runner /usr/local/bin/loj-brainfuck /usr/local/bin/loj-text-runner /usr/local/bin/loj-umjunsik
 
 EXPOSE 4020
 

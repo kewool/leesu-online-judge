@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronDown, LogOut, Menu, Settings, Shield, User, X } from 'lucide-vue-next'
+import { ChevronDown, LogOut, Menu, Moon, Settings, Shield, Sun, User, X } from 'lucide-vue-next'
 
 const route = useRoute()
 const mobileMenuOpen = ref(false)
@@ -7,6 +7,7 @@ const userMenuOpen = ref(false)
 const menuRoot = ref<HTMLElement | null>(null)
 const { user, logout, loaded } = useSession()
 const { text } = useLocale()
+const { isDark, toggleTheme } = useTheme()
 
 const navLinks = computed(() => [
   { href: '/problems', label: text('문제', 'Problems') },
@@ -87,6 +88,16 @@ watch(
         </nav>
 
         <div class="hidden items-center gap-2 md:flex">
+          <button
+            type="button"
+            class="ui-button ui-button-ghost ui-button-size-icon"
+            :aria-label="isDark ? text('라이트 모드로 전환', 'Switch to light mode') : text('다크 모드로 전환', 'Switch to dark mode')"
+            @click="toggleTheme"
+          >
+            <Sun v-if="isDark" class="h-4 w-4" />
+            <Moon v-else class="h-4 w-4" />
+          </button>
+
           <template v-if="user">
             <div class="relative">
               <button
@@ -215,6 +226,17 @@ watch(
         </nav>
 
         <div class="mt-4 flex flex-col gap-2 border-t border-border px-3 pt-4">
+          <button
+            type="button"
+            class="flex items-center justify-between py-2 text-left text-sm"
+            :aria-label="isDark ? text('라이트 모드로 전환', 'Switch to light mode') : text('다크 모드로 전환', 'Switch to dark mode')"
+            @click="toggleTheme"
+          >
+            <span>{{ isDark ? text('라이트 모드', 'Light mode') : text('다크 모드', 'Dark mode') }}</span>
+            <Sun v-if="isDark" class="h-4 w-4" />
+            <Moon v-else class="h-4 w-4" />
+          </button>
+
           <template v-if="user">
             <NuxtLink :to="`/profile/${currentHandle}`" class="py-2 text-sm">
               {{ text('프로필', 'Profile') }}

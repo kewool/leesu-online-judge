@@ -80,6 +80,7 @@ export default defineNuxtConfig({
     public: {
       apiBaseUrl: process.env.NUXT_PUBLIC_API_BASE_URL ?? 'http://localhost:4000',
       siteUrl: process.env.NUXT_PUBLIC_SITE_URL ?? '',
+      gaMeasurementId: process.env.NUXT_PUBLIC_GA_MEASUREMENT_ID ?? '',
     },
   },
 })

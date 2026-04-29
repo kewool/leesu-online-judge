@@ -1,6 +1,8 @@
 export const DEFAULT_LANGUAGE_KEY = 'python3'
 
 export const LANGUAGE_LABELS: Record<string, string> = {
+  aheui: '아희',
+  brainfuck: 'Brainfuck',
   c: 'C',
   cpp17: 'C++17',
   csharp: 'C#',
@@ -9,16 +11,22 @@ export const LANGUAGE_LABELS: Record<string, string> = {
   javascript: 'JavaScript',
   kotlin: 'Kotlin',
   nasm64: 'Assembly x64 (NASM)',
+  ocaml: 'OCaml',
   php: 'PHP',
   pypy3: 'PyPy 3',
   python3: 'Python 3',
   ruby: 'Ruby',
   rust: 'Rust',
   swift: 'Swift',
+  text: 'Text',
   typescript: 'TypeScript',
+  umjunsik: '엄랭',
 }
 
 const LANGUAGE_TEMPLATES: Record<string, string> = {
+  aheui: `밣밞따바다맣박박나밞따박다밞따박다맣박박나밞따받다밞따바다맣박박나밞따받다밞따바다맣박박나밞따받다밞따받다맣밤밞따밣다맣받밞따발다맣박박나밞따밤다밞따박다맣박박나밞따받다밞따받다맣박박나밞따받다밞따밦다맣박박나밞따받다밞따바다맣박박나밞따박다밞따박박나다맣받밞따밦다맣박박나밞따박박나다맣하
+`,
+  brainfuck: buildBrainfuckOutputTemplate('Hello, world!\n'),
   c: `#include <stdio.h>
 
 int main(void) {
@@ -80,6 +88,9 @@ _start:
     xor rdi, rdi
     syscall
 `,
+  ocaml: `let () =
+  print_endline "Hello, world!"
+`,
   php: `<?php
 echo "Hello, world!\\n";
 `,
@@ -105,8 +116,58 @@ if __name__ == "__main__":
 `,
   swift: `print("Hello, world!")
 `,
+  text: `Hello, world!
+`,
   typescript: `console.log("Hello, world!");
 `,
+  umjunsik: buildUmjunsikOutputTemplate('Hello, world!\n'),
+}
+
+function buildBrainfuckOutputTemplate(output: string) {
+  const bytes = new TextEncoder().encode(output)
+  const code: string[] = []
+  let current = 0
+
+  for (const byte of bytes) {
+    const diff = (byte - current + 256) % 256
+    code.push(diff <= 128 ? '+'.repeat(diff) : '-'.repeat(256 - diff))
+    code.push('.')
+    current = byte
+  }
+
+  return code.join('')
+}
+
+function buildUmjunsikOutputTemplate(output: string) {
+  const lines = Array.from(output, (char) => {
+    const expression = factorize(char.codePointAt(0) ?? 0)
+      .map((factor) => '.'.repeat(factor))
+      .join(' ')
+    return `식${expression}ㅋ`
+  })
+
+  return `어떻게
+${lines.join('\n')}
+이 사람이름이냐ㅋㅋ
+`
+}
+
+function factorize(value: number) {
+  const factors: number[] = []
+  let rest = value
+  let divisor = 2
+
+  while (divisor * divisor <= rest) {
+    while (rest % divisor === 0) {
+      factors.push(divisor)
+      rest /= divisor
+    }
+    divisor += 1
+  }
+  if (rest > 1) {
+    factors.push(rest)
+  }
+  return factors
 }
 
 export function getLanguageTemplate(languageKey?: string | null) {

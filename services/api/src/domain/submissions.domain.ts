@@ -537,6 +537,7 @@ export class SubmissionsService {
             select: {
               handle: true,
               displayName: true,
+              excludeFromSubmissionStatus: true,
             },
           },
         },

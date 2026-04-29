@@ -3,13 +3,35 @@ export type OgMeta = {
   description: string
   url: string
   image: string
+  locale?: OgLocale
+  siteName?: string
   type?: 'article' | 'profile' | 'website'
 }
 
-const siteName = 'Leesu Online Judge'
-const defaultDescription =
-  'Solve algorithm problems, submit code, and track progress on Leesu Online Judge.'
+export type OgLocale = 'ko' | 'en'
+
+const siteNames: Record<OgLocale, string> = {
+  ko: '리수 온라인 저지',
+  en: 'Leesu Online Judge',
+}
+const defaultDescriptions: Record<OgLocale, string> = {
+  ko: '리수 온라인 저지에서 알고리즘 문제를 풀고, 코드를 제출하고, 성장 과정을 기록해 보세요.',
+  en: 'Solve algorithm problems, submit code, and track progress on Leesu Online Judge.',
+}
 const defaultImagePath = '/og/default.png'
+
+export function resolveOgLocale(acceptLanguage: string | undefined): OgLocale {
+  const preferred = (acceptLanguage ?? '').split(',')[0]?.trim().toLowerCase()
+  return preferred?.startsWith('en') ? 'en' : 'ko'
+}
+
+export function getOgSiteName(locale: OgLocale = 'ko') {
+  return siteNames[locale]
+}
+
+export function getOgDefaultDescription(locale: OgLocale = 'ko') {
+  return defaultDescriptions[locale]
+}
 
 export function normalizeSiteUrl(value: string | undefined, fallback: string) {
   const siteUrl = (value || fallback).trim() || fallback
@@ -26,17 +48,26 @@ export function absoluteUrl(siteUrl: string, value: string | undefined | null) {
   return `${siteUrl}${value.startsWith('/') ? value : `/${value}`}`
 }
 
-export function createDefaultOgMeta(siteUrl: string, path = '/') {
+export function createDefaultOgMeta(
+  siteUrl: string,
+  path = '/',
+  locale: OgLocale = 'ko',
+) {
   return {
-    title: siteName,
-    description: defaultDescription,
+    title: getOgSiteName(locale),
+    description: getOgDefaultDescription(locale),
     url: absoluteUrl(siteUrl, path),
     image: absoluteUrl(siteUrl, defaultImagePath),
+    locale,
+    siteName: getOgSiteName(locale),
     type: 'website' as const,
   }
 }
 
-export function cleanText(value: unknown, fallback = defaultDescription) {
+export function cleanText(
+  value: unknown,
+  fallback = getOgDefaultDescription('ko'),
+) {
   if (typeof value !== 'string') return fallback
 
   const text = value
@@ -60,6 +91,8 @@ export function truncateText(value: string, maxLength = 160) {
 }
 
 export function renderOgHtml(meta: OgMeta) {
+  const locale = meta.locale ?? 'ko'
+  const siteName = meta.siteName ?? getOgSiteName(locale)
   const title = escapeHtml(meta.title)
   const description = escapeHtml(truncateText(meta.description))
   const url = escapeHtml(meta.url)
@@ -68,7 +101,7 @@ export function renderOgHtml(meta: OgMeta) {
 
   return [
     '<!doctype html>',
-    '<html lang="ko">',
+    `<html lang="${locale}">`,
     '<head>',
     '<meta charset="utf-8">',
     '<meta name="viewport" content="width=device-width, initial-scale=1">',

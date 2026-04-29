@@ -8,6 +8,7 @@ const emit = defineEmits<{
   'update:token': [value: string]
 }>()
 
+const { isDark } = useTheme()
 const container = ref<HTMLDivElement | null>(null)
 const widgetId = ref<string | number | null>(null)
 
@@ -76,7 +77,7 @@ async function renderWidget() {
   container.value.innerHTML = ''
   widgetId.value = window.turnstile.render(container.value, {
     sitekey: props.siteKey,
-    theme: 'light',
+    theme: isDark.value ? 'dark' : 'light',
     callback: (token: string) => emit('update:token', token),
     'expired-callback': () => emit('update:token', ''),
     'error-callback': () => emit('update:token', ''),
@@ -103,6 +104,11 @@ watch(
     void renderWidget()
   },
 )
+
+watch(isDark, async () => {
+  await nextTick()
+  void renderWidget()
+})
 
 onBeforeUnmount(() => {
   if (window.turnstile && widgetId.value !== null) {

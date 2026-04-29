@@ -269,13 +269,17 @@ onBeforeUnmount(() => {
           <div class="grid grid-cols-2 gap-3 text-xs text-muted-foreground">
             <div>
               <div>{{ text('사용자', 'User') }}</div>
-              <div class="mt-1 flex flex-wrap items-center gap-2">
-                <span class="font-medium text-foreground">{{ submission.user.displayName }}</span>
+              <div class="mt-1 flex min-w-0 items-center gap-1.5">
+                <span class="truncate font-medium text-foreground">
+                  {{ submission.user.displayName }}
+                </span>
                 <span
                   v-if="submission.user.excludeFromSubmissionStatus"
-                  class="ui-badge ui-badge-outline border-sky-500/20 bg-sky-500/10 text-sky-700"
+                  :aria-label="text('가려진 유저', 'Hidden user')"
+                  class="ui-badge ui-badge-outline shrink-0 border-sky-500/20 bg-sky-500/10 px-1.5 py-0 text-[10px] text-sky-700"
+                  :title="text('가려진 유저', 'Hidden user')"
                 >
-                  {{ text('가려진 유저', 'Hidden user') }}
+                  {{ text('가림', 'Hidden') }}
                 </span>
               </div>
             </div>
@@ -334,15 +338,17 @@ onBeforeUnmount(() => {
                 </div>
               </td>
               <td class="p-4 align-middle">
-                <div class="flex flex-wrap items-center gap-2">
-                  <NuxtLink :to="`/profile/${submission.user.handle}`" class="text-muted-foreground hover:underline">
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <NuxtLink :to="`/profile/${submission.user.handle}`" class="truncate text-muted-foreground hover:underline">
                     {{ submission.user.displayName }}
                   </NuxtLink>
                   <span
                     v-if="submission.user.excludeFromSubmissionStatus"
-                    class="ui-badge ui-badge-outline border-sky-500/20 bg-sky-500/10 text-sky-700"
+                    :aria-label="text('가려진 유저', 'Hidden user')"
+                    class="ui-badge ui-badge-outline shrink-0 border-sky-500/20 bg-sky-500/10 px-1.5 py-0 text-[10px] text-sky-700"
+                    :title="text('가려진 유저', 'Hidden user')"
                   >
-                    {{ text('가려진 유저', 'Hidden user') }}
+                    {{ text('가림', 'Hidden') }}
                   </span>
                 </div>
               </td>

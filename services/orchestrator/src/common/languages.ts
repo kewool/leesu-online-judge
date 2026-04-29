@@ -1,4 +1,6 @@
 export const FAST_RUNNER_SUPPORTED_LANGUAGE_KEYS = [
+  'aheui',
+  'brainfuck',
   'c',
   'cpp17',
   'csharp',
@@ -7,13 +9,16 @@ export const FAST_RUNNER_SUPPORTED_LANGUAGE_KEYS = [
   'javascript',
   'kotlin',
   'nasm64',
+  'ocaml',
   'php',
   'pypy3',
   'python3',
   'ruby',
   'rust',
   'swift',
+  'text',
   'typescript',
+  'umjunsik',
 ] as const;
 
 export type FastRunnerSupportedLanguageKey =

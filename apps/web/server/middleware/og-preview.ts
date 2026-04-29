@@ -4,10 +4,14 @@ import {
   absoluteUrl,
   cleanText,
   createDefaultOgMeta,
+  getOgDefaultDescription,
+  getOgSiteName,
   normalizeSiteUrl,
   renderOgHtml,
+  resolveOgLocale,
   truncateText,
   type OgMeta,
+  type OgLocale,
 } from '../utils/og'
 
 const socialCrawlerPattern =
@@ -88,10 +92,12 @@ export default defineEventHandler(async (event) => {
     requestOrigin,
   )
   const acceptLanguage = getHeader(event, 'accept-language') ?? 'ko'
+  const locale = resolveOgLocale(acceptLanguage)
 
   const meta = await resolveOgMeta({
     apiBaseUrl,
     acceptLanguage,
+    locale,
     path,
     siteUrl,
   })
@@ -104,6 +110,7 @@ export default defineEventHandler(async (event) => {
 async function resolveOgMeta(context: {
   apiBaseUrl: string
   acceptLanguage: string
+  locale: OgLocale
   path: string
   siteUrl: string
 }): Promise<OgMeta> {
@@ -140,13 +147,21 @@ async function resolveOgMeta(context: {
     const post = response?.post
     if (post) {
       return {
-        title: `${post.title} | Leesu Online Judge`,
+        title: withSiteTitle(post.title, context.locale),
         description: cleanText(
           post.contentMd,
           post.author?.displayName
-            ? `Post by ${post.author.displayName}`
-            : 'Read this post on Leesu Online Judge.',
+            ? textByLocale(context.locale, {
+                ko: `${post.author.displayName}님의 게시글`,
+                en: `Post by ${post.author.displayName}`,
+              })
+            : textByLocale(context.locale, {
+                ko: '리수 온라인 저지의 게시글을 확인해 보세요.',
+                en: 'Read this post on Leesu Online Judge.',
+              }),
         ),
+        locale: context.locale,
+        siteName: getOgSiteName(context.locale),
         url: absoluteUrl(context.siteUrl, context.path),
         image: absoluteUrl(
           context.siteUrl,
@@ -169,11 +184,19 @@ async function resolveOgMeta(context: {
     if (workbook) {
       const count =
         typeof workbook.problemCount === 'number'
-          ? `${workbook.problemCount} problems`
-          : 'Problem workbook'
+          ? textByLocale(context.locale, {
+              ko: `${workbook.problemCount}문제`,
+              en: `${workbook.problemCount} problems`,
+            })
+          : textByLocale(context.locale, {
+              ko: '문제집',
+              en: 'Problem workbook',
+            })
       return {
-        title: `${workbook.title} | Leesu Online Judge`,
+        title: withSiteTitle(workbook.title, context.locale),
         description: cleanText(workbook.description, count),
+        locale: context.locale,
+        siteName: getOgSiteName(context.locale),
         url: absoluteUrl(context.siteUrl, context.path),
         image: absoluteUrl(
           context.siteUrl,
@@ -201,11 +224,19 @@ async function resolveOgMeta(context: {
       const solvedCount = user.publicSolvedCount ?? user.solvedCount
       const summary =
         typeof solvedCount === 'number'
-          ? `${solvedCount} solved / ${user.submissionCount ?? 0} submissions`
-          : `@${user.handle} on Leesu Online Judge`
+          ? textByLocale(context.locale, {
+              ko: `${solvedCount}문제 해결 / 제출 ${user.submissionCount ?? 0}회`,
+              en: `${solvedCount} solved / ${user.submissionCount ?? 0} submissions`,
+            })
+          : textByLocale(context.locale, {
+              ko: `리수 온라인 저지의 @${user.handle}`,
+              en: `@${user.handle} on Leesu Online Judge`,
+            })
       return {
-        title: `${user.displayName} (@${user.handle}) | Leesu Online Judge`,
+        title: withSiteTitle(`${user.displayName} (@${user.handle})`, context.locale),
         description: cleanText(user.bio, summary),
+        locale: context.locale,
+        siteName: getOgSiteName(context.locale),
         url: absoluteUrl(context.siteUrl, context.path),
         image: absoluteUrl(
           context.siteUrl,
@@ -219,12 +250,13 @@ async function resolveOgMeta(context: {
     }
   }
 
-  return resolveStaticOgMeta(context.siteUrl, context.path)
+  return resolveStaticOgMeta(context.siteUrl, context.path, context.locale)
 }
 
 function buildProblemOgMeta(
   context: {
     path: string
+    locale: OgLocale
     siteUrl: string
   },
   problem: ProblemResponse['problem'] | undefined,
@@ -236,18 +268,25 @@ function buildProblemOgMeta(
   if (!problem) return null
 
   const labelNumber = options.labelNumber ?? problem.number
-  const title = `#${labelNumber} ${problem.title} | Leesu Online Judge`
+  const title = withSiteTitle(`#${labelNumber} ${problem.title}`, context.locale)
   const baseDescription = cleanText(
     problem.summary || problem.description || problem.statementMd,
+    getOgDefaultDescription(context.locale),
   )
   const stats = [
     options.imageTrack,
     problem.problemTier,
     typeof problem.acceptedCount === 'number'
-      ? `${problem.acceptedCount} accepted`
+      ? textByLocale(context.locale, {
+          ko: `정답 ${problem.acceptedCount}회`,
+          en: `${problem.acceptedCount} accepted`,
+        })
       : '',
     typeof problem.submissionCount === 'number'
-      ? `${problem.submissionCount} submissions`
+      ? textByLocale(context.locale, {
+          ko: `제출 ${problem.submissionCount}회`,
+          en: `${problem.submissionCount} submissions`,
+        })
       : '',
   ].filter(Boolean)
 
@@ -256,6 +295,8 @@ function buildProblemOgMeta(
     description: stats.length
       ? `${stats.join(' / ')}. ${baseDescription}`
       : baseDescription,
+    locale: context.locale,
+    siteName: getOgSiteName(context.locale),
     url: absoluteUrl(context.siteUrl, context.path),
     image: absoluteUrl(
       context.siteUrl,
@@ -269,52 +310,74 @@ function buildProblemOgMeta(
   }
 }
 
-function resolveStaticOgMeta(siteUrl: string, path: string): OgMeta {
-  const defaults = createDefaultOgMeta(siteUrl, path)
+function resolveStaticOgMeta(siteUrl: string, path: string, locale: OgLocale): OgMeta {
+  const defaults = createDefaultOgMeta(siteUrl, path, locale)
   const pageMeta: Record<
     string,
-    Pick<OgMeta, 'title' | 'description'> & { imageSlug: string }
+    { title: Record<OgLocale, string>; description: Record<OgLocale, string>; imageSlug: string }
   > = {
     '/': {
-      title: 'Leesu Online Judge',
-      description:
-        'Solve algorithm problems, submit code, and track progress on Leesu Online Judge.',
+      title: { ko: '리수 온라인 저지', en: 'Leesu Online Judge' },
+      description: {
+        ko: '리수 온라인 저지에서 알고리즘 문제를 풀고, 코드를 제출하고, 성장 과정을 기록해 보세요.',
+        en: 'Solve algorithm problems, submit code, and track progress on Leesu Online Judge.',
+      },
       imageSlug: 'home',
     },
     '/problems': {
-      title: 'Problems | Leesu Online Judge',
-      description: 'Browse algorithm problems and submit solutions.',
+      title: { ko: '문제 | 리수 온라인 저지', en: 'Problems | Leesu Online Judge' },
+      description: {
+        ko: '알고리즘 문제를 둘러보고 풀이를 제출해 보세요.',
+        en: 'Browse algorithm problems and submit solutions.',
+      },
       imageSlug: 'problems',
     },
     '/board': {
-      title: 'Board | Leesu Online Judge',
-      description: 'Read discussions, questions, and announcements.',
+      title: { ko: '게시판 | 리수 온라인 저지', en: 'Board | Leesu Online Judge' },
+      description: {
+        ko: '토론, 질문, 공지사항을 확인해 보세요.',
+        en: 'Read discussions, questions, and announcements.',
+      },
       imageSlug: 'board',
     },
     '/workbooks': {
-      title: 'Workbooks | Leesu Online Judge',
-      description: 'Practice with curated problem workbooks.',
+      title: { ko: '문제집 | 리수 온라인 저지', en: 'Workbooks | Leesu Online Judge' },
+      description: {
+        ko: '선별된 문제집으로 연습해 보세요.',
+        en: 'Practice with curated problem workbooks.',
+      },
       imageSlug: 'workbooks',
     },
     '/ranking': {
-      title: 'Ranking | Leesu Online Judge',
-      description: 'Check user rankings and progress.',
+      title: { ko: '랭킹 | 리수 온라인 저지', en: 'Ranking | Leesu Online Judge' },
+      description: {
+        ko: '사용자 랭킹과 성장 흐름을 확인해 보세요.',
+        en: 'Check user rankings and progress.',
+      },
       imageSlug: 'ranking',
     },
     '/categories': {
-      title: 'Categories | Leesu Online Judge',
-      description: 'Browse problems by category.',
+      title: { ko: '분류 | 리수 온라인 저지', en: 'Categories | Leesu Online Judge' },
+      description: {
+        ko: '분류별로 문제를 찾아보세요.',
+        en: 'Browse problems by category.',
+      },
       imageSlug: 'categories',
     },
     '/duels': {
-      title: '1vs1 | Leesu Online Judge',
-      description: 'Match with another user and solve a problem in real time.',
+      title: { ko: '1vs1 | 리수 온라인 저지', en: '1vs1 | Leesu Online Judge' },
+      description: {
+        ko: '다른 사용자와 실시간으로 문제를 풀어 보세요.',
+        en: 'Match with another user and solve a problem in real time.',
+      },
       imageSlug: 'duels',
     },
     '/ai-ml': {
-      title: 'AI/ML | Leesu Online Judge',
-      description:
-        'Solve neural network, numerical computing, and machine learning implementation problems.',
+      title: { ko: 'AI/ML | 리수 온라인 저지', en: 'AI/ML | Leesu Online Judge' },
+      description: {
+        ko: '신경망, 수치 계산, 머신러닝 구현 문제를 풀어 보세요.',
+        en: 'Solve neural network, numerical computing, and machine learning implementation problems.',
+      },
       imageSlug: 'ai-ml',
     },
   }
@@ -324,10 +387,18 @@ function resolveStaticOgMeta(siteUrl: string, path: string): OgMeta {
 
   return {
     ...defaults,
-    title: meta.title,
-    description: truncateText(meta.description),
+    title: meta.title[locale],
+    description: truncateText(meta.description[locale]),
     image: absoluteUrl(siteUrl, `/og/pages/${meta.imageSlug}.png`),
   }
+}
+
+function withSiteTitle(title: string, locale: OgLocale) {
+  return `${title} | ${getOgSiteName(locale)}`
+}
+
+function textByLocale(locale: OgLocale, value: Record<OgLocale, string>) {
+  return value[locale]
 }
 
 function buildOgImagePath(

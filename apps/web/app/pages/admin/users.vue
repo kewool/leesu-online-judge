@@ -191,6 +191,7 @@ async function updateRole() {
       },
     })
     await reloadAdminData()
+    clearProgressData()
   } catch (error: any) {
     errorMessage.value =
       error?.data?.message ??

@@ -21,6 +21,10 @@ const { data: workbooksData, status: workbooksStatus } = await useAsyncData(
   'home-workbooks',
   () => useApi<any>('/workbooks?page=1&pageSize=3'),
 )
+const { data: submissionsData } = await useAsyncData(
+  'home-submissions',
+  () => useApi<any>('/submissions?page=1&pageSize=1'),
+)
 const { data: postsData, status: postsStatus } = await useAsyncData(
   'home-posts',
   () => useApi<any>('/posts?page=1&pageSize=3'),
@@ -37,7 +41,7 @@ const postsLoading = computed(() => postsStatus.value === 'pending')
 const totals = computed(() => ({
   problems: problemsData.value?.pagination?.total ?? null,
   workbooks: workbooksData.value?.pagination?.total ?? null,
-  posts: postsData.value?.pagination?.total ?? null,
+  submissions: submissionsData.value?.pagination?.total ?? null,
 }))
 
 const formatTotal = (value: number | null) => value == null ? '-' : value.toLocaleString()
@@ -113,8 +117,8 @@ useHead(() => ({
               <div class="text-sm text-muted-foreground">{{ text('문제집', 'Workbooks') }}</div>
             </div>
             <div class="text-center sm:col-span-2 lg:col-span-1">
-              <div class="mb-1 text-3xl font-bold">{{ formatTotal(totals.posts) }}</div>
-              <div class="text-sm text-muted-foreground">{{ text('게시글', 'Posts') }}</div>
+              <div class="mb-1 text-3xl font-bold">{{ formatTotal(totals.submissions) }}</div>
+              <div class="text-sm text-muted-foreground">{{ text('누적 제출', 'Submissions') }}</div>
             </div>
           </div>
         </div>
