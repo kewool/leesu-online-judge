@@ -735,8 +735,12 @@ export class ProblemsService {
         },
       },
     });
-    const total = allTags.length;
-    const tags = allTags
+    const visibleTags =
+      track && id === undefined
+        ? allTags.filter((tag) => tag._count.problems > 0)
+        : allTags;
+    const total = visibleTags.length;
+    const tags = visibleTags
       .sort((left, right) => compareProblemTags(left, right, sort))
       .slice((page - 1) * pageSize, page * pageSize);
 

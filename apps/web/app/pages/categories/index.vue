@@ -5,9 +5,16 @@ const route = useRoute()
 const router = useRouter()
 const { text } = useLocale()
 
+type ProblemTrack = 'ALGORITHM' | 'AI_ML'
+
 const sortOptions = computed(() => [
   { value: 'popular', label: text('문제 많은 순', 'Most problems') },
   { value: 'name', label: text('이름순', 'Name') },
+])
+
+const trackOptions = computed<Array<{ value: ProblemTrack; label: string }>>(() => [
+  { value: 'ALGORITHM', label: text('알고리즘', 'Algorithm') },
+  { value: 'AI_ML', label: 'AI/ML' },
 ])
 
 function getQueryValue(key: string) {
@@ -15,19 +22,32 @@ function getQueryValue(key: string) {
   return typeof value === 'string' ? value : ''
 }
 
+function getTrackQueryValue(): ProblemTrack {
+  return getQueryValue('track') === 'AI_ML' ? 'AI_ML' : 'ALGORITHM'
+}
+
 const search = ref(getQueryValue('search'))
 const sort = ref(sortOptions.value.some((item) => item.value === getQueryValue('sort')) ? getQueryValue('sort') : 'popular')
+const selectedTrack = ref<ProblemTrack>(getTrackQueryValue())
 const page = ref(Number(getQueryValue('page')) > 0 ? Number(getQueryValue('page')) : 1)
 const pageSize = 24
 
-watch([search, sort], () => {
+watch([search, sort, selectedTrack], () => {
   page.value = 1
 })
+
+watch(
+  () => route.query.track,
+  () => {
+    selectedTrack.value = getTrackQueryValue()
+  },
+)
 
 const routeQuery = computed<Record<string, string>>(() => {
   const query: Record<string, string> = {}
   if (search.value.trim()) query.search = search.value.trim()
   if (sort.value !== 'popular') query.sort = sort.value
+  if (selectedTrack.value !== 'ALGORITHM') query.track = selectedTrack.value
   if (page.value > 1) query.page = String(page.value)
   return query
 })
@@ -37,7 +57,7 @@ const queryString = computed(() => {
     page: String(page.value),
     pageSize: String(pageSize),
     sort: sort.value,
-    track: 'ALGORITHM',
+    track: selectedTrack.value,
   })
 
   if (search.value.trim()) params.set('search', search.value.trim())
@@ -71,6 +91,13 @@ const { data, refresh } = await useAsyncData(
 
 const categories = computed(() => data.value?.items ?? [])
 const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
+
+function getCategoryPath(categoryId: number | string) {
+  const path = `/categories/${categoryId}`
+  return selectedTrack.value === 'AI_ML'
+    ? { path, query: { track: selectedTrack.value } }
+    : path
+}
 </script>
 
 <template>
@@ -84,7 +111,7 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
       </div>
 
       <div class="mb-6 border border-border p-4">
-        <div class="grid gap-3 md:grid-cols-[1fr_220px_auto]">
+        <div class="grid gap-3 md:grid-cols-[1fr_180px_220px_auto]">
           <div>
             <label class="mb-2 block text-sm font-medium">{{ text('검색', 'Search') }}</label>
             <input
@@ -93,6 +120,14 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
               :placeholder="text('카테고리 이름 검색', 'Search category names')"
               class="ui-input"
             />
+          </div>
+          <div>
+            <label class="mb-2 block text-sm font-medium">{{ text('분류', 'Track') }}</label>
+            <select v-model="selectedTrack" class="ui-select">
+              <option v-for="option in trackOptions" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
           </div>
           <div>
             <label class="mb-2 block text-sm font-medium">{{ text('정렬', 'Sort') }}</label>
@@ -116,7 +151,7 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
         <NuxtLink
           v-for="category in categories"
           :key="category.id"
-          :to="`/categories/${category.id}`"
+          :to="getCategoryPath(category.id)"
           class="flex items-center justify-between gap-4 border-b border-border px-4 py-3 transition-colors hover:bg-muted/40 last:border-b-0"
         >
           <div class="min-w-0">

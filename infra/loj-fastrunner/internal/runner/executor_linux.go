@@ -67,6 +67,7 @@ func (executor linuxExecutor) Run(ctx context.Context, spec ExecSpec) (ExecResul
 	cmd.Dir = spec.Dir
 	cmd.Env = []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"NODE_PATH=/usr/local/lib/node_modules",
 		"HOME=" + spec.Dir,
 		"TMPDIR=" + tmpDir,
 		"XDG_CACHE_HOME=" + filepath.Join(tmpDir, "xdg-cache"),

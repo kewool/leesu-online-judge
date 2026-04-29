@@ -322,7 +322,7 @@ function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
         <div class="mb-4">
           <div class="mb-2 flex items-center justify-between gap-3">
             <label class="text-sm font-medium">{{ text('인기 태그', 'Popular tags') }}</label>
-            <NuxtLink to="/categories" class="text-sm text-muted-foreground hover:text-foreground">
+            <NuxtLink to="/categories?track=AI_ML" class="text-sm text-muted-foreground hover:text-foreground">
               {{ text('전체 카테고리 보기', 'View all categories') }}
             </NuxtLink>
           </div>

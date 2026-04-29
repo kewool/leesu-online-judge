@@ -8,6 +8,8 @@ const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
 const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
+type ProblemTrack = 'ALGORITHM' | 'AI_ML'
+
 const sortOptions = computed(() => [
   { value: 'number_asc', label: text('번호 오름차순', 'Number ascending') },
   { value: 'difficulty_asc', label: text('쉬운 순', 'Easier first') },
@@ -23,9 +25,18 @@ const statusOptions = computed(() => [
   { value: 'unsolved', label: text('아직 못 푼 문제', 'Unsolved') },
 ])
 
+const trackOptions = computed<Array<{ value: ProblemTrack; label: string }>>(() => [
+  { value: 'ALGORITHM', label: text('알고리즘', 'Algorithm') },
+  { value: 'AI_ML', label: 'AI/ML' },
+])
+
 function getQueryValue(key: string) {
   const value = route.query[key]
   return typeof value === 'string' ? value : ''
+}
+
+function getTrackQueryValue(): ProblemTrack {
+  return getQueryValue('track') === 'AI_ML' ? 'AI_ML' : 'ALGORITHM'
 }
 
 function getInitialTier(key: 'minDifficulty' | 'maxDifficulty') {
@@ -40,14 +51,22 @@ const categoryId = computed(() => String(route.params.category))
 const search = ref(getQueryValue('search'))
 const sort = ref(sortOptions.value.some((item) => item.value === getQueryValue('sort')) ? getQueryValue('sort') : 'number_asc')
 const status = ref(user.value && statusOptions.value.some((item) => item.value === getQueryValue('status')) ? getQueryValue('status') : 'all')
+const selectedTrack = ref<ProblemTrack>(getTrackQueryValue())
 const minDifficulty = ref(getInitialTier('minDifficulty'))
 const maxDifficulty = ref(getInitialTier('maxDifficulty'))
 const page = ref(Number(getQueryValue('page')) > 0 ? Number(getQueryValue('page')) : 1)
 const pageSize = 20
 
-watch([categoryId, search, sort, status, minDifficulty, maxDifficulty], () => {
+watch([categoryId, search, sort, status, selectedTrack, minDifficulty, maxDifficulty], () => {
   page.value = 1
 })
+
+watch(
+  () => route.query.track,
+  () => {
+    selectedTrack.value = getTrackQueryValue()
+  },
+)
 
 watch(
   () => user.value?.id ?? '',
@@ -72,6 +91,7 @@ const routeQuery = computed<Record<string, string>>(() => {
   if (search.value.trim()) query.search = search.value.trim()
   if (sort.value !== 'number_asc') query.sort = sort.value
   if (user.value && status.value !== 'all') query.status = status.value
+  if (selectedTrack.value !== 'ALGORITHM') query.track = selectedTrack.value
   if (normalizedDifficulty.value.min !== null) query.minDifficulty = String(normalizedDifficulty.value.min)
   if (normalizedDifficulty.value.max !== null) query.maxDifficulty = String(normalizedDifficulty.value.max)
   if (page.value > 1) query.page = String(page.value)
@@ -81,7 +101,7 @@ const routeQuery = computed<Record<string, string>>(() => {
 const queryString = computed(() => {
   const params = new URLSearchParams({
     tagId: categoryId.value,
-    track: 'ALGORITHM',
+    track: selectedTrack.value,
     page: String(page.value),
     pageSize: String(pageSize),
     sort: sort.value,
@@ -120,19 +140,24 @@ const { data, refresh } = await useAsyncData(
 )
 
 const { data: categoryData } = await useAsyncData(
-  () => `category-detail-${categoryId.value}`,
+  () => `category-detail-${selectedTrack.value}-${categoryId.value}`,
   async () => {
     const response = await useApi<any>(
-      `/problem-tags?id=${encodeURIComponent(categoryId.value)}&track=ALGORITHM&page=1&pageSize=1`,
+      `/problem-tags?id=${encodeURIComponent(categoryId.value)}&track=${selectedTrack.value}&page=1&pageSize=1`,
     )
     return response?.items?.[0] ?? null
   },
-  { watch: [categoryId] },
+  { watch: [categoryId, selectedTrack] },
 )
 
 const problems = computed(() => data.value?.items ?? [])
 const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize, total: 0 })
 const categoryName = computed(() => categoryData.value?.name ?? categoryId.value)
+const categoriesPath = computed(() =>
+  selectedTrack.value === 'AI_ML'
+    ? { path: '/categories', query: { track: selectedTrack.value } }
+    : '/categories',
+)
 
 function getTierLabel(index: string) {
   const parsed = Number(index)
@@ -156,7 +181,7 @@ function clearFilters() {
 
     <main class="page-container">
       <NuxtLink
-        to="/categories"
+        :to="categoriesPath"
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
       >
         {{ text('카테고리 목록으로', 'Back to categories') }}
@@ -168,7 +193,7 @@ function clearFilters() {
       </div>
 
       <div class="mb-6 border border-border p-4">
-        <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+        <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
           <div class="xl:col-span-2">
             <label class="mb-2 block text-sm font-medium">{{ text('검색', 'Search') }}</label>
             <input
@@ -177,6 +202,15 @@ function clearFilters() {
               :placeholder="text('이 카테고리 안에서 검색', 'Search within this category')"
               class="ui-input"
             />
+          </div>
+
+          <div>
+            <label class="mb-2 block text-sm font-medium">{{ text('분류', 'Track') }}</label>
+            <select v-model="selectedTrack" class="ui-select">
+              <option v-for="option in trackOptions" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
           </div>
 
           <div>
