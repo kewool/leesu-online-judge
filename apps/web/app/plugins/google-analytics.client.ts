@@ -4,24 +4,39 @@ export default defineNuxtPlugin((nuxtApp) => {
     return
   }
 
+  window.dataLayer = window.dataLayer || []
+  window.gtag = function gtag() {
+    window.dataLayer.push(arguments)
+  }
+
+  window.gtag('js', new Date())
+  window.gtag('config', measurementId, { send_page_view: false })
+
   const script = document.createElement('script')
   script.async = true
   script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(measurementId)}`
   document.head.appendChild(script)
 
-  window.dataLayer = window.dataLayer || []
-  window.gtag = function gtag(...args: unknown[]) {
-    window.dataLayer.push(args)
-  }
+  let lastPageViewKey = ''
+  const sendPageView = () => {
+    const pagePath = window.location.pathname + window.location.search
+    if (pagePath === lastPageViewKey) {
+      return
+    }
+    lastPageViewKey = pagePath
 
-  window.gtag('js', new Date())
-  window.gtag('config', measurementId)
-
-  nuxtApp.hook('page:finish', () => {
-    window.gtag?.('config', measurementId, {
+    window.gtag?.('event', 'page_view', {
       page_location: window.location.href,
-      page_path: window.location.pathname + window.location.search,
+      page_path: pagePath,
       page_title: document.title,
     })
+  }
+
+  nuxtApp.hook('app:mounted', () => {
+    sendPageView()
+  })
+
+  nuxtApp.hook('page:finish', () => {
+    sendPageView()
   })
 })

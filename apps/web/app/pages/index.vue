@@ -11,7 +11,7 @@ const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 const rankingCurrentHandle = computed(() => user.value?.handle ?? '')
 
-const { data: problemsData } = await useAsyncData('home-problems', () => useApi<any>('/problems?page=1&pageSize=5&publicOnly=1'))
+const { data: problemsData } = await useAsyncData('home-problems', () => useApi<any>('/problems?page=1&pageSize=5&publicOnly=1&sort=newest'))
 const { data: rankingsData, status: rankingsStatus } = useLazyAsyncData(
   'home-rankings',
   () => useApi<any>(`/rankings/users?page=1&pageSize=5${rankingCurrentHandle.value ? `&currentHandle=${encodeURIComponent(rankingCurrentHandle.value)}` : ''}`),
