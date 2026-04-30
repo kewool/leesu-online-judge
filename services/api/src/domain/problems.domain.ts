@@ -619,7 +619,11 @@ export class ProblemsService {
 
   async detail(problemNumber: number, user?: AuthenticatedUser) {
     const problem = await this.getAccessibleProblem(problemNumber, user);
-    const viewerState = await this.getDifficultyVoteState(problem.id, user);
+    const viewerState = await this.getDifficultyVoteState(
+      problem.id,
+      problem.createdById,
+      user,
+    );
 
     return {
       problem: {
@@ -736,7 +740,11 @@ export class ProblemsService {
       { track, trackNumber },
       user,
     );
-    const viewerState = await this.getDifficultyVoteState(problem.id, user);
+    const viewerState = await this.getDifficultyVoteState(
+      problem.id,
+      problem.createdById,
+      user,
+    );
 
     return {
       problem: {
@@ -2129,20 +2137,18 @@ export class ProblemsService {
     }
 
     const problem = await this.getAccessibleProblem(problemNumber, user);
-    const solved = await this.prisma.submission.findFirst({
-      where: {
-        problemId: problem.id,
-        userId: user.sub,
-        kind: SubmissionKind.NORMAL,
-        verdict: SubmissionVerdict.ACCEPTED,
-        problem: {
-          createdById: {
-            not: user.sub,
+    const isAuthor = problem.createdById === user.sub;
+    const solved = isAuthor
+      ? { id: null }
+      : await this.prisma.submission.findFirst({
+          where: {
+            problemId: problem.id,
+            userId: user.sub,
+            kind: SubmissionKind.NORMAL,
+            verdict: SubmissionVerdict.ACCEPTED,
           },
-        },
-      },
-      select: { id: true },
-    });
+          select: { id: true },
+        });
 
     if (!solved) {
       throw new ForbiddenException(
@@ -2150,9 +2156,9 @@ export class ProblemsService {
       );
     }
 
-    const voteLimit = getDifficultyVoteLimit(
-      await this.getUserProblemRankingScore(user.sub),
-    );
+    const voteLimit = isAuthor
+      ? getUnrestrictedDifficultyVoteLimit()
+      : getDifficultyVoteLimit(await this.getUserProblemRankingScore(user.sub));
 
     if (dto.tierIndex > voteLimit.maxTierIndex) {
       throw new ForbiddenException(
@@ -2359,8 +2365,10 @@ export class ProblemsService {
 
   private async getDifficultyVoteState(
     problemId: string,
+    problemCreatedById: string,
     user?: AuthenticatedUser,
   ) {
+    const isAuthor = !!user && problemCreatedById === user.sub;
     const [aggregate, viewerVote, solved] = await Promise.all([
       this.prisma.problemDifficultyVote.aggregate({
         where: { problemId },
@@ -2378,22 +2386,19 @@ export class ProblemsService {
             select: { tierIndex: true },
           })
         : null,
-      user
+      user && !isAuthor
         ? this.prisma.submission.findFirst({
             where: {
               problemId,
               userId: user.sub,
               kind: SubmissionKind.NORMAL,
               verdict: SubmissionVerdict.ACCEPTED,
-              problem: {
-                createdById: {
-                  not: user.sub,
-                },
-              },
             },
             select: { id: true },
           })
-        : null,
+        : isAuthor
+          ? { id: null }
+          : null,
     ]);
     const averageValue =
       aggregate._avg.tierIndex === null
@@ -2401,9 +2406,11 @@ export class ProblemsService {
         : Number(aggregate._avg.tierIndex);
     const voteLimit =
       user && solved
-        ? getDifficultyVoteLimit(
-            await this.getUserProblemRankingScore(user.sub),
-          )
+        ? isAuthor
+          ? getUnrestrictedDifficultyVoteLimit()
+          : getDifficultyVoteLimit(
+              await this.getUserProblemRankingScore(user.sub),
+            )
         : null;
 
     return {
@@ -3724,6 +3731,14 @@ function serializeProblem(
         (problem.createdById === user.sub &&
           problem.firstPublishedAt === null)),
     tags: problem.tags.map(({ tag }) => tag),
+  };
+}
+
+function getUnrestrictedDifficultyVoteLimit() {
+  const maxTierIndex = getProblemTierScale().length - 1;
+  return {
+    maxTierIndex,
+    maxTierLabel: getProblemTierMeta(maxTierIndex).label,
   };
 }
 

@@ -7,10 +7,10 @@ export const FAST_RUNNER_SUPPORTED_LANGUAGE_KEYS = [
   'csharp',
   'go',
   'java17',
-  'javascript',
   'kotlin',
   'nasm64',
   'ocaml',
+  'node22',
   'php',
   'pypy3',
   'python3',
@@ -18,7 +18,7 @@ export const FAST_RUNNER_SUPPORTED_LANGUAGE_KEYS = [
   'rust',
   'swift',
   'text',
-  'typescript',
+  'typescript-node22',
   'umjunsik',
 ] as const;
 

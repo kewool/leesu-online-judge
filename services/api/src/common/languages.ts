@@ -7,10 +7,10 @@ export const SUPPORTED_LANGUAGES = [
   { key: 'csharp', label: 'C#', monaco: 'csharp' },
   { key: 'go', label: 'Go', monaco: 'go' },
   { key: 'java17', label: 'Java 17', monaco: 'java' },
-  { key: 'javascript', label: 'JavaScript', monaco: 'javascript' },
   { key: 'kotlin', label: 'Kotlin', monaco: 'kotlin' },
   { key: 'nasm64', label: 'Assembly x64 (NASM)', monaco: 'asm' },
   { key: 'ocaml', label: 'OCaml', monaco: 'ocaml' },
+  { key: 'node22', label: 'Node.js 22', monaco: 'javascript' },
   { key: 'php', label: 'PHP', monaco: 'php' },
   { key: 'pypy3', label: 'PyPy 3', monaco: 'python' },
   { key: 'python3', label: 'Python 3', monaco: 'python' },
@@ -18,7 +18,11 @@ export const SUPPORTED_LANGUAGES = [
   { key: 'rust', label: 'Rust', monaco: 'rust' },
   { key: 'swift', label: 'Swift', monaco: 'swift' },
   { key: 'text', label: 'Text', monaco: 'plaintext' },
-  { key: 'typescript', label: 'TypeScript', monaco: 'typescript' },
+  {
+    key: 'typescript-node22',
+    label: 'TypeScript / Node.js 22',
+    monaco: 'typescript',
+  },
   { key: 'umjunsik', label: '엄랭', monaco: 'plaintext' },
 ] as const;
 

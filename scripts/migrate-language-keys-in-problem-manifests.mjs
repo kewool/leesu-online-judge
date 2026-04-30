@@ -9,11 +9,16 @@ import JSZip from 'jszip';
 const dryRun = hasFlag('--dry-run');
 const problemNumber = getNumberOption('--problem-number');
 const skipIfUnconfigured = hasFlag('--skip-if-unconfigured');
+const LANGUAGE_KEY_RENAMES = new Map([
+  ['javascript', 'node22'],
+  ['typescript', 'typescript-node22'],
+]);
+const CANONICAL_LANGUAGE_KEYS = [...new Set(LANGUAGE_KEY_RENAMES.values())];
 
 const requiredEnv = ['MAIN_DATABASE_URL', 'S3_BUCKET_PROBLEMS', 'S3_REGION'];
 const missingEnv = requiredEnv.filter((name) => !process.env[name]);
 if (missingEnv.length > 0) {
-  const message = `Skipping c17 manifest migration because ${missingEnv.join(', ')} is not set.`;
+  const message = `Skipping Node language key manifest migration because ${missingEnv.join(', ')} is not set.`;
   if (skipIfUnconfigured) {
     console.log(message);
     process.exit(0);
@@ -100,7 +105,7 @@ try {
 
   console.log(
     [
-      'C language key S3 manifest migration complete.',
+      'Node language key S3 manifest migration complete.',
       `manifestChanged=${migratedManifests}`,
       `manifestUnchanged=${unchangedManifests}`,
       `bundleChanged=${migratedBundles}`,
@@ -119,13 +124,14 @@ try {
 async function migrateCheckerArtifacts() {
   const builds = await prisma.checkerBuild.findMany({
     where: {
-      languageKey: 'c17',
+      languageKey: { in: CANONICAL_LANGUAGE_KEYS },
       artifactKey: { not: null },
       artifactSha256: { not: null },
     },
     select: {
       id: true,
       checkerSpecHash: true,
+      languageKey: true,
       toolchainFingerprint: true,
       artifactKey: true,
       artifactSha256: true,
@@ -134,7 +140,7 @@ async function migrateCheckerArtifacts() {
   });
 
   const migrations = new Map();
-  let toolchainFingerprint = null;
+  const toolchainFingerprints = new Map();
 
   for (const build of builds) {
     if (!build.artifactKey) {
@@ -143,14 +149,18 @@ async function migrateCheckerArtifacts() {
 
     const artifactBuffer = await getObjectBuffer(build.artifactKey);
     const archive = readCheckerArtifactArchive(artifactBuffer);
-    if (archive.metadata?.languageKey !== 'c') {
+    const nextLanguageKey = renameLanguageKey(archive.metadata?.languageKey);
+    if (!nextLanguageKey) {
       continue;
     }
 
-    toolchainFingerprint ??= await fetchC17ToolchainFingerprint();
+    const toolchainFingerprint = await fetchToolchainFingerprintCached(
+      nextLanguageKey,
+      toolchainFingerprints,
+    );
     const nextMetadata = {
       ...archive.metadata,
-      languageKey: 'c17',
+      languageKey: nextLanguageKey,
       toolchainFingerprint,
     };
     const nextArtifactBuffer = writeCheckerArtifactArchive(archive.entries, nextMetadata);
@@ -167,7 +177,9 @@ async function migrateCheckerArtifacts() {
         artifactKey: nextArtifactKey,
         artifactSha256: nextArtifactSha256,
       });
-      console.log(`checker build ${build.id}: would migrate artifact ${build.artifactKey}`);
+      console.log(
+        `checker build ${build.id}: would migrate ${archive.metadata.languageKey} artifact ${build.artifactKey}`,
+      );
       continue;
     }
 
@@ -191,7 +203,7 @@ async function migrateCheckerArtifacts() {
         await prisma.checkerBuild.update({
           where: { id: existing.id },
           data: {
-            languageKey: 'c17',
+            languageKey: nextLanguageKey,
             artifactKey: nextArtifactKey,
             artifactSha256: nextArtifactSha256,
             artifactSizeBytes: nextArtifactBuffer.length,
@@ -216,7 +228,7 @@ async function migrateCheckerArtifacts() {
       where: { id: build.id },
       data: {
         toolchainFingerprint,
-        languageKey: 'c17',
+        languageKey: nextLanguageKey,
         artifactKey: nextArtifactKey,
         artifactSha256: nextArtifactSha256,
         artifactSizeBytes: nextArtifactBuffer.length,
@@ -238,7 +250,7 @@ async function migrateManifestObject(key, label, artifactMigrations) {
   const manifest = parseManifest(manifestText, `${label} manifest`);
   const nextManifest = migrateManifest(manifest, artifactMigrations);
   if (jsonEquivalent(manifest, nextManifest)) {
-    console.log(`${label}: manifest already c17`);
+    console.log(`${label}: manifest already uses canonical language keys`);
     return false;
   }
 
@@ -264,7 +276,7 @@ async function migrateBundleManifest(key, label, artifactMigrations) {
   const manifest = parseManifest(manifestText, `${label} bundle manifest`);
   const nextManifest = migrateManifest(manifest, artifactMigrations);
   if (jsonEquivalent(manifest, nextManifest)) {
-    console.log(`${label}: bundle already c17`);
+    console.log(`${label}: bundle already uses canonical language keys`);
     return false;
   }
 
@@ -292,12 +304,8 @@ function migrateManifest(manifest, artifactMigrations) {
   const checker = manifest.checker;
   if (checker && typeof checker === 'object' && !Array.isArray(checker)) {
     const nextChecker = { ...checker };
-    if (nextChecker.languageKey === 'c') {
-      nextChecker.languageKey = 'c17';
-    }
-    if (nextChecker.language === 'c') {
-      nextChecker.language = 'c17';
-    }
+    nextChecker.languageKey = renameLanguageKey(nextChecker.languageKey) ?? nextChecker.languageKey;
+    nextChecker.language = renameLanguageKey(nextChecker.language) ?? nextChecker.language;
     const artifactMigration =
       typeof nextChecker.artifactKey === 'string'
         ? artifactMigrations.get(nextChecker.artifactKey)
@@ -312,16 +320,32 @@ function migrateManifest(manifest, artifactMigrations) {
   return nextManifest;
 }
 
-async function fetchC17ToolchainFingerprint() {
+function renameLanguageKey(languageKey) {
+  if (typeof languageKey !== 'string') {
+    return null;
+  }
+  return LANGUAGE_KEY_RENAMES.get(languageKey) ?? null;
+}
+
+async function fetchToolchainFingerprintCached(languageKey, cache) {
+  let fingerprint = cache.get(languageKey);
+  if (!fingerprint) {
+    fingerprint = await fetchToolchainFingerprint(languageKey);
+    cache.set(languageKey, fingerprint);
+  }
+  return fingerprint;
+}
+
+async function fetchToolchainFingerprint(languageKey) {
   const baseUrl = firstFastRunnerUrl();
   if (!baseUrl) {
     throw new Error(
-      'FAST_RUNNER_URL or FAST_RUNNER_URLS is required to migrate existing C checker artifacts.',
+      'FAST_RUNNER_URL or FAST_RUNNER_URLS is required to migrate existing checker artifacts.',
     );
   }
 
   const response = await fetch(
-    `${stripTrailingSlash(baseUrl)}/v1/checkers/toolchains/c17`,
+    `${stripTrailingSlash(baseUrl)}/v1/checkers/toolchains/${encodeURIComponent(languageKey)}`,
     {
       headers: {
         Accept: 'application/json',
@@ -333,12 +357,12 @@ async function fetchC17ToolchainFingerprint() {
   );
   if (!response.ok) {
     throw new Error(
-      `Failed to read c17 checker toolchain from fast runner: ${response.status} ${await response.text()}`,
+      `Failed to read ${languageKey} checker toolchain from fast runner: ${response.status} ${await response.text()}`,
     );
   }
   const body = await response.json();
   if (!body || typeof body.toolchainFingerprint !== 'string') {
-    throw new Error('Fast runner c17 checker toolchain response is missing toolchainFingerprint.');
+    throw new Error(`Fast runner ${languageKey} checker toolchain response is missing toolchainFingerprint.`);
   }
   return body.toolchainFingerprint;
 }

@@ -26,8 +26,6 @@ RUN apt-get update \
         golang-go \
         mono-devel \
         nasm \
-        nodejs \
-        npm \
         ocaml-nox \
         openjdk-17-jdk-headless \
         php-cli \
@@ -37,10 +35,13 @@ RUN apt-get update \
         rustc \
         unzip \
         util-linux \
+    && mkdir -p /etc/apt/keyrings \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list \
     && curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm-snapshot.gpg \
     && echo "deb [signed-by=/usr/share/keyrings/llvm-snapshot.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main" > /etc/apt/sources.list.d/llvm.list \
     && apt-get update \
-    && apt-get install -y --no-install-recommends clang-20 \
+    && apt-get install -y --no-install-recommends clang-20 nodejs \
     && curl -fsSL -o /tmp/kotlin-compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip \
     && unzip -q /tmp/kotlin-compiler.zip -d /opt \
     && ln -sf /opt/kotlinc/bin/kotlinc /usr/local/bin/kotlinc \

@@ -93,7 +93,7 @@ function getLanguageExtension(languageKey: string) {
       return go()
     case 'java17':
       return java()
-    case 'javascript':
+    case 'node22':
       return javascript()
     case 'kotlin':
       return StreamLanguage.define(kotlin)
@@ -110,7 +110,7 @@ function getLanguageExtension(languageKey: string) {
       return rust()
     case 'swift':
       return StreamLanguage.define(swift)
-    case 'typescript':
+    case 'typescript-node22':
       return javascript({ typescript: true })
     default:
       return []

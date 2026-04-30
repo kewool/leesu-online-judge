@@ -202,7 +202,7 @@ function sourceForLanguage(language) {
       '',
     ].join('\n');
   }
-  if (language === 'javascript') {
+  if (language === 'node22') {
     return [
       "const fs = require('fs');",
       "const input = fs.readFileSync(0, 'utf8').trim();",
@@ -271,7 +271,7 @@ function sourceForLanguage(language) {
       '',
     ].join('\n');
   }
-  if (language === 'typescript') {
+  if (language === 'typescript-node22') {
     return [
       'declare function require(name: string): any;',
       "const fs = require('fs');",

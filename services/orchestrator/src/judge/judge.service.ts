@@ -114,7 +114,7 @@ const COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS = new Set([
   'nasm64',
   'rust',
   'swift',
-  'typescript',
+  'typescript-node22',
 ]);
 
 type SubmissionJobData = {

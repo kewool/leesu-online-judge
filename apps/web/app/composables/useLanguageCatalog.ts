@@ -9,10 +9,10 @@ export const LANGUAGE_LABELS: Record<string, string> = {
   csharp: 'C#',
   go: 'Go',
   java17: 'Java 17',
-  javascript: 'JavaScript',
   kotlin: 'Kotlin',
   nasm64: 'Assembly x64 (NASM)',
   ocaml: 'OCaml',
+  node22: 'Node.js 22',
   php: 'PHP',
   pypy3: 'PyPy 3',
   python3: 'Python 3',
@@ -20,7 +20,7 @@ export const LANGUAGE_LABELS: Record<string, string> = {
   rust: 'Rust',
   swift: 'Swift',
   text: 'Text',
-  typescript: 'TypeScript',
+  'typescript-node22': 'TypeScript / Node.js 22',
   umjunsik: '엄랭',
 }
 
@@ -73,7 +73,7 @@ func main() {
     }
 }
 `,
-  javascript: `console.log("Hello, world!");
+  node22: `console.log("Hello, world!");
 `,
   kotlin: `fun main() {
     println("Hello, world!")
@@ -127,7 +127,7 @@ if __name__ == "__main__":
 `,
   text: `Hello, world!
 `,
-  typescript: `console.log("Hello, world!");
+  'typescript-node22': `console.log("Hello, world!");
 `,
   umjunsik: buildUmjunsikOutputTemplate('Hello, world!\n'),
 }

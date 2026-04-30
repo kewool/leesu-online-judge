@@ -481,7 +481,7 @@ function getCommentConfig(languageKey: string): LanguageCommentConfig {
     };
   }
 
-  if (languageKey === 'javascript' || languageKey === 'typescript') {
+  if (languageKey === 'node22' || languageKey === 'typescript-node22') {
     return {
       slashLine: true,
       hashLine: false,

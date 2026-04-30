@@ -247,7 +247,7 @@ const languageSources = {
       '',
     ].join('\n'),
   },
-  javascript: {
+  node22: {
     accepted: 'console.log(1);\n',
     rootfsReadonly: jsRootfsSource(),
     procHidden: jsProcSource(),
@@ -440,7 +440,7 @@ const languageSources = {
       '',
     ].join('\n'),
   },
-  typescript: {
+  'typescript-node22': {
     accepted: 'console.log(1);\n',
     rootfsReadonly: 'declare const require: any;\n' + jsRootfsSource(),
     procHidden: 'declare const require: any;\n' + jsProcSource(),

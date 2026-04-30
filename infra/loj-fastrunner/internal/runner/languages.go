@@ -140,8 +140,8 @@ var LanguageProfiles = map[string]LanguageProfile{
 		CompileProcessLimit:  128,
 		RunProcessLimit:      64,
 	},
-	"javascript": {
-		Key:                  "javascript",
+	"node22": {
+		Key:                  "node22",
 		SourceFilename:       "Main.js",
 		ExecutableFilename:   "Main.js",
 		ArtifactPatterns:     []string{"Main.js"},
@@ -255,8 +255,8 @@ var LanguageProfiles = map[string]LanguageProfile{
 		CompileProcessLimit:  64,
 		RunProcessLimit:      64,
 	},
-	"typescript": {
-		Key:                  "typescript",
+	"typescript-node22": {
+		Key:                  "typescript-node22",
 		SourceFilename:       "Main.ts",
 		ExecutableFilename:   "Main.js",
 		ArtifactPatterns:     []string{"Main.js"},
