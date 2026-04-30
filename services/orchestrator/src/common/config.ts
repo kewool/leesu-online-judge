@@ -184,7 +184,7 @@ export const orchestratorConfig = {
     authToken: parsed.JUDGE0_AUTH_TOKEN,
     enableBase64: parsed.JUDGE0_ENABLE_BASE64,
     languageIds: {
-      c: parsed.JUDGE0_STANDARD_LANGUAGE_ID_C,
+      c17: parsed.JUDGE0_STANDARD_LANGUAGE_ID_C,
       cpp17: parsed.JUDGE0_STANDARD_LANGUAGE_ID_CPP,
       csharp: parsed.JUDGE0_STANDARD_LANGUAGE_ID_CSHARP,
       go: parsed.JUDGE0_STANDARD_LANGUAGE_ID_GO,

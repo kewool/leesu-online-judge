@@ -17,6 +17,7 @@ if (migratedSchemas.length === 0) {
 }
 
 migrateProblemManifestsIfConfigured()
+migrateC17ProblemManifestsIfConfigured()
 migrateDeletedProblemIdentifiersIfConfigured()
 migrateProblemSourcesIfConfigured()
 
@@ -59,6 +60,20 @@ function migrateProblemManifestsIfConfigured() {
   }
 
   run(process.execPath, ['scripts/migrate-problem-manifests-to-subtasks.mjs'])
+  return true
+}
+
+function migrateC17ProblemManifestsIfConfigured() {
+  const requiredEnv = ['MAIN_DATABASE_URL', 'S3_BUCKET_PROBLEMS', 'S3_REGION']
+  const missing = requiredEnv.filter((name) => !process.env[name])
+  if (missing.length > 0) {
+    console.log(
+      `[problem-manifests-c17] Skipping C language key manifest migration because ${missing.join(', ')} is not set.`,
+    )
+    return false
+  }
+
+  run(process.execPath, ['scripts/migrate-c-language-key-to-c17-in-problem-manifests.mjs'])
   return true
 }
 

@@ -1,8 +1,9 @@
 export const SUPPORTED_LANGUAGES = [
   { key: 'aheui', label: '아희', monaco: 'plaintext' },
   { key: 'brainfuck', label: 'Brainfuck', monaco: 'plaintext' },
-  { key: 'c', label: 'C', monaco: 'c' },
+  { key: 'c17', label: 'C17', monaco: 'c' },
   { key: 'cpp17', label: 'C++17', monaco: 'cpp' },
+  { key: 'cpp26', label: 'C++26', monaco: 'cpp' },
   { key: 'csharp', label: 'C#', monaco: 'csharp' },
   { key: 'go', label: 'Go', monaco: 'go' },
   { key: 'java17', label: 'Java 17', monaco: 'java' },

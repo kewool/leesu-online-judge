@@ -20,6 +20,7 @@ RUN apt-get update \
         ca-certificates \
         cargo \
         curl \
+        gnupg \
         g++ \
         gcc \
         golang-go \
@@ -36,6 +37,10 @@ RUN apt-get update \
         rustc \
         unzip \
         util-linux \
+    && curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm-snapshot.gpg \
+    && echo "deb [signed-by=/usr/share/keyrings/llvm-snapshot.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main" > /etc/apt/sources.list.d/llvm.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends clang-20 \
     && curl -fsSL -o /tmp/kotlin-compiler.zip https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip \
     && unzip -q /tmp/kotlin-compiler.zip -d /opt \
     && ln -sf /opt/kotlinc/bin/kotlinc /usr/local/bin/kotlinc \

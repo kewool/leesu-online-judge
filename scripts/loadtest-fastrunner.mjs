@@ -137,7 +137,7 @@ async function pollJob(jobId) {
 }
 
 function sourceForLanguage(language) {
-  if (language === 'c') {
+  if (language === 'c17') {
     return [
       '#include <stdio.h>',
       'int main(void) {',
@@ -148,7 +148,7 @@ function sourceForLanguage(language) {
       '',
     ].join('\n');
   }
-  if (language === 'cpp17') {
+  if (language === 'cpp17' || language === 'cpp26') {
     return [
       '#include <bits/stdc++.h>',
       'using namespace std;',

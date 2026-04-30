@@ -82,9 +82,10 @@ const editorTheme = EditorView.theme({
 
 function getLanguageExtension(languageKey: string) {
   switch (languageKey) {
-    case 'c':
+    case 'c17':
       return StreamLanguage.define(c)
     case 'cpp17':
+    case 'cpp26':
       return cpp()
     case 'csharp':
       return StreamLanguage.define(csharp)

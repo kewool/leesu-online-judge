@@ -6,7 +6,7 @@ const url = stripTrailingSlash(process.env.FAST_RUNNER_URL ?? 'http://127.0.0.1:
 const authToken = process.env.FAST_RUNNER_AUTH_TOKEN;
 
 const languageSources = {
-  c: {
+  c17: {
     accepted: '#include <stdio.h>\nint main(){ printf("1\\n"); return 0; }\n',
     rootfsReadonly: [
       '#include <fcntl.h>',
@@ -448,6 +448,8 @@ const languageSources = {
     networkDenied: 'declare const require: any;\n' + jsNetworkSource(),
   },
 };
+
+languageSources.cpp26 = languageSources.cpp17;
 
 const scenarioNames = ['accepted', 'rootfsReadonly', 'procHidden', 'spawnDenied', 'networkDenied'];
 const startedAt = performance.now();

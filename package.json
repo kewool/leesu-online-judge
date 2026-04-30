@@ -21,6 +21,7 @@
     "db:seed:dev": "tsx scripts/seed-dev.ts",
     "storage:seed:dev": "tsx scripts/seed-storage-dev.ts",
     "storage:migrate:subtasks": "node scripts/migrate-problem-manifests-to-subtasks.mjs",
+    "storage:migrate:c17": "node scripts/migrate-c-language-key-to-c17-in-problem-manifests.mjs",
     "db:migrate:problem-sources": "node scripts/migrate-problem-sources.mjs",
     "tests:upload": "node tests/scripts/upload-problem-bundles.mjs --",
     "tests:verify": "node tests/scripts/verify-uploaded-problems.mjs --",

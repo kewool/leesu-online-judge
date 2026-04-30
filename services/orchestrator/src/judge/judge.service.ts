@@ -104,8 +104,9 @@ const SUBMISSION_JOB_BACKOFF_MS = 2000;
 const SUBMISSION_RECOVERY_LOCK_TTL_MS = 2 * 60 * 1000;
 const RUN_ONLY_SOURCE_PLACEHOLDER = '// compile artifact reuse';
 const COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS = new Set([
-  'c',
+  'c17',
   'cpp17',
+  'cpp26',
   'csharp',
   'go',
   'java17',

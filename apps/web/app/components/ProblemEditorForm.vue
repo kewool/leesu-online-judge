@@ -302,7 +302,10 @@ function handleSubmit() {
 
         <section class="grid gap-4 md:grid-cols-2">
           <div :class="props.allowNumberEdit ? 'space-y-2' : 'space-y-2 md:col-span-2'">
-            <label for="problem-title" class="text-sm font-medium">{{ text('문제 제목', 'Problem title') }}</label>
+            <label for="problem-title" class="text-sm font-medium">
+              {{ text('문제 제목', 'Problem title') }}
+              <span v-if="props.allowTitleEdit" class="text-destructive" aria-hidden="true">*</span>
+            </label>
             <input
               id="problem-title"
               v-model="form.title"
@@ -317,7 +320,10 @@ function handleSubmit() {
           </div>
 
           <div v-if="props.allowNumberEdit" class="space-y-2">
-            <label for="problem-number" class="text-sm font-medium">{{ text('문제 번호', 'Problem number') }}</label>
+            <label for="problem-number" class="text-sm font-medium">
+              {{ text('문제 번호', 'Problem number') }}
+              <span class="text-destructive" aria-hidden="true">*</span>
+            </label>
             <input
               id="problem-number"
               v-model.number="form.number"
@@ -386,7 +392,10 @@ function handleSubmit() {
 
         <section class="space-y-4">
           <div class="space-y-2">
-            <label for="problem-statement" class="text-sm font-medium">{{ text('문제 설명', 'Statement') }}</label>
+            <label for="problem-statement" class="text-sm font-medium">
+              {{ text('문제 설명', 'Statement') }}
+              <span class="text-destructive" aria-hidden="true">*</span>
+            </label>
             <MarkdownEditorField
               id="problem-statement"
               v-model="form.statementMd"
@@ -410,7 +419,10 @@ function handleSubmit() {
             </div>
 
             <div class="space-y-2">
-              <label for="problem-output" class="text-sm font-medium">{{ text('출력', 'Output') }}</label>
+              <label for="problem-output" class="text-sm font-medium">
+                {{ text('출력', 'Output') }}
+                <span class="text-destructive" aria-hidden="true">*</span>
+              </label>
               <MarkdownEditorField
                 id="problem-output"
                 v-model="form.outputSpecMd"
@@ -528,10 +540,12 @@ function handleSubmit() {
                 v-for="tag in selectedTags"
                 :key="`selected-${tag.id}`"
                 type="button"
-                class="ui-badge ui-badge-secondary"
+                class="ui-badge ui-badge-secondary gap-1.5"
+                :aria-label="text('{name} 카테고리 제거', 'Remove {name} category', { name: tag.name })"
                 @click="removeSelectedTag(tag.id)"
               >
-                {{ tag.name }} 횞
+                <span>{{ tag.name }}</span>
+                <span aria-hidden="true">x</span>
               </button>
             </div>
 

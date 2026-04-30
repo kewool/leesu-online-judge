@@ -1,8 +1,9 @@
 export const FAST_RUNNER_SUPPORTED_LANGUAGE_KEYS = [
   'aheui',
   'brainfuck',
-  'c',
+  'c17',
   'cpp17',
+  'cpp26',
   'csharp',
   'go',
   'java17',

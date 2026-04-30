@@ -42,6 +42,32 @@ function clearResult() {
   candidateCount.value = null
 }
 
+function getAcceptRate(problem: { acceptedCount?: number; submissionCount?: number }) {
+  const acceptedCount = Number(problem.acceptedCount ?? 0)
+  const submissionCount = Number(problem.submissionCount ?? 0)
+  return submissionCount > 0 ? `${((acceptedCount / submissionCount) * 100).toFixed(1)}%` : '0.0%'
+}
+
+function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
+  if (problem.judgeStrategy === 'SPECIAL') {
+    return {
+      label: text('스페셜 저지', 'Special judge'),
+      shortLabel: 'SPJ',
+      className: 'border-orange-500/25 bg-orange-500/10 text-orange-600',
+    }
+  }
+
+  if (problem.judgeStrategy === 'INTERACTIVE') {
+    return {
+      label: text('인터랙티브', 'Interactive'),
+      shortLabel: 'INT',
+      className: 'border-sky-500/25 bg-sky-500/10 text-sky-600',
+    }
+  }
+
+  return null
+}
+
 async function pickRandomProblem() {
   if (!user.value) {
     await navigateTo(`/login?redirect=${encodeURIComponent('/problems/random')}`)
@@ -141,28 +167,66 @@ async function pickRandomProblem() {
           </div>
 
           <div v-if="pickedProblem" class="rounded-md border border-border p-4">
-            <div class="mb-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <div class="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
               <span class="font-mono">#{{ getProblemDisplayNumber(pickedProblem) }}</span>
+              <ProblemVisibilityBadge :visibility="pickedProblem.visibility" />
               <span
-                v-if="hasProblemTier(pickedProblem.problemTier)"
-                :class="['ui-badge ui-badge-outline', getTierClass(pickedProblem.problemTier)]"
+                v-if="pickedProblem.isSolvedByMe"
+                class="ui-badge ui-badge-outline border-green-500/20 bg-green-500/10 text-green-600"
               >
-                {{ pickedProblem.problemTier }}
+                {{ text('해결', 'Solved') }}
+              </span>
+              <span
+                v-if="getJudgeStrategyBadge(pickedProblem)"
+                :class="[
+                  'ui-badge ui-badge-outline text-[11px] font-semibold uppercase tracking-wide',
+                  getJudgeStrategyBadge(pickedProblem)?.className,
+                ]"
+                :title="getJudgeStrategyBadge(pickedProblem)?.label"
+              >
+                {{ getJudgeStrategyBadge(pickedProblem)?.shortLabel }}
               </span>
               <span v-if="candidateCount !== null">
                 {{ text('후보 {count}개 중 선택', 'Picked from {count} candidates', { count: candidateCount }) }}
               </span>
             </div>
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <NuxtLink :to="getProblemPath(pickedProblem)" class="break-keep font-semibold hover:underline [overflow-wrap:anywhere]">
-                {{ pickedProblem.title }}
-              </NuxtLink>
-              <NuxtLink
-                :to="getProblemPath(pickedProblem)"
-                class="ui-button ui-button-outline ui-button-size-sm w-full sm:w-auto"
-              >
+
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div class="min-w-0">
+                <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <NuxtLink :to="getProblemPath(pickedProblem)" class="break-keep text-base font-semibold leading-6 hover:underline [overflow-wrap:anywhere]">
+                    {{ pickedProblem.title }}
+                  </NuxtLink>
+                  <ProblemTierBadge :tier="pickedProblem.problemTier" />
+                </div>
+                <p v-if="pickedProblem.summary" class="mt-2 line-clamp-2 text-sm text-muted-foreground">
+                  {{ pickedProblem.summary }}
+                </p>
+              </div>
+              <NuxtLink :to="getProblemPath(pickedProblem)" class="ui-button ui-button-outline ui-button-size-sm w-full shrink-0 sm:w-auto">
                 {{ text('문제 풀러 가기', 'Open problem') }}
               </NuxtLink>
+            </div>
+
+            <div class="mt-4 grid grid-cols-3 gap-2 text-xs text-muted-foreground">
+              <div>
+                <div>{{ text('제출', 'Submissions') }}</div>
+                <div class="mt-1 font-medium text-foreground">
+                  {{ Number(pickedProblem.submissionCount ?? 0).toLocaleString() }}
+                </div>
+              </div>
+              <div>
+                <div>{{ text('정답', 'Accepted') }}</div>
+                <div class="mt-1 font-medium text-foreground">
+                  {{ Number(pickedProblem.acceptedCount ?? 0).toLocaleString() }}
+                </div>
+              </div>
+              <div>
+                <div>{{ text('정답률', 'Rate') }}</div>
+                <div class="mt-1 font-medium text-foreground">
+                  {{ getAcceptRate(pickedProblem) }}
+                </div>
+              </div>
             </div>
           </div>
 

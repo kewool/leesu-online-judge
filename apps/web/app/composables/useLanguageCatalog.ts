@@ -3,8 +3,9 @@ export const DEFAULT_LANGUAGE_KEY = 'python3'
 export const LANGUAGE_LABELS: Record<string, string> = {
   aheui: '아희',
   brainfuck: 'Brainfuck',
-  c: 'C',
+  c17: 'C17',
   cpp17: 'C++17',
+  cpp26: 'C++26',
   csharp: 'C#',
   go: 'Go',
   java17: 'Java 17',
@@ -27,7 +28,7 @@ const LANGUAGE_TEMPLATES: Record<string, string> = {
   aheui: `밣밞따바다맣박박나밞따박다밞따박다맣박박나밞따받다밞따바다맣박박나밞따받다밞따바다맣박박나밞따받다밞따받다맣밤밞따밣다맣받밞따발다맣박박나밞따밤다밞따박다맣박박나밞따받다밞따받다맣박박나밞따받다밞따밦다맣박박나밞따받다밞따바다맣박박나밞따박다밞따박박나다맣받밞따밦다맣박박나밞따박박나다맣하
 `,
   brainfuck: buildBrainfuckOutputTemplate('Hello, world!\n'),
-  c: `#include <stdio.h>
+  c17: `#include <stdio.h>
 
 int main(void) {
     printf("Hello, world!\\n");
@@ -35,6 +36,14 @@ int main(void) {
 }
 `,
   cpp17: `#include <iostream>
+using namespace std;
+
+int main() {
+    cout << "Hello, world!\\n";
+    return 0;
+}
+`,
+  cpp26: `#include <iostream>
 using namespace std;
 
 int main() {

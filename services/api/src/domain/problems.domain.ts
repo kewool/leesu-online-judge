@@ -799,20 +799,15 @@ export class ProblemsService {
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
     const search = query.search?.trim();
+    const normalizedSearch = search
+      ? normalizeProblemTagSearchLookup(search)
+      : undefined;
     const id = parseOptionalProblemTagId(query.id);
     const sort = query.sort?.trim();
     const track = query.track ? parseProblemTrackFilter(query.track) : undefined;
 
     const where: Prisma.ProblemTagWhereInput = {
       id,
-      ...(search
-        ? {
-            name: {
-              contains: search,
-              mode: 'insensitive',
-            },
-          }
-        : {}),
     };
 
     const allTags = await this.prisma.problemTag.findMany({
@@ -833,10 +828,15 @@ export class ProblemsService {
         },
       },
     });
+    const searchedTags = normalizedSearch
+      ? allTags.filter((tag) =>
+          normalizeProblemTagSearchLookup(tag.name).includes(normalizedSearch),
+        )
+      : allTags;
     const visibleTags =
       track && id === undefined
-        ? allTags.filter((tag) => tag._count.problems > 0)
-        : allTags;
+        ? searchedTags.filter((tag) => tag._count.problems > 0)
+        : searchedTags;
     const total = visibleTags.length;
     const tags = visibleTags
       .sort((left, right) => compareProblemTags(left, right, sort))
@@ -3957,6 +3957,10 @@ function normalizeProblemTagInput(value: string | number) {
 
 function normalizeProblemTagNameLookup(value: string) {
   return value.trim().toLowerCase();
+}
+
+function normalizeProblemTagSearchLookup(value: string) {
+  return value.replace(/\s+/g, '').trim().toLowerCase();
 }
 
 const problemTagNameCollator = new Intl.Collator('ko-KR', {
