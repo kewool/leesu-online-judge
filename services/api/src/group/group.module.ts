@@ -4,10 +4,11 @@ import {
   GroupsController,
   GroupsService,
 } from '../domain/groups.domain';
+import { MailService } from '../common/mail.service';
 
 @Module({
   controllers: [GroupsController, AdminGroupsController],
-  providers: [GroupsService],
+  providers: [GroupsService, MailService],
   exports: [GroupsService],
 })
 export class GroupModule {}

@@ -33,6 +33,7 @@ import {
   UserRole,
 } from '@prisma/client';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -46,6 +47,8 @@ import {
   Min,
 } from 'class-validator';
 import { CurrentUser, Public, Roles, type AuthenticatedUser } from '../common/auth';
+import { apiConfig } from '../common/config';
+import { MailService } from '../common/mail.service';
 import { MainPrismaService } from '../common/prisma.service';
 import { getProblemScoring } from './scoring';
 
@@ -58,6 +61,7 @@ const RESERVED_GROUP_SLUGS = new Set([
   'me',
   'invites',
 ]);
+const GROUP_INVITE_TTL_DAYS = 3;
 
 class CreateGroupDto {
   @IsString()
@@ -134,6 +138,14 @@ class CreateInviteDto {
   @IsOptional()
   @IsDateString()
   expiresAt?: string;
+}
+
+class CreateInvitesDto {
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @MaxLength(254, { each: true })
+  targets!: string[];
 }
 
 class CreateGroupProblemSetDto {
@@ -427,7 +439,10 @@ class CreateGroupPostDto {
 
 @Injectable()
 export class GroupsService {
-  constructor(private readonly prisma: MainPrismaService) {}
+  constructor(
+    private readonly prisma: MainPrismaService,
+    private readonly mailService: MailService,
+  ) {}
 
   async list(query: Record<string, string | undefined>, user?: AuthenticatedUser) {
     const page = parsePositiveInteger(query.page, 1);
@@ -888,25 +903,106 @@ export class GroupsService {
     assertAuthenticated(actor);
     const group = await this.loadGroupBySlug(slug, actor, {
       id: true,
+      name: true,
+      slug: true,
       ownerId: true,
       members: activeMemberSelect(actor.sub),
     });
     assertCanManageMembers(group, actor);
-    if (dto.role === GroupRole.OWNER && !canOwnGroup(group, actor)) {
-      throw new ForbiddenException('Only owners can invite owners.');
-    }
-    const targetUser = dto.userHandle
-      ? await this.prisma.user.findUnique({
-          where: { handle: dto.userHandle },
-          select: { id: true, handle: true },
-        })
-      : null;
-    if (dto.userHandle && !targetUser) {
-      throw new NotFoundException('User does not exist.');
-    }
-    if (!dto.email && !targetUser) {
+    const target = normalizeInviteTarget(dto.userHandle?.trim() ? dto.userHandle : (dto.email ?? ''));
+    if (!target) {
       throw new BadRequestException('Invite must target an email or user handle.');
     }
+    const invite = await this.createGroupInviteForTarget(group, actor, target);
+    return { invite };
+  }
+
+  async createInvites(slug: string, actor: AuthenticatedUser | undefined, dto: CreateInvitesDto) {
+    assertAuthenticated(actor);
+    const group = await this.loadGroupBySlug(slug, actor, {
+      id: true,
+      name: true,
+      slug: true,
+      ownerId: true,
+      members: activeMemberSelect(actor.sub),
+    });
+    assertCanManageMembers(group, actor);
+
+    const seen = new Set<string>();
+    const queuedTargets: Array<{ raw: string; target: InviteTarget }> = [];
+    const results: Array<Record<string, unknown>> = [];
+
+    for (const rawTarget of dto.targets) {
+      try {
+        const target = normalizeInviteTarget(rawTarget);
+        if (!target) continue;
+        const key = target.email ? `email:${target.email}` : `handle:${target.userHandle}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        queuedTargets.push({ raw: rawTarget.trim(), target });
+      } catch (error: any) {
+        results.push({
+          target: rawTarget,
+          ok: false,
+          error: error?.message ?? 'Invalid invite target.',
+        });
+      }
+    }
+
+    if (queuedTargets.length === 0 && results.length === 0) {
+      throw new BadRequestException('Invite targets are required.');
+    }
+
+    for (const { raw, target } of queuedTargets) {
+      try {
+        const invite = await this.createGroupInviteForTarget(group, actor, target);
+        results.push({
+          target: raw,
+          ok: true,
+          invite,
+        });
+      } catch (error: any) {
+        results.push({
+          target: raw,
+          ok: false,
+          error: error?.message ?? 'Failed to create invite.',
+        });
+      }
+    }
+
+    return {
+      results,
+      createdCount: results.filter((result) => result.ok).length,
+      failedCount: results.filter((result) => !result.ok).length,
+    };
+  }
+
+  private async createGroupInviteForTarget(
+    group: { id: string; name: string; slug: string },
+    actor: AuthenticatedUser,
+    target: InviteTarget,
+  ) {
+    const targetUser = target.userHandle
+      ? await this.prisma.user.findUnique({
+          where: { handle: target.userHandle },
+          select: {
+            id: true,
+            handle: true,
+            displayName: true,
+            email: true,
+            emailNotificationsEnabled: true,
+          },
+        })
+      : null;
+    if (target.userHandle && !targetUser) {
+      throw new NotFoundException('User does not exist.');
+    }
+
+    const targetEmail = target.email ?? null;
+    if (!targetEmail && !targetUser) {
+      throw new BadRequestException('Invite must target an email or user handle.');
+    }
+
     if (targetUser) {
       const existingMembership = await this.prisma.groupMember.findUnique({
         where: { groupId_userId: { groupId: group.id, userId: targetUser.id } },
@@ -916,28 +1012,53 @@ export class GroupsService {
         throw new BadRequestException('User is already a member of this group.');
       }
     }
+
     const token = randomBytes(24).toString('base64url');
     const tokenHash = hashToken(token);
     const invite = await this.prisma.$transaction(async (tx) => {
       const created = await tx.groupInvite.create({
         data: {
           groupId: group.id,
-          email: dto.email?.toLowerCase(),
+          email: targetEmail,
           userId: targetUser?.id,
           tokenHash,
-          role: dto.role ?? GroupRole.MEMBER,
-          expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+          role: GroupRole.MEMBER,
+          expiresAt: buildGroupInviteExpiresAt(),
           createdByUserId: actor.sub,
         },
       });
       await createGroupAuditLog(tx, group.id, actor.sub, 'invite.created', {
         inviteId: created.id,
         userId: targetUser?.id,
-        email: dto.email,
+        email: targetEmail,
       });
       return created;
     });
-    return { invite: { ...invite, tokenHash: undefined, token } };
+
+    const inviteUrl = `${apiConfig.urls.app.replace(/\/$/, '')}/groups/invites/${token}`;
+    const mailTo = targetEmail ?? (targetUser?.emailNotificationsEnabled ? targetUser.email : null);
+    let mailDelivered = false;
+    if (mailTo) {
+      try {
+        mailDelivered = await this.mailService.sendGroupInvite({
+          email: mailTo,
+          groupName: group.name,
+          invitedBy: actor.handle,
+          inviteUrl,
+          expiresInDays: GROUP_INVITE_TTL_DAYS,
+        });
+      } catch {
+        mailDelivered = false;
+      }
+    }
+
+    return {
+      ...invite,
+      tokenHash: undefined,
+      token,
+      inviteUrl,
+      mailDelivered,
+    };
   }
 
   async myInvites(actor: AuthenticatedUser | undefined) {
@@ -1038,11 +1159,11 @@ export class GroupsService {
         create: {
           groupId: invite.groupId,
           userId: actor.sub,
-          role: invite.role,
+          role: GroupRole.MEMBER,
           status: GroupMemberStatus.ACTIVE,
         },
         update: {
-          role: invite.role,
+          role: GroupRole.MEMBER,
           status: GroupMemberStatus.ACTIVE,
           joinedAt: new Date(),
           leftAt: null,
@@ -2183,6 +2304,11 @@ export class GroupsController {
     return this.groupsService.createInvite(slug, user, dto);
   }
 
+  @Post(':slug/invites/batch')
+  createInvites(@Param('slug') slug: string, @CurrentUser() user: AuthenticatedUser | undefined, @Body() dto: CreateInvitesDto) {
+    return this.groupsService.createInvites(slug, user, dto);
+  }
+
   @Public()
   @Get(':slug/problem-sets')
   listProblemSets(@Param('slug') slug: string, @CurrentUser() user?: AuthenticatedUser) {
@@ -2778,6 +2904,34 @@ function assertCanManageGroupContent(group: GroupLike, user?: AuthenticatedUser)
 
 function assertCanManageMembers(group: GroupLike, user?: AuthenticatedUser) {
   assertCanManageGroup(group, user);
+}
+
+type InviteTarget = {
+  email?: string;
+  userHandle?: string;
+};
+
+function normalizeInviteTarget(value: string): InviteTarget | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  const withoutAt = trimmed.startsWith('@') ? trimmed.slice(1) : trimmed;
+  if (withoutAt.includes('@')) {
+    const email = withoutAt.toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new BadRequestException('Invalid invite email.');
+    }
+    return { email };
+  }
+
+  if (!/^[a-zA-Z0-9_][a-zA-Z0-9_-]{1,31}$/.test(withoutAt)) {
+    throw new BadRequestException('Invalid user handle.');
+  }
+  return { userHandle: withoutAt };
+}
+
+function buildGroupInviteExpiresAt() {
+  return new Date(Date.now() + GROUP_INVITE_TTL_DAYS * 24 * 60 * 60 * 1000);
 }
 
 function hashToken(token: string) {

@@ -112,7 +112,7 @@ function joinButtonLabel() {
             >
               {{ joinButtonLabel() }}
             </button>
-            <button v-else-if="!canManage" class="ui-button ui-button-outline ui-button-size-default" :disabled="joinSaving" @click="leaveGroup">
+            <button v-else class="ui-button ui-button-outline ui-button-size-default" :disabled="joinSaving" @click="leaveGroup">
               {{ text('나가기', 'Leave') }}
             </button>
             <NuxtLink v-if="canManage" :to="`/groups/${group.slug}/settings`" class="ui-button ui-button-outline ui-button-size-default">
