@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ titleText: { ko: "개인정보처리방침", en: "Privacy Policy" } });
 
-const updatedAt = "2026년 4월 16일";
+const updatedAt = "2026년 5월 2일";
 const { text } = useLocale();
 </script>
 
@@ -30,8 +30,8 @@ const { text } = useLocale();
           <p class="text-sm leading-7 text-muted-foreground">
             {{
               text(
-                "서비스는 회원가입, 로그인, 채점, 랭킹, 게시판, 문제집, 1vs1 매칭, 고객 응대 과정에서 필요한 범위의 정보를 수집합니다.",
-                "The service collects information necessary for sign-up, login, judging, ranking, board activity, workbooks, 1vs1 matching, and support operations.",
+                "서비스는 회원가입, 로그인, 채점, 랭킹, 게시판, 문제집, 그룹, 과제, 연습, 1vs1 매칭, 고객 응대 과정에서 필요한 범위의 정보를 수집합니다.",
+                "The service collects information necessary for sign-up, login, judging, ranking, board activity, workbooks, groups, assignments, practices, 1vs1 matching, and support operations.",
               )
             }}
           </p>
@@ -57,16 +57,16 @@ const { text } = useLocale();
             <li>
               {{
                 text(
-                  "서비스 이용 정보: 제출 코드, 채점 결과, 문제 풀이 기록, 투표, 게시글, 댓글, 좋아요, 문제집, 1vs1 기록",
-                  "Service usage information: source code, judging results, solve history, votes, posts, comments, likes, workbooks, and 1vs1 records",
+                  "서비스 이용 정보: 제출 코드, 채점 결과, 문제 풀이 기록, 투표, 게시글, 댓글, 좋아요, 문제집, 그룹 멤버십, 가입 요청, 초대, 과제·연습 기록, 1vs1 기록",
+                  "Service usage information: source code, judging results, solve history, votes, posts, comments, likes, workbooks, group memberships, join requests, invites, assignment and practice records, and 1vs1 records",
                 )
               }}
             </li>
             <li>
               {{
                 text(
-                  "접속 정보: 접속 일시, IP, 브라우저 정보, 쿠키, 세션, 보안 로그",
-                  "Access information: access time, IP, browser details, cookies, sessions, and security logs",
+                  "접속 정보: 접속 일시, IP, 브라우저 정보, 쿠키, 세션, 보안 로그, 페이지 조회 및 이벤트 정보",
+                  "Access information: access time, IP, browser details, cookies, sessions, security logs, page views, and event data",
                 )
               }}
             </li>
@@ -99,8 +99,8 @@ const { text } = useLocale();
             <li>
               {{
                 text(
-                  "문제, 게시판, 문제집, 프로필 등 커뮤니티 기능 제공",
-                  "To provide community features such as problems, boards, workbooks, and profiles",
+                  "문제, 게시판, 문제집, 그룹, 과제, 연습, 프로필 등 커뮤니티 기능 제공",
+                  "To provide community features such as problems, boards, workbooks, groups, assignments, practices, and profiles",
                 )
               }}
             </li>
@@ -123,8 +123,8 @@ const { text } = useLocale();
             <li>
               {{
                 text(
-                  "서비스 운영 정책, 공지, 문의 대응",
-                  "To manage service operations, notices, and support requests",
+                  "서비스 운영 정책, 공지, 그룹 초대 및 알림 메일 발송, 문의 대응",
+                  "To manage service operations, notices, group invites, notification emails, and support requests",
                 )
               }}
             </li>
@@ -157,8 +157,8 @@ const { text } = useLocale();
             <li>
               {{
                 text(
-                  "게시글, 댓글, 문제집, 문제 데이터는 사용자가 직접 삭제하거나 운영 정책에 따라 비공개 또는 삭제될 수 있습니다.",
-                  "Posts, comments, workbooks, and problem data may be deleted by users or hidden or removed according to operational policy.",
+                  "게시글, 댓글, 문제집, 그룹, 과제, 연습, 문제 데이터는 사용자가 직접 삭제하거나 운영 정책에 따라 비공개 또는 삭제될 수 있습니다.",
+                  "Posts, comments, workbooks, groups, assignments, practices, and problem data may be deleted by users or hidden or removed according to operational policy.",
                 )
               }}
             </li>
@@ -185,8 +185,8 @@ const { text } = useLocale();
           <p class="text-sm leading-7 text-muted-foreground">
             {{
               text(
-                "서비스는 원칙적으로 개인정보를 외부에 판매하지 않습니다. 다만 서비스 제공에 필요한 범위에서 클라우드 인프라, 저장소, 메일, 보안, 로그 관리 등 업무를 외부 전문 업체에 위탁할 수 있습니다.",
-                "The service does not sell personal information. However, it may entrust limited processing to specialized providers for cloud infrastructure, storage, mail delivery, security, and log management as needed to operate the service.",
+                "서비스는 원칙적으로 개인정보를 외부에 판매하지 않습니다. 다만 서비스 제공에 필요한 범위에서 클라우드 인프라, 저장소, 메일, 보안, 로그 관리, 웹 분석 등 업무를 외부 전문 업체에 위탁할 수 있습니다.",
+                "The service does not sell personal information. However, it may entrust limited processing to specialized providers for cloud infrastructure, storage, mail delivery, security, log management, and web analytics as needed to operate the service.",
               )
             }}
           </p>
@@ -199,8 +199,8 @@ const { text } = useLocale();
           <p class="text-sm leading-7 text-muted-foreground">
             {{
               text(
-                "로그인 유지와 보안 강화를 위해 쿠키와 세션 정보를 사용합니다. 이용자는 브라우저 설정을 통해 쿠키 저장을 거부할 수 있으나, 이 경우 일부 기능 이용이 제한될 수 있습니다.",
-                "Cookies and session data are used to keep users signed in and to strengthen security. Users may refuse cookie storage through browser settings, but some features may then be limited.",
+                "로그인 유지와 보안 강화를 위해 쿠키와 세션 정보를 사용합니다. 또한 서비스 품질 개선과 이용 통계 분석을 위해 Google Analytics 등 웹 분석 도구가 쿠키 또는 유사 기술을 사용할 수 있습니다. 이용자는 브라우저 설정을 통해 쿠키 저장을 거부할 수 있으나, 이 경우 일부 기능 이용이 제한될 수 있습니다.",
+                "Cookies and session data are used to keep users signed in and to strengthen security. Web analytics tools such as Google Analytics may also use cookies or similar technologies to improve service quality and analyze usage statistics. Users may refuse cookie storage through browser settings, but some features may then be limited.",
               )
             }}
           </p>

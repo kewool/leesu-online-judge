@@ -1,7 +1,7 @@
 <script setup lang="ts">
 definePageMeta({ titleText: { ko: "이용약관", en: "Terms" } });
 
-const updatedAt = "2026년 4월 18일";
+const updatedAt = "2026년 5월 2일";
 const { text } = useLocale();
 </script>
 
@@ -28,8 +28,8 @@ const { text } = useLocale();
           <p class="text-sm leading-7 text-muted-foreground">
             {{
               text(
-                "이 약관은 Leesu Online Judge가 제공하는 온라인 저지, 커뮤니티, 문제집, 랭킹, 1vs1 및 관련 부가 서비스의 이용 조건과 권리, 의무를 정하는 것을 목적으로 합니다.",
-                "These Terms govern the conditions, rights, and responsibilities related to the online judge, community, workbook, ranking, 1vs1, and related services provided by Leesu Online Judge.",
+                "이 약관은 Leesu Online Judge가 제공하는 온라인 저지, 커뮤니티, 문제집, 그룹, 과제, 연습, 랭킹, 1vs1 및 관련 부가 서비스의 이용 조건과 권리, 의무를 정하는 것을 목적으로 합니다.",
+                "These Terms govern the conditions, rights, and responsibilities related to the online judge, community, workbook, groups, assignments, practices, ranking, 1vs1, and related services provided by Leesu Online Judge.",
               )
             }}
           </p>
@@ -92,8 +92,8 @@ const { text } = useLocale();
           <p class="text-sm leading-7 text-muted-foreground">
             {{
               text(
-                "이용자가 업로드하거나 작성하는 코드, 문제, 해설, 게시글, 댓글, 문제집, 프로필 소개, 이미지 등은 이용자에게 책임이 있으며 공개 범위에 따라 다른 이용자에게 노출될 수 있습니다.",
-                "Users are responsible for the code, problems, editorials, posts, comments, workbooks, profile descriptions, images, and other content they upload or create. Depending on visibility settings, this content may be shown to other users.",
+                "이용자가 업로드하거나 작성하는 코드, 문제, 해설, 게시글, 댓글, 문제집, 그룹, 과제, 연습, 프로필 소개, 이미지 등은 이용자에게 책임이 있으며 공개 범위와 그룹 권한 설정에 따라 다른 이용자에게 노출될 수 있습니다.",
+                "Users are responsible for the code, problems, editorials, posts, comments, workbooks, groups, assignments, practices, profile descriptions, images, and other content they upload or create. Depending on visibility and group permission settings, this content may be shown to other users.",
               )
             }}
           </p>
@@ -155,8 +155,8 @@ const { text } = useLocale();
           <p class="text-sm leading-7 text-muted-foreground">
             {{
               text(
-                "서비스는 기능, 화면, 정책, 점수 계산식, 랭킹 기준, 채점 방식, 1vs1 규칙을 변경할 수 있으며 중요한 변경은 공지사항 또는 서비스 화면을 통해 안내합니다.",
-                "The service may change features, UI, policies, scoring formulas, ranking rules, judging methods, and 1vs1 rules. Material changes will be announced through notices or service pages.",
+                "서비스는 기능, 화면, 정책, 점수 계산식, 랭킹 기준, 채점 방식, 그룹 운영 기능, 1vs1 규칙을 변경할 수 있으며 중요한 변경은 공지사항 또는 서비스 화면을 통해 안내합니다.",
+                "The service may change features, UI, policies, scoring formulas, ranking rules, judging methods, group operation features, and 1vs1 rules. Material changes will be announced through notices or service pages.",
               )
             }}
           </p>
