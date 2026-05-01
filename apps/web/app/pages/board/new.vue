@@ -19,7 +19,7 @@ if (!user.value) {
   await navigateToLoginRedirect()
 }
 
-const { data: boardsData } = await useAsyncData('board-new-boards', () => useApi<any>('/boards'))
+const { data: boardsData } = await useAsyncData('board-new-boards', () => useApi<any>('/boards?scope=GLOBAL'))
 
 const boards = computed(() => {
   const items = boardsData.value?.items ?? []
@@ -76,6 +76,12 @@ const form = reactive({
 const selectedBoard = computed(
   () => boards.value.find((board: any) => board.slug === form.boardSlug) ?? null,
 )
+const problemDiscussionBoard = computed(
+  () =>
+    boards.value.find((board: any) => board.kind === 'GENERAL' && board.scope === 'GLOBAL') ??
+    boards.value[0] ??
+    null,
+)
 const isSaving = ref(false)
 const errorMessage = ref('')
 const draftAssetKey = ref(
@@ -84,6 +90,11 @@ const draftAssetKey = ref(
 )
 
 watchEffect(() => {
+  if (isProblemDiscussionEntry.value && problemDiscussionBoard.value) {
+    form.boardSlug = problemDiscussionBoard.value.slug
+    return
+  }
+
   if (form.boardSlug && boards.value.some((board: any) => board.slug === form.boardSlug)) {
     return
   }
@@ -155,7 +166,7 @@ async function handleSubmit() {
 
         <form class="space-y-8 px-6 py-6 sm:px-8 sm:py-8" @submit.prevent="handleSubmit">
           <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
-            <div class="space-y-2">
+            <div v-if="!isProblemDiscussionEntry" class="space-y-2">
               <label for="boardSlug" class="text-sm font-medium">{{ text('게시판', 'Board') }}</label>
               <select id="boardSlug" v-model="form.boardSlug" class="ui-select h-11">
                 <option v-for="board in boards" :key="board.slug" :value="board.slug">
@@ -165,6 +176,12 @@ async function handleSubmit() {
               <p v-if="selectedBoard?.description" class="text-sm text-muted-foreground">
                 {{ selectedBoard.description }}
               </p>
+            </div>
+            <div v-else class="space-y-2">
+              <label for="boardSlug" class="text-sm font-medium">{{ text('게시판', 'Board') }}</label>
+              <select id="boardSlug" class="ui-select h-11" disabled>
+                <option>{{ text('문제 토론', 'Problem discussion') }}</option>
+              </select>
             </div>
 
             <div
@@ -196,15 +213,28 @@ async function handleSubmit() {
             />
           </div>
 
-          <MarkdownEditorField
-            id="contentMd"
-            v-model="form.contentMd"
-            :label="text('내용', 'Content')"
-            :placeholder="text('내용을 작성하세요', 'Write your content')"
-            min-height-class="min-h-[320px]"
-            :required="true"
-            :upload-image="handleUploadImage"
-          />
+          <ClientOnly>
+            <BoardMarkdownEditorField
+              id="contentMd"
+              v-model="form.contentMd"
+              :label="text('내용', 'Content')"
+              :placeholder="text('내용을 작성하세요', 'Write your content')"
+              height="360px"
+              :required="true"
+              :upload-image="handleUploadImage"
+            />
+            <template #fallback>
+              <MarkdownEditorField
+                id="contentMd"
+                v-model="form.contentMd"
+                :label="text('내용', 'Content')"
+                :placeholder="text('내용을 작성하세요', 'Write your content')"
+                min-height-class="min-h-[320px]"
+                :required="true"
+                :upload-image="handleUploadImage"
+              />
+            </template>
+          </ClientOnly>
 
           <div v-if="errorMessage" class="ui-alert ui-alert-destructive">
             {{ errorMessage }}

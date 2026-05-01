@@ -25,7 +25,7 @@ async function bootstrap() {
     }),
   );
   app.enableCors({
-    origin: apiConfig.urls.app,
+    origin: apiConfig.urls.corsOrigins,
     credentials: true,
   });
   app.useGlobalPipes(

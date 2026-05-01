@@ -24,6 +24,7 @@ import {
   ProblemJudgeDataStatus,
   ProblemJudgeType,
   ProblemTrack,
+  GroupMemberStatus,
   SubmissionKind,
   SubmissionAutomationReviewStatus,
   ProblemVisibility,
@@ -208,6 +209,21 @@ export class SubmissionsService {
         submissionCooldownSec: true,
         bundleManifestKey: true,
         verificationRequiredAt: true,
+        groupProblemAccessGrants: {
+          where: {
+            revokedAt: null,
+            group: {
+              members: {
+                some: {
+                  userId: user.sub,
+                  status: GroupMemberStatus.ACTIVE,
+                },
+              },
+            },
+          },
+          select: { id: true },
+          take: 1,
+        },
       },
     });
     if (!problem) {
@@ -218,11 +234,14 @@ export class SubmissionsService {
       throw new BadRequestException('Problem is not ready for judging.');
     }
 
+    const canSubmitViaGroup = problem.groupProblemAccessGrants.length > 0;
+
     if (
       problem.visibility !== ProblemVisibility.PUBLIC &&
       problem.createdById !== user.sub &&
       user.role !== UserRole.ADMIN &&
-      user.role !== UserRole.MODERATOR
+      user.role !== UserRole.MODERATOR &&
+      !canSubmitViaGroup
     ) {
       throw new NotFoundException('Problem does not exist.');
     }
@@ -249,7 +268,7 @@ export class SubmissionsService {
     const sourceLength = getSubmissionSourceLength(dto.sourceCode);
     const judgeFingerprint = buildJudgeFingerprint(problem);
     const submissionKind =
-      problem.visibility === ProblemVisibility.PUBLIC
+      problem.visibility === ProblemVisibility.PUBLIC || canSubmitViaGroup
         ? SubmissionKind.NORMAL
         : SubmissionKind.VERIFICATION;
     const submissionId = randomUUID();

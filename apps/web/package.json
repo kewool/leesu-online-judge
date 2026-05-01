@@ -20,6 +20,7 @@
     "@codemirror/language": "^6.12.3",
     "@codemirror/legacy-modes": "^6.5.2",
     "@tailwindcss/vite": "^4.2.2",
+    "@toast-ui/editor": "^3.2.2",
     "codemirror": "^6.0.2",
     "dayjs": "^1.11.13",
     "isomorphic-dompurify": "^3.9.0",

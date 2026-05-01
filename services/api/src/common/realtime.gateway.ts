@@ -13,7 +13,7 @@ import { apiConfig } from './config';
 @WebSocketGateway({
   namespace: '/realtime',
   cors: {
-    origin: apiConfig.urls.app,
+    origin: apiConfig.urls.corsOrigins,
     credentials: true,
   },
 })

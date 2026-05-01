@@ -8,6 +8,7 @@ import { BoardModule } from './board/board.module';
 import { CodeSimilarityModule } from './code-similarity/code-similarity.module';
 import { DatabaseModule } from './database.module';
 import { DuelModule } from './duel/duel.module';
+import { GroupModule } from './group/group.module';
 import { InfraModule } from './infra/infra.module';
 import { ProblemModule } from './problem/problem.module';
 import { RankingModule } from './ranking/ranking.module';
@@ -31,6 +32,7 @@ import { WorkbookModule } from './workbook/workbook.module';
     SubmissionModule,
     SubmissionAutomationModule,
     WorkbookModule,
+    GroupModule,
     BoardModule,
     DuelModule,
     RankingModule,

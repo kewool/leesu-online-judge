@@ -23,6 +23,7 @@ const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().default(4000),
     APP_BASE_URL: z.string().url().default('http://localhost:3000'),
+    APP_CORS_ORIGINS: z.string().optional(),
     API_BASE_URL: z.string().url().default('http://localhost:4000'),
     ORCHESTRATOR_BASE_URL: z.string().url().default('http://localhost:4010'),
     COOKIE_DOMAIN: z.string().default('localhost'),
@@ -79,12 +80,14 @@ const envSchema = z
   });
 
 const parsed = envSchema.parse(process.env);
+const appCorsOrigins = buildCorsOrigins(parsed.APP_BASE_URL, parsed.APP_CORS_ORIGINS);
 
 export const apiConfig = {
   env: parsed.NODE_ENV,
   port: parsed.PORT,
   urls: {
     app: parsed.APP_BASE_URL,
+    corsOrigins: appCorsOrigins,
     api: parsed.API_BASE_URL,
     orchestrator: parsed.ORCHESTRATOR_BASE_URL,
   },
@@ -132,3 +135,23 @@ export const apiConfig = {
 };
 
 export type ApiConfig = typeof apiConfig;
+
+function buildCorsOrigins(appBaseUrl: string, configuredOrigins: string | undefined) {
+  const origins = new Set<string>();
+  origins.add(appBaseUrl);
+
+  for (const origin of configuredOrigins?.split(',') ?? []) {
+    const trimmed = origin.trim();
+    if (trimmed) {
+      origins.add(trimmed);
+    }
+  }
+
+  const appUrl = new URL(appBaseUrl);
+  if (appUrl.hostname === 'localhost' || appUrl.hostname === '127.0.0.1') {
+    origins.add('http://localhost:3000');
+    origins.add('http://127.0.0.1:3000');
+  }
+
+  return [...origins];
+}

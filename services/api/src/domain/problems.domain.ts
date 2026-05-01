@@ -25,6 +25,7 @@ import { createHash, randomUUID } from 'crypto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   CheckerBuildStatus,
+  GroupMemberStatus,
   JudgeStrategy,
   ProblemJudgeType,
   ProblemJudgeDataStatus,
@@ -3000,6 +3001,25 @@ export class ProblemsService {
         createdById: true,
         visibility: true,
         assetPrefix: true,
+        ...(user
+          ? {
+              groupProblemAccessGrants: {
+                where: {
+                  revokedAt: null,
+                  group: {
+                    members: {
+                      some: {
+                        userId: user.sub,
+                        status: GroupMemberStatus.ACTIVE,
+                      },
+                    },
+                  },
+                },
+                select: { id: true },
+                take: 1,
+              },
+            }
+          : {}),
       },
     });
 
@@ -3007,13 +3027,7 @@ export class ProblemsService {
       throw new NotFoundException('Problem does not exist.');
     }
 
-    if (
-      problem.visibility !== ProblemVisibility.PUBLIC &&
-      (!user ||
-        (problem.createdById !== user.sub &&
-          user.role !== UserRole.ADMIN &&
-          user.role !== UserRole.MODERATOR))
-    ) {
+    if (!canViewPrivateProblem(problem, user)) {
       throw new NotFoundException('Problem does not exist.');
     }
 
@@ -3221,6 +3235,21 @@ export class ProblemsService {
                 },
                 take: 1,
               },
+              groupProblemAccessGrants: {
+                where: {
+                  revokedAt: null,
+                  group: {
+                    members: {
+                      some: {
+                        userId: user.sub,
+                        status: GroupMemberStatus.ACTIVE,
+                      },
+                    },
+                  },
+                },
+                select: { id: true },
+                take: 1,
+              },
             }
           : {}),
         tags: {
@@ -3233,13 +3262,7 @@ export class ProblemsService {
       throw new NotFoundException('Problem does not exist.');
     }
 
-    if (
-      problem.visibility !== ProblemVisibility.PUBLIC &&
-      (!user ||
-        (problem.createdById !== user.sub &&
-          user.role !== UserRole.ADMIN &&
-          user.role !== UserRole.MODERATOR))
-    ) {
+    if (!canViewPrivateProblem(problem, user)) {
       throw new NotFoundException('Problem does not exist.');
     }
 
@@ -4456,6 +4479,28 @@ function safeDecodeProblemAssetFileName(value: string) {
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function canViewPrivateProblem(
+  problem: {
+    visibility: ProblemVisibility;
+    createdById: string;
+    groupProblemAccessGrants?: Array<{ id: string }>;
+  },
+  user?: AuthenticatedUser,
+) {
+  if (problem.visibility === ProblemVisibility.PUBLIC) {
+    return true;
+  }
+  if (!user) {
+    return false;
+  }
+  return (
+    problem.createdById === user.sub ||
+    user.role === UserRole.ADMIN ||
+    user.role === UserRole.MODERATOR ||
+    !!problem.groupProblemAccessGrants?.length
+  );
 }
 
 function assertSupportedProblemVisibility(visibility: ProblemVisibility) {

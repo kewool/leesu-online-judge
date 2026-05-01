@@ -8,6 +8,7 @@ const PROTECTED_ROUTE_PATTERNS = [
   /^\/problems\/\d+\/edit$/,
   /^\/problems\/\d+\/judge-data$/,
   /^\/problems\/\d+\/submit$/,
+  /^\/groups\/create$/,
   /^\/ai-ml\/problems\/\d+\/edit$/,
   /^\/ai-ml\/problems\/\d+\/judge-data$/,
   /^\/ai-ml\/problems\/\d+\/submit$/,

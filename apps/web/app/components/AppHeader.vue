@@ -20,6 +20,7 @@ const navLinks = computed(() => [
   { href: '/submissions', label: text('제출 현황', 'Submissions') },
   { href: '/ranking', label: text('랭킹', 'Ranking') },
   { href: '/workbooks', label: text('문제집', 'Workbooks') },
+  { href: '/groups', label: text('그룹', 'Groups') },
   { href: '/board', label: text('게시판', 'Board') },
   { href: '/duels', label: '1vs1' },
 ])

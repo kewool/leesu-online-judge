@@ -106,10 +106,50 @@ enum GroupVisibility {
   PRIVATE
 }
 
+enum GroupJoinPolicy {
+  OPEN
+  APPROVAL
+  INVITE_ONLY
+  CLOSED
+}
+
 enum GroupRole {
   OWNER
   MANAGER
   MEMBER
+}
+
+enum GroupMemberStatus {
+  ACTIVE
+  BANNED
+  LEFT
+}
+
+enum GroupJoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum GroupInviteStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum GroupContentVisibility {
+  PUBLIC
+  GROUP
+  MANAGER
+}
+
+enum GroupAssignmentStatus {
+  DRAFT
+  OPEN
+  CLOSED
+  ARCHIVED
 }
 
 enum BoardScope {
@@ -250,7 +290,17 @@ model User {
   reviewedPostReports          PostReport[]                 @relation("PostReportReviewer")
   likedPosts                   PostLike[]
   groupsOwned                  Group[]                      @relation("GroupOwner")
+  groupsCreated                Group[]                      @relation("GroupCreator")
   groupMemberships             GroupMember[]
+  groupJoinRequests            GroupJoinRequest[]
+  reviewedGroupJoinRequests    GroupJoinRequest[]           @relation("GroupJoinRequestReviewer")
+  createdGroupInvites          GroupInvite[]                @relation("GroupInviteCreator")
+  acceptedGroupInvites         GroupInvite[]                @relation("GroupInviteAcceptor")
+  groupProblemSets             GroupProblemSet[]
+  groupPractices               GroupPractice[]
+  groupAssignments             GroupAssignment[]
+  groupProblemAccessGrants     GroupProblemAccessGrant[]
+  groupAuditLogs               GroupAuditLog[]
   submissions                  Submission[]
   workbooks                    Workbook[]
   likedWorkbooks               WorkbookLike[]
@@ -299,63 +349,67 @@ model PasswordResetToken {
 }
 
 model Problem {
-  id                     String                       @id @default(cuid())
-  number                 Int                          @unique
-  track                  ProblemTrack                 @default(ALGORITHM)
-  trackNumber            Int
-  judgeType              ProblemJudgeType             @default(FASTRUNNER)
-  title                  String                       @unique
-  difficulty             Int?
-  visibility             ProblemVisibility            @default(DRAFT)
-  firstPublishedAt       DateTime?
-  judgeDataStatus        ProblemJudgeDataStatus       @default(EMPTY)
-  verificationStatus     ProblemVerificationStatus    @default(PENDING)
-  verificationRequiredAt DateTime                     @default(now())
-  verifiedAt             DateTime?
-  verifiedSubmissionId   String?
-  judgeStrategy          JudgeStrategy                @default(STANDARD)
-  summary                String?                      @db.Text
-  statementMd            String                       @db.Text
-  inputSpecMd            String                       @db.Text
-  outputSpecMd           String                       @db.Text
-  constraintMd           String?                      @db.Text
-  constraints            String[]                     @default([])
-  examplesJson           Json?
-  hintMd                 String?                      @db.Text
-  source                 String?
-  timeLimitMs            Int
-  memoryLimitKb          Int
-  outputLimitKb          Int                          @default(1024)
-  submissionCooldownSec  Int                          @default(3)
-  duelEligible           Boolean                      @default(true)
-  bundleManifestKey      String
-  testcaseBundleKey      String
-  assetPrefix            String?
-  activeJudgeRevisionId  String?                      @unique
-  domjudgeProblemId      String?
-  domjudgeSyncHash       String?
-  domjudgeSyncedAt       DateTime?
-  domjudgeSyncError      String?                      @db.Text
-  acceptedCount          Int                          @default(0)
-  submissionCount        Int                          @default(0)
-  createdById            String
-  createdAt              DateTime                     @default(now())
-  updatedAt              DateTime                     @updatedAt
-  deletedAt              DateTime?
-  createdBy              User                         @relation(fields: [createdById], references: [id])
-  activeJudgeRevision    ProblemJudgeRevision?        @relation("ProblemActiveJudgeRevision", fields: [activeJudgeRevisionId], references: [id], onDelete: SetNull)
-  tags                   ProblemTagOnProblem[]
-  difficultyVotes        ProblemDifficultyVote[]
-  bookmarks              ProblemBookmark[]
-  notes                  ProblemNote[]
-  posts                  Post[]
-  submissions            Submission[]
-  contestProblems        ContestProblem[]
-  workbookProblems       WorkbookProblem[]
-  duelMatches            DuelMatch[]
-  similarityReviews      SubmissionSimilarityReview[]
-  automationReviews      SubmissionAutomationReview[]
-  judgeRevisions         ProblemJudgeRevision[]       @relation("ProblemJudgeRevisions")
+  id                       String                       @id @default(cuid())
+  number                   Int                          @unique
+  track                    ProblemTrack                 @default(ALGORITHM)
+  trackNumber              Int
+  judgeType                ProblemJudgeType             @default(FASTRUNNER)
+  title                    String                       @unique
+  difficulty               Int?
+  visibility               ProblemVisibility            @default(DRAFT)
+  firstPublishedAt         DateTime?
+  judgeDataStatus          ProblemJudgeDataStatus       @default(EMPTY)
+  verificationStatus       ProblemVerificationStatus    @default(PENDING)
+  verificationRequiredAt   DateTime                     @default(now())
+  verifiedAt               DateTime?
+  verifiedSubmissionId     String?
+  judgeStrategy            JudgeStrategy                @default(STANDARD)
+  summary                  String?                      @db.Text
+  statementMd              String                       @db.Text
+  inputSpecMd              String                       @db.Text
+  outputSpecMd             String                       @db.Text
+  constraintMd             String?                      @db.Text
+  constraints              String[]                     @default([])
+  examplesJson             Json?
+  hintMd                   String?                      @db.Text
+  source                   String?
+  timeLimitMs              Int
+  memoryLimitKb            Int
+  outputLimitKb            Int                          @default(1024)
+  submissionCooldownSec    Int                          @default(3)
+  duelEligible             Boolean                      @default(true)
+  bundleManifestKey        String
+  testcaseBundleKey        String
+  assetPrefix              String?
+  activeJudgeRevisionId    String?                      @unique
+  domjudgeProblemId        String?
+  domjudgeSyncHash         String?
+  domjudgeSyncedAt         DateTime?
+  domjudgeSyncError        String?                      @db.Text
+  acceptedCount            Int                          @default(0)
+  submissionCount          Int                          @default(0)
+  createdById              String
+  createdAt                DateTime                     @default(now())
+  updatedAt                DateTime                     @updatedAt
+  deletedAt                DateTime?
+  createdBy                User                         @relation(fields: [createdById], references: [id])
+  activeJudgeRevision      ProblemJudgeRevision?        @relation("ProblemActiveJudgeRevision", fields: [activeJudgeRevisionId], references: [id], onDelete: SetNull)
+  tags                     ProblemTagOnProblem[]
+  difficultyVotes          ProblemDifficultyVote[]
+  bookmarks                ProblemBookmark[]
+  notes                    ProblemNote[]
+  posts                    Post[]
+  submissions              Submission[]
+  contestProblems          ContestProblem[]
+  workbookProblems         WorkbookProblem[]
+  groupProblemSetItems     GroupProblemSetItem[]
+  groupProblemAccessGrants GroupProblemAccessGrant[]
+  groupPracticeItems       GroupPracticeItem[]
+  groupAssignmentItems     GroupAssignmentItem[]
+  duelMatches              DuelMatch[]
+  similarityReviews        SubmissionSimilarityReview[]
+  automationReviews        SubmissionAutomationReview[]
+  judgeRevisions           ProblemJudgeRevision[]       @relation("ProblemJudgeRevisions")
 
   @@unique([track, trackNumber])
   @@index([deletedAt])
@@ -555,30 +609,235 @@ model ContestParticipant {
 }
 
 model Group {
-  id          String          @id @default(cuid())
-  slug        String          @unique
-  name        String
-  description String?         @db.Text
-  visibility  GroupVisibility @default(PUBLIC)
-  ownerId     String
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
-  owner       User            @relation("GroupOwner", fields: [ownerId], references: [id])
-  members     GroupMember[]
-  boards      Board[]
-  contests    Contest[]
-  workbooks   Workbook[]
+  id                  String                    @id @default(cuid())
+  slug                String                    @unique
+  name                String
+  description         String?                   @db.Text
+  visibility          GroupVisibility           @default(PUBLIC)
+  joinPolicy          GroupJoinPolicy           @default(OPEN)
+  avatarUrl           String?
+  ownerId             String
+  createdByUserId     String?
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
+  deletedAt           DateTime?
+  owner               User                      @relation("GroupOwner", fields: [ownerId], references: [id])
+  createdBy           User?                     @relation("GroupCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  members             GroupMember[]
+  joinRequests        GroupJoinRequest[]
+  invites             GroupInvite[]
+  auditLogs           GroupAuditLog[]
+  problemSets         GroupProblemSet[]
+  problemAccessGrants GroupProblemAccessGrant[]
+  practices           GroupPractice[]
+  assignments         GroupAssignment[]
+  boards              Board[]
+  contests            Contest[]
+  workbooks           Workbook[]
+
+  @@index([visibility, deletedAt, createdAt])
+  @@index([ownerId])
 }
 
 model GroupMember {
-  groupId  String
-  userId   String
-  role     GroupRole @default(MEMBER)
-  joinedAt DateTime  @default(now())
-  group    Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  groupId   String
+  userId    String
+  role      GroupRole         @default(MEMBER)
+  status    GroupMemberStatus @default(ACTIVE)
+  joinedAt  DateTime          @default(now())
+  leftAt    DateTime?
+  updatedAt DateTime          @updatedAt
+  group     Group             @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@id([groupId, userId])
+  @@index([userId, status])
+  @@index([groupId, status, role])
+}
+
+model GroupJoinRequest {
+  id               String                 @id @default(cuid())
+  groupId          String
+  userId           String
+  message          String?                @db.Text
+  status           GroupJoinRequestStatus @default(PENDING)
+  reviewedByUserId String?
+  reviewedAt       DateTime?
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+  group            Group                  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy       User?                  @relation("GroupJoinRequestReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([groupId, status, createdAt])
+  @@index([userId, status, createdAt])
+}
+
+model GroupInvite {
+  id               String            @id @default(cuid())
+  groupId          String
+  email            String?
+  userId           String?
+  tokenHash        String?           @unique
+  role             GroupRole         @default(MEMBER)
+  status           GroupInviteStatus @default(PENDING)
+  expiresAt        DateTime?
+  createdByUserId  String
+  acceptedByUserId String?
+  createdAt        DateTime          @default(now())
+  acceptedAt       DateTime?
+  group            Group             @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdBy        User              @relation("GroupInviteCreator", fields: [createdByUserId], references: [id])
+  acceptedBy       User?             @relation("GroupInviteAcceptor", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([groupId, status, createdAt])
+  @@index([userId, status])
+  @@index([email, status])
+}
+
+model GroupAuditLog {
+  id        String   @id @default(cuid())
+  groupId   String
+  actorId   String
+  action    String
+  payload   Json?
+  createdAt DateTime @default(now())
+  group     Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  actor     User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([groupId, createdAt])
+  @@index([actorId, createdAt])
+}
+
+model GroupProblemSet {
+  id              String                 @id @default(cuid())
+  groupId         String
+  number          Int
+  title           String
+  description     String?                @db.Text
+  visibility      GroupContentVisibility @default(GROUP)
+  createdByUserId String
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  deletedAt       DateTime?
+  group           Group                  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdBy       User                   @relation(fields: [createdByUserId], references: [id])
+  items           GroupProblemSetItem[]
+
+  @@unique([groupId, number])
+  @@index([groupId, visibility, deletedAt])
+}
+
+model GroupProblemSetItem {
+  id                String          @id @default(cuid())
+  groupProblemSetId String
+  problemId         String
+  order             Int
+  note              String?         @db.Text
+  createdAt         DateTime        @default(now())
+  problemSet        GroupProblemSet @relation(fields: [groupProblemSetId], references: [id], onDelete: Cascade)
+  problem           Problem         @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([groupProblemSetId, problemId])
+  @@index([groupProblemSetId, order])
+  @@index([problemId])
+}
+
+model GroupProblemAccessGrant {
+  id              String    @id @default(cuid())
+  groupId         String
+  problemId       String
+  grantedByUserId String
+  createdAt       DateTime  @default(now())
+  revokedAt       DateTime?
+  group           Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  problem         Problem   @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  grantedBy       User      @relation(fields: [grantedByUserId], references: [id])
+
+  @@unique([groupId, problemId])
+  @@index([problemId, revokedAt])
+  @@index([groupId, revokedAt])
+}
+
+model GroupPractice {
+  id                 String              @id @default(cuid())
+  groupId            String
+  number             Int
+  title              String
+  description        String?             @db.Text
+  startsAt           DateTime?
+  endsAt             DateTime?
+  freshSolveRequired Boolean             @default(false)
+  showMemberProgress Boolean             @default(true)
+  createdByUserId    String
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  deletedAt          DateTime?
+  group              Group               @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdBy          User                @relation(fields: [createdByUserId], references: [id])
+  items              GroupPracticeItem[]
+
+  @@unique([groupId, number])
+  @@index([groupId, deletedAt])
+}
+
+model GroupPracticeItem {
+  id         String        @id @default(cuid())
+  practiceId String
+  problemId  String
+  order      Int
+  required   Boolean       @default(true)
+  score      Int?
+  note       String?       @db.Text
+  createdAt  DateTime      @default(now())
+  practice   GroupPractice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  problem    Problem       @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([practiceId, problemId])
+  @@index([practiceId, order])
+  @@index([problemId])
+}
+
+model GroupAssignment {
+  id                   String                @id @default(cuid())
+  groupId              String
+  number               Int
+  title                String
+  description          String?               @db.Text
+  status               GroupAssignmentStatus @default(DRAFT)
+  startsAt             DateTime?
+  dueAt                DateTime?
+  allowLateSubmissions Boolean               @default(false)
+  freshSolveRequired   Boolean               @default(false)
+  showMemberProgress   Boolean               @default(true)
+  createdByUserId      String
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  deletedAt            DateTime?
+  group                Group                 @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  createdBy            User                  @relation(fields: [createdByUserId], references: [id])
+  items                GroupAssignmentItem[]
+
+  @@unique([groupId, number])
+  @@index([groupId, status, deletedAt])
+  @@index([dueAt, status])
+}
+
+model GroupAssignmentItem {
+  id           String          @id @default(cuid())
+  assignmentId String
+  problemId    String
+  order        Int
+  required     Boolean         @default(true)
+  score        Int?
+  note         String?         @db.Text
+  createdAt    DateTime        @default(now())
+  assignment   GroupAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  problem      Problem         @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, problemId])
+  @@index([assignmentId, order])
+  @@index([problemId])
 }
 
 model Workbook {

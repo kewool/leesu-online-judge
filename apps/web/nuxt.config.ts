@@ -21,6 +21,8 @@ export default defineNuxtConfig({
     '/board/**': { ssr: false, headers: noStoreHeaders },
     '/workbooks': { ssr: false, headers: noStoreHeaders },
     '/workbooks/**': { ssr: false, headers: noStoreHeaders },
+    '/groups': { ssr: false, headers: noStoreHeaders },
+    '/groups/**': { ssr: false, headers: noStoreHeaders },
     '/profile/**': { ssr: false, headers: noStoreHeaders },
     '/login': { ssr: false, headers: noStoreHeaders },
     '/register': { ssr: false, headers: noStoreHeaders },

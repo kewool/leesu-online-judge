@@ -108,7 +108,7 @@ function buildApiRequestOptions<T>(
   const { locale } = useLocale()
   const baseUrl = import.meta.server
     ? config.apiInternalBaseUrl
-    : config.public.apiBaseUrl
+    : resolveClientApiBaseUrl(config.public.apiBaseUrl)
   const headers = new Headers(options.headers as HeadersInit | undefined)
   const accessToken = getStoredAccessToken()
 
@@ -136,6 +136,28 @@ function buildApiRequestOptions<T>(
       headers,
     },
   }
+}
+
+function resolveClientApiBaseUrl(configuredBaseUrl: string) {
+  if (import.meta.server) {
+    return configuredBaseUrl
+  }
+
+  try {
+    const apiUrl = new URL(configuredBaseUrl)
+    const pageHost = window.location.hostname
+    const isLocalApi = apiUrl.hostname === 'localhost' || apiUrl.hostname === '127.0.0.1'
+    const isLocalPage = pageHost === 'localhost' || pageHost === '127.0.0.1'
+
+    if (isLocalApi && isLocalPage && apiUrl.hostname !== pageHost) {
+      apiUrl.hostname = pageHost
+      return apiUrl.toString().replace(/\/$/, '')
+    }
+  } catch {
+    return configuredBaseUrl
+  }
+
+  return configuredBaseUrl
 }
 
 function hasRefreshCookie() {

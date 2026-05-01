@@ -446,6 +446,7 @@ export class BoardsService {
       filters.push({
         board: {
           kind: BoardKind.GENERAL,
+          scope: BoardScope.GLOBAL,
         },
       });
     } else if (kind === 'general') {
@@ -613,6 +614,9 @@ export class BoardsService {
     this.assertCanPostToBoard(actor, board);
 
     const problem = await this.resolveProblem(dto.problemNumber ?? undefined, actor);
+    if (problem && (board.scope !== BoardScope.GLOBAL || board.kind !== BoardKind.GENERAL)) {
+      throw new BadRequestException('Problem discussion posts must be created in the global general board.');
+    }
 
     const include = {
       board: {
@@ -1575,6 +1579,7 @@ export class BoardsService {
       select: {
         id: true,
         authorId: true,
+        problemId: true,
         board: {
           select: boardWriteAccessSelect(actor.sub),
         },
@@ -1613,6 +1618,15 @@ export class BoardsService {
         : dto.problemNumber === null
           ? null
           : await this.resolveProblem(dto.problemNumber, actor);
+    const targetBoard = nextBoard ?? post.board;
+    const willBeProblemDiscussion =
+      problem === undefined ? post.problemId !== null : problem !== null;
+    if (
+      willBeProblemDiscussion &&
+      (targetBoard.scope !== BoardScope.GLOBAL || targetBoard.kind !== BoardKind.GENERAL)
+    ) {
+      throw new BadRequestException('Problem discussion posts must be kept in the global general board.');
+    }
 
     const updated = await this.prisma.post.update({
       where: { id: postId },
