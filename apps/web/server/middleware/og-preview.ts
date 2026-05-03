@@ -15,7 +15,10 @@ import {
 } from '../utils/og'
 
 const socialCrawlerPattern =
-  /(Discordbot|Twitterbot|facebookexternalhit|Facebot|Slackbot|KakaoTalk|TelegramBot|LinkedInBot|WhatsApp|SkypeUriPreview|Applebot|Pinterestbot|redditbot|BingPreview)/i
+  /(Discordbot|Twitterbot|facebookexternalhit|Facebot|Slackbot|TelegramBot|LinkedInBot|WhatsApp|SkypeUriPreview|Applebot|Pinterestbot|redditbot|BingPreview)/i
+
+const kakaoCrawlerPattern =
+  /(kakaotalk-scrap|kakaobot|kakaostory|KakaoTalkBot)/i
 
 const ignoredPathPattern =
   /^\/(?:_nuxt|api|favicon\.ico|robots\.txt|brand\/|examples\/|og\/)/
@@ -73,7 +76,7 @@ export default defineEventHandler(async (event) => {
   if (method !== 'GET' && method !== 'HEAD') return
 
   const userAgent = getHeader(event, 'user-agent') ?? ''
-  if (!socialCrawlerPattern.test(userAgent)) return
+  if (!isSocialCrawler(userAgent)) return
 
   const requestUrl = getRequestURL(event)
   const path = normalizePath(requestUrl.pathname)
@@ -106,6 +109,11 @@ export default defineEventHandler(async (event) => {
   setHeader(event, 'cache-control', 'public, max-age=300, s-maxage=300')
   return renderOgHtml(meta)
 })
+
+function isSocialCrawler(userAgent: string) {
+  if (kakaoCrawlerPattern.test(userAgent)) return true
+  return socialCrawlerPattern.test(userAgent)
+}
 
 async function resolveOgMeta(context: {
   apiBaseUrl: string

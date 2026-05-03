@@ -138,12 +138,12 @@ export type ApiConfig = typeof apiConfig;
 
 function buildCorsOrigins(appBaseUrl: string, configuredOrigins: string | undefined) {
   const origins = new Set<string>();
-  origins.add(appBaseUrl);
+  addCorsOriginWithWwwPair(origins, appBaseUrl);
 
   for (const origin of configuredOrigins?.split(',') ?? []) {
     const trimmed = origin.trim();
     if (trimmed) {
-      origins.add(trimmed);
+      addCorsOriginWithWwwPair(origins, trimmed);
     }
   }
 
@@ -154,4 +154,28 @@ function buildCorsOrigins(appBaseUrl: string, configuredOrigins: string | undefi
   }
 
   return [...origins];
+}
+
+function addCorsOriginWithWwwPair(origins: Set<string>, origin: string) {
+  origins.add(origin);
+
+  let url: URL;
+  try {
+    url = new URL(origin);
+  } catch {
+    return;
+  }
+
+  if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') {
+    return;
+  }
+
+  const paired = new URL(url);
+  if (url.hostname.startsWith('www.')) {
+    paired.hostname = url.hostname.slice(4);
+  } else {
+    paired.hostname = `www.${url.hostname}`;
+  }
+
+  origins.add(paired.origin);
 }
