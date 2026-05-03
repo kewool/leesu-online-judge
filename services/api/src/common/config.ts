@@ -55,6 +55,9 @@ const envSchema = z
       .int()
       .positive()
       .default(30),
+    SOLVED_AC_WEBHOOK_URL: z.string().url().optional(),
+    SOLVED_AC_WEBHOOK_SECRET: z.string().min(16).optional(),
+    SOLVED_AC_WEBHOOK_ENABLED: booleanFromEnv.default(false),
   })
   .superRefine((value, ctx) => {
     const hasAccessKey = !!value.S3_ACCESS_KEY;
@@ -131,6 +134,14 @@ export const apiConfig = {
   },
   passwordReset: {
     tokenTtlMinutes: parsed.PASSWORD_RESET_TOKEN_TTL_MINUTES,
+  },
+  solvedAc: {
+    webhookUrl: parsed.SOLVED_AC_WEBHOOK_URL ?? null,
+    webhookSecret: parsed.SOLVED_AC_WEBHOOK_SECRET ?? null,
+    webhookEnabled:
+      parsed.SOLVED_AC_WEBHOOK_ENABLED &&
+      !!parsed.SOLVED_AC_WEBHOOK_URL &&
+      !!parsed.SOLVED_AC_WEBHOOK_SECRET,
   },
 };
 

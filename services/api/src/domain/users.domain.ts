@@ -19,6 +19,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
+  ExternalSystem,
   Prisma,
   ProblemTrack,
   ProblemVisibility,
@@ -1188,6 +1189,18 @@ export class UsersService {
     const affectedProblemIds = affectedProblems.map((item) => item.problemId);
 
     await this.prisma.$transaction(async (tx) => {
+      await tx.integrationEventOutbox.create({
+        data: {
+          system: ExternalSystem.SOLVED_AC,
+          eventType: 'user.deleted',
+          aggregateType: 'user',
+          aggregateId: userId,
+          payload: {
+            userId,
+            deletedAt: new Date().toISOString(),
+          },
+        },
+      });
       await tx.problemNote.deleteMany({ where: { userId } });
       await tx.comment.deleteMany({ where: { authorId: userId } });
       await tx.post.deleteMany({ where: { authorId: userId } });

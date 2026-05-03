@@ -17,7 +17,7 @@ import {
 } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
-import { Prisma, UserRole } from '@prisma/client';
+import { ExternalSystem, Prisma, UserRole } from '@prisma/client';
 import { compare, hash } from 'bcrypt';
 import {
   IsBoolean,
@@ -172,14 +172,31 @@ export class AuthService {
 
     let user;
     try {
-      user = await this.prisma.user.create({
-        data: {
-          handle,
-          email,
-          displayName,
-          locale,
-          passwordHash: await hash(dto.password, 12),
-        },
+      user = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.user.create({
+          data: {
+            handle,
+            email,
+            displayName,
+            locale,
+            passwordHash: await hash(dto.password, 12),
+          },
+        });
+        await tx.integrationEventOutbox.create({
+          data: {
+            system: ExternalSystem.SOLVED_AC,
+            eventType: 'user.created',
+            aggregateType: 'user',
+            aggregateId: created.id,
+            payload: {
+              userId: created.id,
+              handle: created.handle,
+              displayName: created.displayName,
+              createdAt: created.createdAt.toISOString(),
+            },
+          },
+        });
+        return created;
       });
     } catch (error) {
       if (

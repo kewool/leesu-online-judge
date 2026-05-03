@@ -240,6 +240,18 @@ enum SubmissionAutomationRiskLevel {
   HIGH
 }
 
+enum ExternalSystem {
+  SOLVED_AC
+}
+
+enum IntegrationEventStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  DISABLED
+}
+
 model User {
   id                           String                       @id @default(cuid())
   handle                       String                       @unique
@@ -317,6 +329,9 @@ model User {
   similarityReviewsReviewed    SubmissionSimilarityReview[] @relation("SimilarityReviewer")
   automationReviews            SubmissionAutomationReview[] @relation("AutomationCandidateUser")
   automationReviewsReviewed    SubmissionAutomationReview[] @relation("AutomationReviewer")
+  oauthClientsCreated          OAuthClient[]                @relation("OAuthClientCreator")
+  oauthAuthorizationCodes      OAuthAuthorizationCode[]
+  oauthTokens                  OAuthToken[]
 }
 
 model RefreshToken {
@@ -410,11 +425,112 @@ model Problem {
   similarityReviews        SubmissionSimilarityReview[]
   automationReviews        SubmissionAutomationReview[]
   judgeRevisions           ProblemJudgeRevision[]       @relation("ProblemJudgeRevisions")
+  externalMappings         ExternalProblemMapping[]
+  externalMetadata          ExternalProblemMetadata[]
 
   @@unique([track, trackNumber])
   @@index([deletedAt])
   @@index([track, deletedAt])
   @@index([activeJudgeRevisionId])
+}
+
+model OAuthClient {
+  id               String                     @id
+  name             String
+  description      String?                    @db.Text
+  secretHash       String?
+  redirectUris     String[]                   @default([])
+  allowedScopes    String[]                   @default([])
+  confidential     Boolean                    @default(true)
+  trusted          Boolean                    @default(false)
+  enabled          Boolean                    @default(true)
+  createdById      String?
+  createdAt        DateTime                   @default(now())
+  updatedAt        DateTime                   @updatedAt
+  createdBy        User?                      @relation("OAuthClientCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  authorizationCodes OAuthAuthorizationCode[]
+  tokens           OAuthToken[]
+
+  @@index([enabled, createdAt])
+}
+
+model OAuthAuthorizationCode {
+  id                  String      @id @default(cuid())
+  codeHash            String      @unique
+  clientId            String
+  userId              String
+  redirectUri         String
+  scopes              String[]    @default([])
+  codeChallenge       String?
+  codeChallengeMethod String?
+  state               String?
+  expiresAt           DateTime
+  consumedAt          DateTime?
+  createdAt           DateTime    @default(now())
+  client              OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user                User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, expiresAt])
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+}
+
+model OAuthToken {
+  id                  String      @id @default(cuid())
+  accessTokenHash     String      @unique
+  refreshTokenHash    String?     @unique
+  clientId            String
+  userId              String
+  scopes              String[]    @default([])
+  accessTokenExpiresAt DateTime
+  refreshTokenExpiresAt DateTime?
+  userAgent           String?
+  ipAddress           String?
+  revokedAt           DateTime?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  client              OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user                User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([clientId, userId, createdAt])
+  @@index([userId, createdAt])
+  @@index([accessTokenExpiresAt])
+  @@index([refreshTokenExpiresAt])
+  @@index([revokedAt])
+}
+
+model ExternalProblemMapping {
+  id               String         @id @default(cuid())
+  system           ExternalSystem
+  problemId        String
+  externalProblemId String
+  externalUrl      String?
+  matchType        String         @default("NATIVE")
+  confidence       Float?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+  problem          Problem        @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([system, problemId])
+  @@unique([system, externalProblemId])
+  @@index([problemId])
+}
+
+model ExternalProblemMetadata {
+  id          String         @id @default(cuid())
+  system      ExternalSystem
+  problemId   String
+  level       Int?
+  tagsJson    Json?
+  metadataJson Json?
+  syncedAt    DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  problem     Problem        @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([system, problemId])
+  @@index([problemId])
+  @@index([system, syncedAt])
 }
 
 model ProblemJudgeRevision {
@@ -1270,4 +1386,26 @@ model AuditLog {
   actor      User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
 
   @@index([targetType, targetId, createdAt])
+}
+
+model IntegrationEventOutbox {
+  id             String                 @id @default(cuid())
+  system         ExternalSystem
+  eventType      String                 @db.VarChar(80)
+  aggregateType  String                 @db.VarChar(80)
+  aggregateId    String
+  payload        Json
+  payloadVersion Int                    @default(1)
+  status         IntegrationEventStatus @default(PENDING)
+  attempts       Int                    @default(0)
+  nextAttemptAt  DateTime               @default(now())
+  lockedAt       DateTime?
+  sentAt         DateTime?
+  lastError      String?                @db.Text
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
+
+  @@index([system, status, nextAttemptAt, createdAt])
+  @@index([aggregateType, aggregateId, createdAt])
+  @@index([eventType, createdAt])
 }

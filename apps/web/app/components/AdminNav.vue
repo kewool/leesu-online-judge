@@ -7,6 +7,7 @@ const props = defineProps<{
     | 'similarity'
     | 'automation'
     | 'judging'
+    | 'solved-ac'
 }>()
 
 const { text } = useLocale()
@@ -48,6 +49,11 @@ const links = computed(() => {
       key: 'categories' as const,
       href: '/admin/categories',
       label: text('카테고리 관리', 'Category management'),
+    })
+    items.splice(3, 0, {
+      key: 'solved-ac' as const,
+      href: '/admin/solved-ac',
+      label: 'solved.ac',
     })
   }
 

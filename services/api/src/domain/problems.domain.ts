@@ -25,6 +25,7 @@ import { createHash, randomUUID } from 'crypto';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   CheckerBuildStatus,
+  ExternalSystem,
   GroupMemberStatus,
   JudgeStrategy,
   ProblemJudgeType,
@@ -1355,62 +1356,88 @@ export class ProblemsService {
 
     let problem;
     try {
-      problem = await this.prisma.problem.update({
-        where: { id: existing.id },
-        data: {
-          number: dto.number,
-          track: dto.track,
-          trackNumber:
-            nextTrack !== existing.track ||
-            nextTrackNumber !== existing.trackNumber
-              ? nextTrackNumber
+      problem = await this.prisma.$transaction(async (tx) => {
+        const updated = await tx.problem.update({
+          where: { id: existing.id },
+          data: {
+            number: dto.number,
+            track: dto.track,
+            trackNumber:
+              nextTrack !== existing.track ||
+              nextTrackNumber !== existing.trackNumber
+                ? nextTrackNumber
+                : undefined,
+            judgeType: dto.judgeType,
+            title: dto.title,
+            visibility: nextVisibility,
+            firstPublishedAt: shouldMarkFirstPublished ? new Date() : undefined,
+            verificationStatus: invalidatesVerification
+              ? ProblemVerificationStatus.PENDING
               : undefined,
-          judgeType: dto.judgeType,
-          title: dto.title,
-          visibility: nextVisibility,
-          firstPublishedAt: shouldMarkFirstPublished ? new Date() : undefined,
-          verificationStatus: invalidatesVerification
-            ? ProblemVerificationStatus.PENDING
-            : undefined,
-          verificationRequiredAt: invalidatesVerification
-            ? new Date()
-            : undefined,
-          verifiedAt: invalidatesVerification ? null : undefined,
-          verifiedSubmissionId: invalidatesVerification ? null : undefined,
-          judgeStrategy: dto.judgeStrategy,
-          summary: dto.summary,
-          statementMd: renumberedProblemAssets?.statementMd ?? dto.statementMd,
-          inputSpecMd: renumberedProblemAssets?.inputSpecMd ?? dto.inputSpecMd,
-          outputSpecMd:
-            renumberedProblemAssets?.outputSpecMd ?? dto.outputSpecMd,
-          constraintMd:
-            renumberedProblemAssets?.constraintMd ?? dto.constraintMd,
-          constraints: dto.constraints,
-          examplesJson:
-            renumberedProblemAssets?.examples ??
-            (dto.examples === undefined
-              ? undefined
-              : normalizeExamples(dto.examples)),
-          hintMd: renumberedProblemAssets?.hintMd ?? dto.hintMd,
-          source: normalizeProblemSourceInput(dto.source),
-          timeLimitMs: dto.timeLimitMs,
-          memoryLimitKb: dto.memoryLimitKb,
-          outputLimitKb: dto.outputLimitKb,
-          assetPrefix: nextAssetPrefix,
-          tags: tagsUpdate,
-        },
-        include: {
-          createdBy: {
-            select: {
-              id: true,
-              handle: true,
-              displayName: true,
+            verificationRequiredAt: invalidatesVerification
+              ? new Date()
+              : undefined,
+            verifiedAt: invalidatesVerification ? null : undefined,
+            verifiedSubmissionId: invalidatesVerification ? null : undefined,
+            judgeStrategy: dto.judgeStrategy,
+            summary: dto.summary,
+            statementMd: renumberedProblemAssets?.statementMd ?? dto.statementMd,
+            inputSpecMd: renumberedProblemAssets?.inputSpecMd ?? dto.inputSpecMd,
+            outputSpecMd:
+              renumberedProblemAssets?.outputSpecMd ?? dto.outputSpecMd,
+            constraintMd:
+              renumberedProblemAssets?.constraintMd ?? dto.constraintMd,
+            constraints: dto.constraints,
+            examplesJson:
+              renumberedProblemAssets?.examples ??
+              (dto.examples === undefined
+                ? undefined
+                : normalizeExamples(dto.examples)),
+            hintMd: renumberedProblemAssets?.hintMd ?? dto.hintMd,
+            source: normalizeProblemSourceInput(dto.source),
+            timeLimitMs: dto.timeLimitMs,
+            memoryLimitKb: dto.memoryLimitKb,
+            outputLimitKb: dto.outputLimitKb,
+            assetPrefix: nextAssetPrefix,
+            tags: tagsUpdate,
+          },
+          include: {
+            createdBy: {
+              select: {
+                id: true,
+                handle: true,
+                displayName: true,
+              },
+            },
+            tags: {
+              include: { tag: true },
             },
           },
-          tags: {
-            include: { tag: true },
-          },
-        },
+        });
+
+        if (updated.visibility === ProblemVisibility.PUBLIC) {
+          await tx.integrationEventOutbox.create({
+            data: {
+              system: ExternalSystem.SOLVED_AC,
+              eventType:
+                existing.visibility === ProblemVisibility.PUBLIC
+                  ? 'problem.updated'
+                  : 'problem.created',
+              aggregateType: 'problem',
+              aggregateId: updated.id,
+              payload: {
+                problemId: updated.id,
+                number: updated.number,
+                track: updated.track,
+                trackNumber: updated.trackNumber,
+                title: updated.title,
+                updatedAt: updated.updatedAt.toISOString(),
+              },
+            },
+          });
+        }
+
+        return updated;
       });
     } catch (error) {
       throw normalizeProblemUniqueConstraintError(error);
@@ -1539,6 +1566,22 @@ export class ProblemsService {
         await tx.workbookProblem.deleteMany({
           where: { problemId: problem.id },
         });
+        if (problem.firstPublishedAt !== null) {
+          await tx.integrationEventOutbox.create({
+            data: {
+              system: ExternalSystem.SOLVED_AC,
+              eventType: 'problem.deleted',
+              aggregateType: 'problem',
+              aggregateId: problem.id,
+              payload: {
+                problemId: problem.id,
+                number: problem.number,
+                title: problem.title,
+                deletedAt: new Date().toISOString(),
+              },
+            },
+          });
+        }
         await tx.problem.update({
           where: {
             id: problem.id,

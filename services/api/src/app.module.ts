@@ -12,6 +12,7 @@ import { GroupModule } from './group/group.module';
 import { InfraModule } from './infra/infra.module';
 import { ProblemModule } from './problem/problem.module';
 import { RankingModule } from './ranking/ranking.module';
+import { SolvedAcIntegrationModule } from './solved-ac/solved-ac.module';
 import { SubmissionModule } from './submission/submission.module';
 import { SubmissionAutomationModule } from './submission-automation/submission-automation.module';
 import { UserModule } from './user/user.module';
@@ -36,6 +37,7 @@ import { WorkbookModule } from './workbook/workbook.module';
     BoardModule,
     DuelModule,
     RankingModule,
+    SolvedAcIntegrationModule,
   ],
   controllers: [AppController],
   providers: [

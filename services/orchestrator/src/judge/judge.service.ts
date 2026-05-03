@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'crypto';
 import {
   CheckerBuildStatus,
   DuelMatchStatus,
+  ExternalSystem,
   JudgeAttemptKind,
   JudgeAttemptStatus,
   Prisma,
@@ -155,6 +156,7 @@ type FinalizeSubmissionOptions = {
   judgeAttemptId: string;
   preserveExistingOnSystemError?: boolean;
   notifyUser?: boolean;
+  isRejudge?: boolean;
 };
 
 type FinalizeSubmissionResult = {
@@ -1368,6 +1370,7 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
             judgeAttemptId: judgeAttempt.id,
             preserveExistingOnSystemError: !!rejudgeTaskId,
             notifyUser: !rejudgeTaskId,
+            isRejudge: !!rejudgeTaskId,
           },
         );
         attemptFinalized = true;
@@ -4113,6 +4116,31 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           currentJudgeAttemptId: options.judgeAttemptId,
         },
       });
+
+      if (submission.kind === SubmissionKind.NORMAL && !submission.contestId) {
+        await tx.integrationEventOutbox.create({
+          data: {
+            system: ExternalSystem.SOLVED_AC,
+            eventType:
+              options.isRejudge
+                ? 'submission.rejudged'
+                : 'submission.finished',
+            aggregateType: 'submission',
+            aggregateId: submission.id,
+            payload: {
+              submissionId: submission.id,
+              userId: submission.userId,
+              problemId: submission.problemId,
+              verdict: aggregate.verdict,
+              score: aggregate.score,
+              runtimeMs: aggregate.runtimeMs,
+              memoryKb: aggregate.memoryKb,
+              finishedAt: finishedAt.toISOString(),
+              judgeAttemptId: options.judgeAttemptId,
+            },
+          },
+        });
+      }
 
       await syncUserAndProblemStats(
         tx,
