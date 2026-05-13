@@ -26,6 +26,11 @@ const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
 
 const problemNumber = computed(() => String(route.params.number))
 const isAiMlProblemRoute = computed(() => route.path.startsWith('/ai-ml/problems/'))
+const problemListStorageKey = computed(() =>
+  isAiMlProblemRoute.value
+    ? 'loj:last-problem-list:AI_ML'
+    : 'loj:last-problem-list:ALGORITHM',
+)
 const problemDetailEndpoint = computed(() =>
   isAiMlProblemRoute.value
     ? `/problems/track/AI_ML/${problemNumber.value}`
@@ -142,8 +147,7 @@ const solvedQuery = computed(() => {
 })
 
 const { data: problemData } = await useAsyncData(
-  () =>
-    `problem-${isAiMlProblemRoute.value ? 'ai-ml' : 'algorithm'}-${problemNumber.value}-${viewerCacheKey.value}`,
+  'problem-detail',
   () => useApi<any>(problemDetailEndpoint.value),
   { watch: [problemDetailEndpoint, viewerCacheKey] },
 )
@@ -152,6 +156,16 @@ const { data: languagesData, execute: loadLanguages } = await useLazyAsyncData(
   () => useApi<{ items: Array<{ key: string; label: string }> }>('/languages'),
   { immediate: false },
 )
+
+if (import.meta.client) {
+  watch(
+    problemDetailEndpoint,
+    () => {
+      problemData.value = null
+    },
+    { flush: 'sync' },
+  )
+}
 
 const problemTabs = ['description', 'submissions', 'my-submissions', 'solved', 'shortcode', 'discussion', 'note'] as const
 type ProblemTab = (typeof problemTabs)[number]
@@ -187,6 +201,12 @@ const shortCodeLoading = ref(false)
 const solvedLoading = ref(false)
 const discussionsLoading = ref(false)
 const noteLoading = ref(false)
+let submissionsLoadSeq = 0
+let mySubmissionsLoadSeq = 0
+let shortCodeLoadSeq = 0
+let solvedLoadSeq = 0
+let discussionsLoadSeq = 0
+let noteLoadSeq = 0
 const problem = computed(() => problemData.value?.problem)
 const effectiveProblemNumber = computed(() => String(problem.value?.number ?? problemNumber.value))
 const problemNumberLabel = computed(() =>
@@ -345,15 +365,22 @@ function resetLazyTabData() {
 }
 
 async function loadSubmissions() {
+  const seq = ++submissionsLoadSeq
   submissionsLoading.value = true
   try {
-    submissionsData.value = await useApi<any>(`/submissions?${submissionsQuery.value}`)
+    const response = await useApi<any>(`/submissions?${submissionsQuery.value}`)
+    if (seq === submissionsLoadSeq) {
+      submissionsData.value = response
+    }
   } finally {
-    submissionsLoading.value = false
+    if (seq === submissionsLoadSeq) {
+      submissionsLoading.value = false
+    }
   }
 }
 
 async function loadMySubmissions() {
+  const seq = ++mySubmissionsLoadSeq
   if (!user.value) {
     mySubmissionsData.value = {
       items: [],
@@ -364,9 +391,14 @@ async function loadMySubmissions() {
 
   mySubmissionsLoading.value = true
   try {
-    mySubmissionsData.value = await useApi<any>(`/submissions?${mySubmissionsQuery.value}`)
+    const response = await useApi<any>(`/submissions?${mySubmissionsQuery.value}`)
+    if (seq === mySubmissionsLoadSeq) {
+      mySubmissionsData.value = response
+    }
   } finally {
-    mySubmissionsLoading.value = false
+    if (seq === mySubmissionsLoadSeq) {
+      mySubmissionsLoading.value = false
+    }
   }
 }
 
@@ -377,39 +409,58 @@ async function ensureLanguagesLoaded() {
 }
 
 async function loadShortCodeRankings() {
+  const seq = ++shortCodeLoadSeq
   await ensureLanguagesLoaded()
   shortCodeLoading.value = true
   try {
-    shortCodeRankingData.value = await useApi<any>(
+    const response = await useApi<any>(
       `/problems/${effectiveProblemNumber.value}/shortcode?${shortCodeQuery.value}`,
     )
+    if (seq === shortCodeLoadSeq) {
+      shortCodeRankingData.value = response
+    }
   } finally {
-    shortCodeLoading.value = false
+    if (seq === shortCodeLoadSeq) {
+      shortCodeLoading.value = false
+    }
   }
 }
 
 async function loadSolvedUsers() {
+  const seq = ++solvedLoadSeq
   await ensureLanguagesLoaded()
   solvedLoading.value = true
   try {
-    solvedUsersData.value = await useApi<any>(`/problems/${effectiveProblemNumber.value}/solved?${solvedQuery.value}`)
+    const response = await useApi<any>(`/problems/${effectiveProblemNumber.value}/solved?${solvedQuery.value}`)
+    if (seq === solvedLoadSeq) {
+      solvedUsersData.value = response
+    }
   } finally {
-    solvedLoading.value = false
+    if (seq === solvedLoadSeq) {
+      solvedLoading.value = false
+    }
   }
 }
 
 async function loadDiscussions() {
+  const seq = ++discussionsLoadSeq
   discussionsLoading.value = true
   try {
-    postsData.value = await useApi<any>(
+    const response = await useApi<any>(
       `/posts?page=${discussionPage.value}&pageSize=10&problemNumber=${effectiveProblemNumber.value}`,
     )
+    if (seq === discussionsLoadSeq) {
+      postsData.value = response
+    }
   } finally {
-    discussionsLoading.value = false
+    if (seq === discussionsLoadSeq) {
+      discussionsLoading.value = false
+    }
   }
 }
 
 async function loadNote() {
+  const seq = ++noteLoadSeq
   if (!user.value) {
     noteData.value = null
     return
@@ -417,9 +468,14 @@ async function loadNote() {
 
   noteLoading.value = true
   try {
-    noteData.value = await useApi<any>(`/problems/${effectiveProblemNumber.value}/note`)
+    const response = await useApi<any>(`/problems/${effectiveProblemNumber.value}/note`)
+    if (seq === noteLoadSeq) {
+      noteData.value = response
+    }
   } finally {
-    noteLoading.value = false
+    if (seq === noteLoadSeq) {
+      noteLoading.value = false
+    }
   }
 }
 
@@ -601,6 +657,36 @@ async function toggleBookmark() {
     bookmarkBusy.value = false
   }
 }
+
+async function goBackToProblemList() {
+  const fallbackPath = isAiMlProblemRoute.value ? '/ai-ml' : '/problems'
+  if (!import.meta.client) {
+    await navigateTo(fallbackPath)
+    return
+  }
+
+  const returnPath = sessionStorage.getItem(
+    getProblemReturnStorageKey(
+      isAiMlProblemRoute.value ? 'AI_ML' : 'ALGORITHM',
+      problemNumber.value,
+    ),
+  )
+  const isValidReturnPath =
+    !!returnPath &&
+    returnPath.startsWith('/') &&
+    !returnPath.startsWith('//') &&
+    returnPath !== route.fullPath
+  if (isValidReturnPath) {
+    await navigateTo(returnPath)
+    return
+  }
+
+  const storedPath = sessionStorage.getItem(problemListStorageKey.value)
+  const isValidStoredPath = isAiMlProblemRoute.value
+    ? storedPath === '/ai-ml' || !!storedPath?.startsWith('/ai-ml?')
+    : storedPath === '/problems' || !!storedPath?.startsWith('/problems?')
+  await navigateTo(isValidStoredPath ? storedPath : fallbackPath)
+}
 </script>
 
 <template>
@@ -608,12 +694,13 @@ async function toggleBookmark() {
     <AppHeader />
 
     <main v-if="problem" class="page-container">
-      <NuxtLink
-        to="/problems"
+      <button
+        type="button"
         class="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+        @click="goBackToProblemList"
       >
-        {{ text('문제 목록으로 돌아가기', 'Back to problems') }}
-      </NuxtLink>
+        {{ text('문제 목록으로 이동', 'Go to problem list') }}
+      </button>
 
       <div class="mb-8">
         <div class="mb-4 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">

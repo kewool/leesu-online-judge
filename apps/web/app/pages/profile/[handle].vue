@@ -26,7 +26,7 @@ const {
   formatDateTime,
   formatSourceLength,
 } = useUi()
-const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
+const { getProblemDisplayNumber, getProblemPath, rememberProblemReturn } = useProblemNavigation()
 
 const handle = computed(() => String(route.params.handle))
 
@@ -449,6 +449,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
                 :key="problem.number"
                 :to="getProblemPath(problem)"
                 class="bg-green-500/10 px-1.5 py-0.5 font-mono text-xs text-green-600 transition-colors hover:bg-green-500/20"
+                @click="rememberProblemReturn(problem)"
               >
                 #{{ getProblemDisplayNumber(problem) }}
                 <ProblemVisibilityBadge :visibility="problem.visibility" />
@@ -483,6 +484,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
                 :key="problem.number"
                 :to="getProblemPath(problem)"
                 class="bg-red-500/10 px-1.5 py-0.5 font-mono text-xs text-red-600 transition-colors hover:bg-red-500/20"
+                @click="rememberProblemReturn(problem)"
               >
                 #{{ getProblemDisplayNumber(problem) }}
                 <ProblemVisibilityBadge :visibility="problem.visibility" />
@@ -534,7 +536,7 @@ const activeTab = ref<'submissions' | 'workbooks' | 'posts'>('submissions')
             class="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between"
           >
             <div>
-              <NuxtLink :to="getProblemPath(submission.problem)" class="font-medium hover:underline">
+              <NuxtLink :to="getProblemPath(submission.problem)" class="font-medium hover:underline" @click="rememberProblemReturn(submission.problem)">
                 {{ submission.problem.title }}
               </NuxtLink>
               <p class="text-sm text-muted-foreground">{{ formatDateTime(submission.submittedAt) }}</p>

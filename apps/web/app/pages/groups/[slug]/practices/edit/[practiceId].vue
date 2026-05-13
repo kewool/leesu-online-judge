@@ -30,7 +30,7 @@ const form = reactive({
   description: '',
   startsAt: '',
   endsAt: '',
-  freshSolveRequired: false,
+  freshSolveRequired: true,
   showMemberProgress: true,
   selectedProblems: [] as Array<{ number: number; track?: string | null; trackNumber?: number | null; visibility?: string | null; title: string; problemTier?: string | null; required?: boolean }>,
 })
@@ -42,7 +42,7 @@ watch(practice, (value) => {
     description: value.description ?? '',
     startsAt: toDateTimeLocal(value.startsAt),
     endsAt: toDateTimeLocal(value.endsAt),
-    freshSolveRequired: !!value.freshSolveRequired,
+    freshSolveRequired: value.freshSolveRequired !== false,
     showMemberProgress: value.showMemberProgress !== false,
     selectedProblems: (value.items ?? []).map((item: any) => ({
       number: item.problem.number,

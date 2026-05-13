@@ -7,7 +7,7 @@ const runtimeConfig = useRuntimeConfig()
 const { user } = useSession()
 const { locale, text } = useLocale()
 const { getTierClass, hasProblemTier } = useUi()
-const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
+const { getProblemDisplayNumber, getProblemPath, rememberProblemReturn } = useProblemNavigation()
 
 const rankingCurrentHandle = computed(() => user.value?.handle ?? '')
 
@@ -23,7 +23,7 @@ const { data: workbooksData, status: workbooksStatus } = await useAsyncData(
 )
 const { data: submissionsData } = await useAsyncData(
   'home-submissions',
-  () => useApi<any>('/submissions?page=1&pageSize=1'),
+  () => useApi<any>('/submissions?page=1&pageSize=1&publicOnly=1'),
 )
 const { data: postsData, status: postsStatus } = await useAsyncData(
   'home-posts',
@@ -172,6 +172,7 @@ useHead(() => ({
                 :key="problem.id"
                 :to="getProblemPath(problem)"
                 class="flex flex-col gap-2 p-4 transition-colors hover:bg-muted/50 sm:flex-row sm:items-center sm:justify-between"
+                @click="rememberProblemReturn(problem)"
               >
                 <div>
                   <span class="mr-2 font-mono text-sm text-muted-foreground">#{{ getProblemDisplayNumber(problem) }}</span>

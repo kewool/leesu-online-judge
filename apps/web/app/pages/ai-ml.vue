@@ -6,6 +6,17 @@ const router = useRouter()
 const { user, loaded } = useSession()
 const { text } = useLocale()
 const { problemTierScale } = useUi()
+const problemListStorageKey = 'loj:last-problem-list:AI_ML'
+
+watch(
+  () => route.fullPath,
+  (fullPath) => {
+    if (import.meta.client) {
+      sessionStorage.setItem(problemListStorageKey, fullPath)
+    }
+  },
+  { immediate: true },
+)
 
 const pageSize = 20
 
@@ -148,8 +159,8 @@ if (import.meta.client) {
   )
 }
 
-const { data: problemsData, pending: problemsPending, refresh } = useLazyAsyncData(
-  () => `ai-ml-problems-${viewerCacheKey.value}-${problemsQuery.value}`,
+const { data: problemsData, pending: problemsPending, refresh } = await useAsyncData(
+  'ai-ml-problems',
   () => useApi<any>(`/problems?${problemsQuery.value}`),
   {
     watch: [problemsQuery, viewerCacheKey],

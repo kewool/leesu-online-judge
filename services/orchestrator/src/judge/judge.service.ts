@@ -102,6 +102,8 @@ const FAST_RUNNER_TRANSIENT_RETRY_DELAY_MS = 15 * 1000;
 const FAST_RUNNER_TRANSIENT_RETRY_WINDOW_MS = 15 * 60 * 1000;
 const SUBMISSION_JOB_ATTEMPTS = 3;
 const SUBMISSION_JOB_BACKOFF_MS = 2000;
+const NORMAL_SUBMISSION_JOB_PRIORITY = 1;
+const REJUDGE_SUBMISSION_JOB_PRIORITY = 100;
 const SUBMISSION_RECOVERY_LOCK_TTL_MS = 2 * 60 * 1000;
 const RUN_ONLY_SOURCE_PLACEHOLDER = '// compile artifact reuse';
 const COMPILE_ARTIFACT_ENABLED_LANGUAGE_KEYS = new Set([
@@ -343,6 +345,9 @@ export class JudgeService implements OnModuleInit, OnModuleDestroy {
           type: 'exponential',
           delay: SUBMISSION_JOB_BACKOFF_MS,
         },
+        priority: rejudgeTaskId
+          ? REJUDGE_SUBMISSION_JOB_PRIORITY
+          : NORMAL_SUBMISSION_JOB_PRIORITY,
         removeOnComplete: true,
         removeOnFail: true,
       },
@@ -5445,6 +5450,7 @@ async function syncUserAndProblemStats(
           ],
         },
         problem: {
+          deletedAt: null,
           createdById: {
             not: userId,
           },
@@ -5457,6 +5463,7 @@ async function syncUserAndProblemStats(
         kind: SubmissionKind.NORMAL,
         verdict: SubmissionVerdict.ACCEPTED,
         problem: {
+          deletedAt: null,
           createdById: {
             not: userId,
           },
@@ -5469,6 +5476,7 @@ async function syncUserAndProblemStats(
         kind: SubmissionKind.NORMAL,
         verdict: SubmissionVerdict.ACCEPTED,
         problem: {
+          deletedAt: null,
           createdById: {
             not: userId,
           },

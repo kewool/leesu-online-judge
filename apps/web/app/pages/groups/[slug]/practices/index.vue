@@ -34,7 +34,7 @@ const form = reactive({
   description: '',
   startsAt: '',
   endsAt: '',
-  freshSolveRequired: false,
+  freshSolveRequired: true,
   showMemberProgress: true,
   selectedProblems: [] as Array<{ number: number; track?: string | null; trackNumber?: number | null; visibility?: string | null; title: string; problemTier?: string | null; required?: boolean }>,
 })

@@ -1539,6 +1539,16 @@ export class ProblemsService {
             problemTitleSnapshot: problem.title,
           },
         });
+        const affectedUsers = await tx.submission.findMany({
+          where: {
+            problemId: problem.id,
+            kind: SubmissionKind.NORMAL,
+          },
+          distinct: ['userId'],
+          select: {
+            userId: true,
+          },
+        });
 
         await tx.post.updateMany({
           where: {
@@ -1595,6 +1605,11 @@ export class ProblemsService {
             deletedAt: new Date(),
           },
         });
+
+        await syncUsersSubmissionStatsAfterProblemDelete(
+          tx,
+          affectedUsers.map((item) => item.userId),
+        );
       });
     } catch (error) {
       if (
@@ -5167,6 +5182,78 @@ function buildSubmissionStatusUserVisibilitySql(user?: AuthenticatedUser) {
   }
 
   return Prisma.sql`AND users."excludeFromSubmissionStatus" = false`;
+}
+
+async function syncUsersSubmissionStatsAfterProblemDelete(
+  tx: Prisma.TransactionClient,
+  userIds: string[],
+) {
+  const uniqueUserIds = Array.from(new Set(userIds));
+
+  await Promise.all(
+    uniqueUserIds.map(async (userId) => {
+      const [submissionCount, acceptedCount, solvedProblems] =
+        await Promise.all([
+          tx.submission.count({
+            where: {
+              userId,
+              kind: SubmissionKind.NORMAL,
+              verdict: {
+                notIn: [
+                  SubmissionVerdict.SYSTEM_ERROR,
+                  CHECKER_ERROR_VERDICT,
+                ],
+              },
+              problem: {
+                deletedAt: null,
+                createdById: {
+                  not: userId,
+                },
+              },
+            },
+          }),
+          tx.submission.count({
+            where: {
+              userId,
+              kind: SubmissionKind.NORMAL,
+              verdict: SubmissionVerdict.ACCEPTED,
+              problem: {
+                deletedAt: null,
+                createdById: {
+                  not: userId,
+                },
+              },
+            },
+          }),
+          tx.submission.findMany({
+            where: {
+              userId,
+              kind: SubmissionKind.NORMAL,
+              verdict: SubmissionVerdict.ACCEPTED,
+              problem: {
+                deletedAt: null,
+                createdById: {
+                  not: userId,
+                },
+              },
+            },
+            distinct: ['problemId'],
+            select: {
+              problemId: true,
+            },
+          }),
+        ]);
+
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          submissionCount,
+          acceptedCount,
+          solvedCount: solvedProblems.length,
+        },
+      });
+    }),
+  );
 }
 
 function isStaffProblemViewer(user?: AuthenticatedUser) {

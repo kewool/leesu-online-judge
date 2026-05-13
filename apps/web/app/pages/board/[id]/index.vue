@@ -17,7 +17,7 @@ const route = useRoute()
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { formatDateTime } = useUi()
-const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
+const { getProblemDisplayNumber, getProblemPath, rememberProblemReturn } = useProblemNavigation()
 const loginRedirectPath = computed(() => buildLoginRedirectPath(route.fullPath))
 
 await fetchMe()
@@ -260,6 +260,7 @@ async function toggleLike() {
                 v-if="post.problem"
                 :to="getProblemPath(post.problem)"
                 class="ui-badge ui-badge-outline hover:border-foreground/30"
+                @click="rememberProblemReturn(post.problem)"
               >
                 #{{ getProblemDisplayNumber(post.problem) }} {{ post.problem.title }}
                 <ProblemVisibilityBadge :visibility="post.problem.visibility" />

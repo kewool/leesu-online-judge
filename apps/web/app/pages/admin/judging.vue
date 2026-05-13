@@ -250,6 +250,10 @@ function getKindClass(kind?: string) {
     : "border-slate-500/20 bg-slate-500/10 text-slate-700";
 }
 
+function isDeletedProblem(problem: any) {
+  return problem?.isDeleted === true;
+}
+
 function getProgressPercent(item: any) {
   return Math.max(
     0,
@@ -551,6 +555,12 @@ onBeforeUnmount(() => {
                     >
                       #{{ item.problem.number }} {{ item.problem.title }}
                     </NuxtLink>
+                    <span
+                      v-if="isDeletedProblem(item.problem)"
+                      class="mt-1 inline-flex ui-badge ui-badge-outline border-destructive/30 bg-destructive/10 text-destructive"
+                    >
+                      {{ text('삭제된 문제', 'Deleted problem') }}
+                    </span>
                     <div class="mt-1 text-sm text-muted-foreground">
                       {{ item.user.displayName }} (@{{ item.user.handle }}) ·
                       {{ getLanguageLabel(item.languageKey) }} ·
@@ -677,6 +687,12 @@ onBeforeUnmount(() => {
                     >
                       #{{ item.problem.number }} {{ item.problem.title }}
                     </NuxtLink>
+                    <span
+                      v-if="isDeletedProblem(item.problem)"
+                      class="mt-1 inline-flex ui-badge ui-badge-outline border-destructive/30 bg-destructive/10 text-destructive"
+                    >
+                      {{ text('삭제된 문제', 'Deleted problem') }}
+                    </span>
                     <div class="mt-1 text-sm text-muted-foreground">
                       {{ item.user.displayName }} (@{{ item.user.handle }}) ·
                       {{ getLanguageLabel(item.languageKey) }}

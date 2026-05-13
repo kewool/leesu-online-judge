@@ -115,8 +115,8 @@ if (import.meta.client) {
   )
 }
 
-const { data, pending, refresh } = useLazyAsyncData(
-  () => `workbooks-page-${viewerCacheKey.value}-${queryString.value}`,
+const { data, pending, refresh } = await useAsyncData(
+  'workbooks-page',
   () => useApi<any>(`/workbooks?${queryString.value}`),
   { watch: [queryString, viewerCacheKey] },
 )

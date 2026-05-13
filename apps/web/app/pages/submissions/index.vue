@@ -4,7 +4,7 @@ definePageMeta({ titleText: { ko: '제출 현황', en: 'Submissions' } })
 const { getLanguageLabel, getVerdictClass, getVerdictLabel, formatDateTime, formatSourceLength } = useUi()
 const { text } = useLocale()
 const { connectSse } = useSseStream()
-const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
+const { getProblemDisplayNumber, getProblemPath, rememberProblemReturn } = useProblemNavigation()
 
 const search = ref('')
 const statusFilter = ref('all')
@@ -65,6 +65,10 @@ function isSubmissionPending(submission: any) {
 
 function canViewSubmissionDetail(submission: any) {
   return submission?.canViewDetail === true
+}
+
+function isDeletedProblem(problem: any) {
+  return problem?.isDeleted === true
 }
 
 async function openSubmissionDetail(submission: any) {
@@ -254,6 +258,12 @@ onBeforeUnmount(() => {
               <div class="break-keep font-medium leading-6 [overflow-wrap:anywhere]">
                 {{ submission.problem.title }}
               </div>
+              <span
+                v-if="isDeletedProblem(submission.problem)"
+                class="mt-1 inline-flex ui-badge ui-badge-outline border-destructive/30 bg-destructive/10 text-[10px] text-destructive"
+              >
+                {{ text('삭제된 문제', 'Deleted problem') }}
+              </span>
               <div class="mt-1 text-xs text-muted-foreground">#{{ getProblemDisplayNumber(submission.problem) }}</div>
             </div>
             <span
@@ -331,9 +341,23 @@ onBeforeUnmount(() => {
               </td>
               <td class="p-4 align-middle">
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  <NuxtLink :to="getProblemPath(submission.problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                  <NuxtLink
+                    v-if="!isDeletedProblem(submission.problem)"
+                    :to="getProblemPath(submission.problem)"
+                    class="break-keep font-medium hover:underline [overflow-wrap:anywhere]"
+                    @click="rememberProblemReturn(submission.problem)"
+                  >
                     {{ submission.problem.title }}
                   </NuxtLink>
+                  <span v-else class="break-keep font-medium [overflow-wrap:anywhere]">
+                    {{ submission.problem.title }}
+                  </span>
+                  <span
+                    v-if="isDeletedProblem(submission.problem)"
+                    class="ui-badge ui-badge-outline border-destructive/30 bg-destructive/10 text-destructive"
+                  >
+                    {{ text('삭제된 문제', 'Deleted problem') }}
+                  </span>
                   <ProblemVisibilityBadge :visibility="submission.problem.visibility" />
                 </div>
               </td>

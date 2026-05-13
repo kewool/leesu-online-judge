@@ -883,8 +883,10 @@ model GroupPractice {
   description        String?             @db.Text
   startsAt           DateTime?
   endsAt             DateTime?
-  freshSolveRequired Boolean             @default(false)
+  freshSolveRequired Boolean             @default(true)
   showMemberProgress Boolean             @default(true)
+  closedAt           DateTime?
+  closedByUserId     String?
   createdByUserId    String
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
@@ -924,8 +926,11 @@ model GroupAssignment {
   startsAt             DateTime?
   dueAt                DateTime?
   allowLateSubmissions Boolean               @default(false)
-  freshSolveRequired   Boolean               @default(false)
+  lateUntil            DateTime?
+  freshSolveRequired   Boolean               @default(true)
   showMemberProgress   Boolean               @default(true)
+  closedAt             DateTime?
+  closedByUserId       String?
   createdByUserId      String
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt

@@ -56,6 +56,7 @@ export class RankingsService {
         INNER JOIN "Problem" p ON p."id" = s."problemId"
         WHERE s."verdict" = 'ACCEPTED'
           AND s."kind" = 'NORMAL'
+          AND p."deletedAt" IS NULL
           AND p."visibility" = 'PUBLIC'
           AND p."track" = CAST(${track} AS "ProblemTrack")
           AND p."createdById" <> s."userId"
@@ -76,6 +77,7 @@ export class RankingsService {
         WHERE s."kind" = 'NORMAL'
           AND s."verdict" <> 'SYSTEM_ERROR'
           AND s."verdict" <> 'CHECKER_ERROR'
+          AND p."deletedAt" IS NULL
           AND p."track" = CAST(${track} AS "ProblemTrack")
         GROUP BY s."userId"
       ),
@@ -89,6 +91,7 @@ export class RankingsService {
         INNER JOIN "Problem" p ON p."id" = s."problemId"
         WHERE s."verdict" = 'ACCEPTED'
           AND s."kind" = 'NORMAL'
+          AND p."deletedAt" IS NULL
           AND p."visibility" = 'PUBLIC'
           AND p."track" = CAST(${track} AS "ProblemTrack")
           AND p."difficulty" IS NOT NULL
@@ -318,6 +321,7 @@ export class RankingsService {
         INNER JOIN "Problem" p ON p."id" = s."problemId"
         WHERE s."verdict" = 'ACCEPTED'
           AND s."kind" = 'NORMAL'
+          AND p."deletedAt" IS NULL
           AND p."visibility" = 'PUBLIC'
           AND p."track" = CAST(${ProblemTrack.ALGORITHM} AS "ProblemTrack")
           AND p."difficulty" IS NOT NULL

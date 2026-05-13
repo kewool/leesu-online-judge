@@ -15,20 +15,31 @@ const { data, refresh } = await useAsyncData(
   () => useApi<any>(`/groups/${slug.value}/practices/${practiceId.value}`),
   { watch: [slug, practiceId] },
 )
+const { data: submissionsData, refresh: refreshSubmissions } = await useAsyncData(
+  () => `group-practice-submissions-${slug.value}-${practiceId.value}-${groupData.value?.group?.canManage ? 'manage' : 'view'}`,
+  () => groupData.value?.group?.canManage
+    ? useApi<any>(`/groups/${slug.value}/practices/${practiceId.value}/submissions`)
+    : Promise.resolve({ items: [] }),
+  { watch: [slug, practiceId, groupData] },
+)
 
 const group = computed(() => groupData.value?.group)
 const practice = computed(() => data.value?.practice)
 const progress = computed(() => data.value?.progress)
 const myProgress = computed(() => progress.value?.members?.[0])
+const submissions = computed(() => submissionsData.value?.items ?? [])
 const editing = ref(false)
 const saving = ref(false)
+const closing = ref(false)
 const deleting = ref(false)
+const loadingSubmissionId = ref('')
+const selectedSubmission = ref<any>(null)
 const editForm = reactive({
   title: '',
   description: '',
   startsAt: '',
   endsAt: '',
-  freshSolveRequired: false,
+  freshSolveRequired: true,
   showMemberProgress: true,
   problems: '',
 })
@@ -42,7 +53,7 @@ watch(practice, (value) => {
     description: value.description ?? '',
     startsAt: toDateTimeLocal(value.startsAt),
     endsAt: toDateTimeLocal(value.endsAt),
-    freshSolveRequired: !!value.freshSolveRequired,
+    freshSolveRequired: value.freshSolveRequired !== false,
     showMemberProgress: value.showMemberProgress !== false,
     problems: (value.items ?? []).map((item: any) => item.problem?.number).filter(Boolean).join(' '),
   })
@@ -101,6 +112,35 @@ async function deletePractice() {
     deleting.value = false
   }
 }
+
+const canClosePractice = computed(() => !!group.value?.canManage && !practice.value?.closedAt)
+
+async function closePractice() {
+  if (!practice.value || !canClosePractice.value || closing.value) return
+  closing.value = true
+  try {
+    const result = await useApi<any>(`/groups/${slug.value}/practices/${practice.value.number}/close`, { method: 'POST' })
+    if (data.value?.practice) {
+      data.value = {
+        ...data.value,
+        practice: result?.practice ?? { ...data.value.practice, closedAt: new Date().toISOString() },
+      }
+    }
+    await refresh()
+    await refreshSubmissions()
+  } finally {
+    closing.value = false
+  }
+}
+
+async function viewPracticeSubmission(submissionId: string) {
+  loadingSubmissionId.value = submissionId
+  try {
+    selectedSubmission.value = await useApi<any>(`/groups/${slug.value}/practices/${practiceId.value}/submissions/${submissionId}`)
+  } finally {
+    loadingSubmissionId.value = ''
+  }
+}
 </script>
 
 <template>
@@ -123,11 +163,12 @@ async function deletePractice() {
           <NuxtLink :to="`/groups/${slug}/practices/edit/${practice.number}`" class="ui-button ui-button-outline ui-button-size-default">
             {{ text('수정', 'Edit') }}
           </NuxtLink>
+          <button v-if="canClosePractice" class="ui-button ui-button-outline ui-button-size-default" :disabled="closing" @click="closePractice">{{ text('마감 처리', 'Close') }}</button>
           <button class="ui-button ui-button-destructive ui-button-size-default" :disabled="deleting" @click="deletePractice">{{ text('삭제', 'Delete') }}</button>
         </div>
       </div>
 
-      <section class="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section class="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div class="border border-border p-3">
           <div class="text-sm text-muted-foreground">{{ text('시작', 'Start') }}</div>
           <div class="font-medium">{{ formatDate(practice.startsAt) }}</div>
@@ -135,6 +176,10 @@ async function deletePractice() {
         <div class="border border-border p-3">
           <div class="text-sm text-muted-foreground">{{ text('종료', 'End') }}</div>
           <div class="font-medium">{{ formatDate(practice.endsAt) }}</div>
+        </div>
+        <div class="border border-border p-3">
+          <div class="text-sm text-muted-foreground">{{ text('마감 처리', 'Closed at') }}</div>
+          <div class="font-medium">{{ formatDate(practice.closedAt) }}</div>
         </div>
         <div class="border border-border p-3">
           <div class="text-sm text-muted-foreground">{{ text('문제 수', 'Problems') }}</div>
@@ -183,6 +228,44 @@ async function deletePractice() {
           </tbody>
         </table>
       </div>
+
+      <section v-if="group?.canManage" class="ui-card mt-6">
+        <div class="ui-card-header">
+          <div class="ui-card-title">{{ text('제출 기록', 'Submissions') }}</div>
+          <div class="ui-card-description">{{ text('그룹 멤버가 이 연습 문제에 제출한 기록입니다.', 'Submissions by group members for this practice.') }}</div>
+        </div>
+        <div class="ui-card-content p-0">
+          <div v-if="submissions.length === 0" class="p-4 text-sm text-muted-foreground">{{ text('제출 기록이 없습니다.', 'No submissions.') }}</div>
+          <table v-else class="w-full text-sm">
+            <thead>
+              <tr class="border-b">
+                <th class="p-3 text-left">{{ text('사용자', 'User') }}</th>
+                <th class="p-3 text-left">{{ text('문제', 'Problem') }}</th>
+                <th class="p-3 text-left">{{ text('결과', 'Result') }}</th>
+                <th class="p-3 text-right">{{ text('제출 시각', 'Submitted') }}</th>
+                <th class="p-3 text-right">{{ text('코드', 'Code') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="submission in submissions" :key="submission.id" class="border-b">
+                <td class="p-3">{{ submission.user.displayName }} (@{{ submission.user.handle }})</td>
+                <td class="p-3">#{{ getProblemDisplayNumber(submission.problem) }} {{ submission.problem.title }}</td>
+                <td class="p-3">{{ submission.verdict }}</td>
+                <td class="p-3 text-right">{{ formatDate(submission.submittedAt) }}</td>
+                <td class="p-3 text-right">
+                  <button class="text-sm underline" :disabled="loadingSubmissionId === submission.id" @click="viewPracticeSubmission(submission.id)">
+                    {{ loadingSubmissionId === submission.id ? text('불러오는 중', 'Loading') : text('보기', 'View') }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="selectedSubmission" class="border-t border-border p-4">
+            <div class="mb-2 text-sm font-medium">#{{ selectedSubmission.submission?.problem?.number }} {{ selectedSubmission.submission?.problem?.title }}</div>
+            <pre class="max-h-[480px] overflow-auto bg-muted p-4 text-xs"><code>{{ selectedSubmission.sourceCode }}</code></pre>
+          </div>
+        </div>
+      </section>
 
       <section v-if="progress?.members?.length > 1" class="ui-card mt-6">
         <div class="ui-card-header">

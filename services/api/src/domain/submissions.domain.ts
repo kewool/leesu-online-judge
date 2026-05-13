@@ -475,6 +475,7 @@ export class SubmissionsService {
     const page = Math.max(1, Number(query.page ?? '1'));
     const pageSize = Math.min(50, Math.max(1, Number(query.pageSize ?? '20')));
     const onlyMine = query.mine === 'true' || query.mine === '1';
+    const publicOnly = query.publicOnly === 'true' || query.publicOnly === '1';
 
     if (onlyMine && !currentUser) {
       throw new UnauthorizedException('Authentication is required.');
@@ -484,7 +485,9 @@ export class SubmissionsService {
     const search = query.search?.trim();
     const andFilters: Prisma.SubmissionWhereInput[] = [];
 
-    const visibilityFilter = buildSubmissionVisibilityWhere(currentUser);
+    const visibilityFilter = buildSubmissionVisibilityWhere(
+      publicOnly ? undefined : currentUser,
+    );
     if (visibilityFilter) {
       andFilters.push(visibilityFilter);
     }
@@ -526,13 +529,18 @@ export class SubmissionsService {
       });
     }
 
+    const problemFilter = buildSubmissionProblemListWhere(
+      problemNumber,
+      publicOnly ? undefined : currentUser,
+    );
+    if (problemFilter) {
+      andFilters.push(problemFilter);
+    }
+
     const where: Prisma.SubmissionWhereInput = {
       kind: SubmissionKind.NORMAL,
       languageKey: query.languageKey,
       verdict: query.verdict as SubmissionVerdict | undefined,
-      problem: problemNumber
-        ? { number: problemNumber, deletedAt: null }
-        : { deletedAt: null },
       user: query.handle ? { handle: query.handle } : undefined,
       userId: onlyMine ? currentUser?.sub : undefined,
       AND: andFilters.length ? andFilters : undefined,
@@ -1778,6 +1786,7 @@ function serializeSubmission(
       track: submission.problem.track,
       trackNumber: submission.problem.trackNumber,
       visibility: submission.problem.visibility,
+      isDeleted: submission.problem.deletedAt != null,
       title:
         submission.problem.deletedAt != null
           ? submission.problemTitleSnapshot ?? submission.problem.title
@@ -1941,6 +1950,7 @@ function serializeAdminJudgingSubmission(submission: {
       track: submission.problem.track,
       trackNumber: submission.problem.trackNumber,
       visibility: submission.problem.visibility,
+      isDeleted: submission.problem.deletedAt != null,
       title:
         submission.problem.deletedAt != null
           ? submission.problemTitleSnapshot ?? submission.problem.title
@@ -2052,6 +2062,26 @@ function buildSubmissionVisibilityWhere(
       },
     ],
   };
+}
+
+function buildSubmissionProblemListWhere(
+  problemNumber: number | undefined,
+  currentUser?: AuthenticatedUser,
+): Prisma.SubmissionWhereInput | undefined {
+  if (currentUser && isStaffUser(currentUser)) {
+    return problemNumber
+      ? {
+          OR: [
+            { problem: { number: problemNumber } },
+            { problemNumberSnapshot: problemNumber },
+          ],
+        }
+      : undefined;
+  }
+
+  return problemNumber
+    ? { problem: { number: problemNumber, deletedAt: null } }
+    : { problem: { deletedAt: null } };
 }
 
 function canViewSubmission(

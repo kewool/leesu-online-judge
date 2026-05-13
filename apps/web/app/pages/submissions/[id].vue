@@ -18,7 +18,7 @@ const {
   getVerdictLabel,
 } = useUi();
 const { connectSse } = useSseStream();
-const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation();
+const { getProblemDisplayNumber, getProblemPath, rememberProblemReturn } = useProblemNavigation();
 
 const submissionId = computed(() => String(route.params.id ?? ""));
 
@@ -110,6 +110,10 @@ const sourceLineCount = computed(() =>
       )
     : 0,
 );
+
+function isDeletedProblem(problem: any) {
+  return problem?.isDeleted === true;
+}
 
 let stopSubmissionEvents: (() => void) | null = null;
 let completionReconcileTimer: ReturnType<typeof setTimeout> | null = null;
@@ -280,11 +284,22 @@ onBeforeUnmount(() => {
               {{ text("문제", "Problem") }}
             </div>
             <NuxtLink
+              v-if="!isDeletedProblem(submission.problem)"
               :to="getProblemPath(submission.problem)"
               class="ui-card-title text-lg hover:underline"
+              @click="rememberProblemReturn(submission.problem)"
             >
               #{{ getProblemDisplayNumber(submission.problem) }} {{ submission.problem.title }}
             </NuxtLink>
+            <div v-else class="ui-card-title text-lg">
+              #{{ getProblemDisplayNumber(submission.problem) }} {{ submission.problem.title }}
+            </div>
+            <span
+              v-if="isDeletedProblem(submission.problem)"
+              class="ui-badge ui-badge-outline w-fit border-destructive/30 bg-destructive/10 text-destructive"
+            >
+              {{ text('삭제된 문제', 'Deleted problem') }}
+            </span>
             <ProblemVisibilityBadge :visibility="submission.problem.visibility" />
           </div>
         </div>

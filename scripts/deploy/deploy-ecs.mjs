@@ -15,20 +15,16 @@ const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
 const DOMJUDGE_SECRET_NAME = process.env.DOMJUDGE_SECRET_NAME ?? 'loj-prod-domjudge-env'
 const ORCHESTRATOR_SECRET_NAME =
   process.env.ORCHESTRATOR_SECRET_NAME ?? 'loj-prod-orchestrator-env'
+const FASTRUNNER_SECRET_NAME = 'loj-prod-fastrunner-env'
 const DOMJUDGE_SERVER_BASE_URL =
   process.env.DOMJUDGE_SERVER_BASE_URL ?? 'http://domjudge-server/'
 const DEFAULT_DOMJUDGE_JUDGEHOST_DAEMON_COUNT = 4
 const DEFAULT_DOMJUDGE_JUDGEHOST_MEMORY = '7168'
-const DEFAULT_FASTRUNNER_CPU = '4096'
-const DEFAULT_FASTRUNNER_MEMORY = '7168'
-const DEFAULT_FASTRUNNER_MAX_PARALLEL_JOBS = '4'
-const DEFAULT_FASTRUNNER_MAX_QUEUE_SIZE = '64'
-const DEFAULT_FASTRUNNER_CACHE_MAX_MB = '8192'
-const DEFAULT_FASTRUNNER_CPU_AFFINITY = '0,1,2,3'
+const DEFAULT_FASTRUNNER_CPU = '2048'
+const DEFAULT_FASTRUNNER_MEMORY = '3072'
 const DEFAULT_FASTRUNNER_HOST_CHECK_INTERVAL_MS = 30 * 1000
 const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60 * 1000
-const FASTRUNNER_HOST_CHECK_IMAGE =
-  process.env.FASTRUNNER_HOST_CHECK_IMAGE ?? 'public.ecr.aws/docker/library/busybox:latest'
+const FASTRUNNER_HOST_CHECK_IMAGE = 'public.ecr.aws/docker/library/busybox:latest'
 const FASTRUNNER_HOST_WORK_DIR = '/run/loj/fastrunner-work'
 const FASTRUNNER_HOST_CGROUP_ROOT = '/sys/fs/cgroup/loj-fastrunner'
 const SSM_TERMINAL_STATUSES = new Set([
@@ -583,14 +579,10 @@ function domjudgeJudgehostDefinitions(region, container, image, daemonCount) {
   )
 }
 
-function readConfigValue(flag, envName, fallback) {
-  return readArg(flag, process.env[envName] ?? fallback)
-}
-
 function fastrunnerTaskCpu() {
   return String(
     parsePositiveInteger(
-      readConfigValue('--fastrunner-cpu', 'FASTRUNNER_TASK_CPU', DEFAULT_FASTRUNNER_CPU),
+      readArg('--fastrunner-cpu', DEFAULT_FASTRUNNER_CPU),
       '--fastrunner-cpu',
     ),
   )
@@ -599,23 +591,49 @@ function fastrunnerTaskCpu() {
 function fastrunnerTaskMemory() {
   return String(
     parsePositiveInteger(
-      readConfigValue('--fastrunner-memory', 'FASTRUNNER_TASK_MEMORY', DEFAULT_FASTRUNNER_MEMORY),
+      readArg('--fastrunner-memory', DEFAULT_FASTRUNNER_MEMORY),
       '--fastrunner-memory',
     ),
   )
-}
-
-function fastrunnerEnvValue(flag, envName, fallback) {
-  const value = readConfigValue(flag, envName, fallback)
-  return String(value)
 }
 
 function fastrunnerLogConfiguration(region) {
   return domjudgeLogConfiguration(region, SERVICE_CONFIG.fastrunner.logGroup)
 }
 
+const FASTRUNNER_COMMON_SECRET_ENV_NAMES = [
+  'FAST_RUNNER_MAX_PARALLEL_JOBS',
+  'FAST_RUNNER_WORK_DIR',
+  'FAST_RUNNER_CGROUP_ROOT',
+  'FAST_RUNNER_SANDBOXD_SOCKET',
+  'FAST_RUNNER_TASK_ISOLATION',
+  'FAST_RUNNER_RUN_UID',
+  'FAST_RUNNER_RUN_GID',
+  'FAST_RUNNER_MIN_FREE_DISK_MB',
+  'FAST_RUNNER_NETWORK_DISABLED',
+  'FAST_RUNNER_REQUIRE_CGROUP_V2',
+  'FAST_RUNNER_REQUIRE_TMPFS_WORKDIR',
+  'FAST_RUNNER_CPU_AFFINITY',
+]
+
+const FASTRUNNER_API_SECRET_ENV_NAMES = [
+  'FAST_RUNNER_LISTEN_ADDR',
+  'FAST_RUNNER_EXECUTION_ENABLED',
+  'FAST_RUNNER_MAX_QUEUE_SIZE',
+  'FAST_RUNNER_JOB_RETENTION_SECONDS',
+  'FAST_RUNNER_JOB_LEASE_SECONDS',
+  'FAST_RUNNER_JOB_MAX_ATTEMPTS',
+  'FAST_RUNNER_REDIS_URL',
+  'FAST_RUNNER_REDIS_KEY_PREFIX',
+  'FAST_RUNNER_CACHE_DIR',
+  'FAST_RUNNER_CACHE_MAX_MB',
+  'FAST_RUNNER_CACHE_MAX_AGE_SECONDS',
+  'FAST_RUNNER_CACHE_EVICT_MIN_AGE_SECONDS',
+  'FAST_RUNNER_CACHE_CLEANUP_INTERVAL_SECONDS',
+]
+
 function fastrunnerDefinition(region, image) {
-  const orchestratorSecretArn = resolveSecretArn(region, ORCHESTRATOR_SECRET_NAME)
+  const fastrunnerSecretArn = resolveSecretArn(region, FASTRUNNER_SECRET_NAME)
   return {
     name: SERVICE_CONFIG.fastrunner.container,
     image,
@@ -636,63 +654,11 @@ function fastrunnerDefinition(region, image) {
       },
     ],
     essential: true,
-    environment: [
-      { name: 'FAST_RUNNER_LISTEN_ADDR', value: ':4020' },
-      { name: 'FAST_RUNNER_EXECUTION_ENABLED', value: 'true' },
-      {
-        name: 'FAST_RUNNER_MAX_PARALLEL_JOBS',
-        value: fastrunnerEnvValue(
-          '--fastrunner-max-parallel-jobs',
-          'FAST_RUNNER_MAX_PARALLEL_JOBS',
-          DEFAULT_FASTRUNNER_MAX_PARALLEL_JOBS,
-        ),
-      },
-      {
-        name: 'FAST_RUNNER_MAX_QUEUE_SIZE',
-        value: fastrunnerEnvValue(
-          '--fastrunner-max-queue-size',
-          'FAST_RUNNER_MAX_QUEUE_SIZE',
-          DEFAULT_FASTRUNNER_MAX_QUEUE_SIZE,
-        ),
-      },
-      { name: 'FAST_RUNNER_JOB_RETENTION_SECONDS', value: '3600' },
-      { name: 'FAST_RUNNER_JOB_LEASE_SECONDS', value: '60' },
-      { name: 'FAST_RUNNER_JOB_MAX_ATTEMPTS', value: '3' },
-      { name: 'FAST_RUNNER_REDIS_KEY_PREFIX', value: 'loj:fastrunner:prod' },
-      { name: 'FAST_RUNNER_CACHE_DIR', value: '/var/lib/loj/testcase-cache' },
-      {
-        name: 'FAST_RUNNER_CACHE_MAX_MB',
-        value: fastrunnerEnvValue(
-          '--fastrunner-cache-max-mb',
-          'FAST_RUNNER_CACHE_MAX_MB',
-          DEFAULT_FASTRUNNER_CACHE_MAX_MB,
-        ),
-      },
-      { name: 'FAST_RUNNER_CACHE_MAX_AGE_SECONDS', value: '604800' },
-      { name: 'FAST_RUNNER_CACHE_EVICT_MIN_AGE_SECONDS', value: '3600' },
-      { name: 'FAST_RUNNER_CACHE_CLEANUP_INTERVAL_SECONDS', value: '300' },
-      { name: 'FAST_RUNNER_WORK_DIR', value: '/run/loj-fastrunner' },
-      { name: 'FAST_RUNNER_CGROUP_ROOT', value: '/sys/fs/cgroup/loj-fastrunner' },
-      { name: 'FAST_RUNNER_SANDBOXD_SOCKET', value: '/run/loj-fastrunner/sandboxd.sock' },
-      { name: 'FAST_RUNNER_TASK_ISOLATION', value: 'ecs-task' },
-      { name: 'FAST_RUNNER_RUN_UID', value: '50000' },
-      { name: 'FAST_RUNNER_RUN_GID', value: '50000' },
-      { name: 'FAST_RUNNER_MIN_FREE_DISK_MB', value: '4096' },
-      { name: 'FAST_RUNNER_NETWORK_DISABLED', value: 'true' },
-      { name: 'FAST_RUNNER_REQUIRE_CGROUP_V2', value: 'true' },
-      { name: 'FAST_RUNNER_REQUIRE_TMPFS_WORKDIR', value: 'true' },
-      {
-        name: 'FAST_RUNNER_CPU_AFFINITY',
-        value: fastrunnerEnvValue(
-          '--fastrunner-cpu-affinity',
-          'FAST_RUNNER_CPU_AFFINITY',
-          DEFAULT_FASTRUNNER_CPU_AFFINITY,
-        ),
-      },
-    ],
-    secrets: [
-      secretEntry(orchestratorSecretArn, 'FAST_RUNNER_REDIS_URL', 'JUDGE_REDIS_URL'),
-    ],
+    environment: [],
+    secrets: secretEntries(fastrunnerSecretArn, [
+      ...FASTRUNNER_COMMON_SECRET_ENV_NAMES,
+      ...FASTRUNNER_API_SECRET_ENV_NAMES,
+    ]),
     mountPoints: [
       {
         sourceVolume: 'fastrunner-work',
@@ -726,40 +692,15 @@ function fastrunnerDefinition(region, image) {
 }
 
 function fastrunnerSandboxdDefinition(region, image) {
+  const fastrunnerSecretArn = resolveSecretArn(region, FASTRUNNER_SECRET_NAME)
   return {
     name: 'fastrunner-sandboxd',
     image,
     cpu: 0,
     essential: true,
     entryPoint: ['/usr/local/bin/loj-sandboxd'],
-    environment: [
-      {
-        name: 'FAST_RUNNER_MAX_PARALLEL_JOBS',
-        value: fastrunnerEnvValue(
-          '--fastrunner-max-parallel-jobs',
-          'FAST_RUNNER_MAX_PARALLEL_JOBS',
-          DEFAULT_FASTRUNNER_MAX_PARALLEL_JOBS,
-        ),
-      },
-      { name: 'FAST_RUNNER_WORK_DIR', value: '/run/loj-fastrunner' },
-      { name: 'FAST_RUNNER_CGROUP_ROOT', value: '/sys/fs/cgroup/loj-fastrunner' },
-      { name: 'FAST_RUNNER_SANDBOXD_SOCKET', value: '/run/loj-fastrunner/sandboxd.sock' },
-      { name: 'FAST_RUNNER_TASK_ISOLATION', value: 'ecs-task' },
-      { name: 'FAST_RUNNER_RUN_UID', value: '50000' },
-      { name: 'FAST_RUNNER_RUN_GID', value: '50000' },
-      { name: 'FAST_RUNNER_MIN_FREE_DISK_MB', value: '4096' },
-      { name: 'FAST_RUNNER_NETWORK_DISABLED', value: 'true' },
-      { name: 'FAST_RUNNER_REQUIRE_CGROUP_V2', value: 'true' },
-      { name: 'FAST_RUNNER_REQUIRE_TMPFS_WORKDIR', value: 'true' },
-      {
-        name: 'FAST_RUNNER_CPU_AFFINITY',
-        value: fastrunnerEnvValue(
-          '--fastrunner-cpu-affinity',
-          'FAST_RUNNER_CPU_AFFINITY',
-          DEFAULT_FASTRUNNER_CPU_AFFINITY,
-        ),
-      },
-    ],
+    environment: [],
+    secrets: secretEntries(fastrunnerSecretArn, FASTRUNNER_COMMON_SECRET_ENV_NAMES),
     mountPoints: [
       {
         sourceVolume: 'fastrunner-cgroup',
@@ -1071,10 +1012,7 @@ function runMigrations(region, cluster, taskDefinition, container, subnets, secu
 
 function fastrunnerHostCheckIntervalMs() {
   return parsePositiveInteger(
-    readArg(
-      '--fastrunner-host-check-interval-ms',
-      process.env.FASTRUNNER_HOST_CHECK_INTERVAL_MS ?? String(DEFAULT_FASTRUNNER_HOST_CHECK_INTERVAL_MS),
-    ),
+    readArg('--fastrunner-host-check-interval-ms', String(DEFAULT_FASTRUNNER_HOST_CHECK_INTERVAL_MS)),
     '--fastrunner-host-check-interval-ms',
   )
 }
@@ -1753,11 +1691,9 @@ Options:
   --domjudge-judgehost-daemons Number of judgedaemons in one judgehost task (default: 4)
   --domjudge-judgehost-cpu Task CPU units for domjudge-judgehost (default: daemons * 1024)
   --domjudge-judgehost-memory Task memory MiB for domjudge-judgehost (default: 7168)
-  --fastrunner-cpu      Task CPU units for fastrunner (default: 4096)
-  --fastrunner-memory   Task memory MiB for fastrunner (default: 7168)
-  --fastrunner-max-parallel-jobs Max parallel jobs inside one fastrunner task (default: 4)
-  --fastrunner-max-queue-size Max queued jobs inside one fastrunner task (default: 64)
-  --fastrunner-cpu-affinity CPU affinity list passed to fastrunner (default: 0,1,2,3)
+  --fastrunner-cpu      Task CPU units for fastrunner (default: 2048)
+  --fastrunner-memory   Task memory MiB for fastrunner (default: 3072)
+                        Container runtime config is read from Secrets Manager secret loj-prod-fastrunner-env.
   --fastrunner-host-check-interval-ms Judge host validation interval during fastrunner rollout (default: 30000)
   --skip-fastrunner-host-validation Disable judge host validation/quarantine before fastrunner rollout
   --retire-domjudge     Scale domjudge-server and domjudge-judgehost to 0 before fastrunner rollout

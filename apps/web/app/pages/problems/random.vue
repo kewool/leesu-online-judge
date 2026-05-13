@@ -8,7 +8,7 @@ type ProblemTrack = 'ALGORITHM' | 'AI_ML'
 const { user, loaded } = useSession()
 const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
-const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
+const { getProblemDisplayNumber, getProblemPath, rememberProblemReturn } = useProblemNavigation()
 
 const track = ref<ProblemTrack>('ALGORITHM')
 const minDifficulty = ref('')
@@ -194,7 +194,7 @@ async function pickRandomProblem() {
             <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div class="min-w-0">
                 <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  <NuxtLink :to="getProblemPath(pickedProblem)" class="break-keep text-base font-semibold leading-6 hover:underline [overflow-wrap:anywhere]">
+                  <NuxtLink :to="getProblemPath(pickedProblem)" class="break-keep text-base font-semibold leading-6 hover:underline [overflow-wrap:anywhere]" @click="rememberProblemReturn(pickedProblem)">
                     {{ pickedProblem.title }}
                   </NuxtLink>
                   <ProblemTierBadge :tier="pickedProblem.problemTier" />
@@ -203,7 +203,7 @@ async function pickRandomProblem() {
                   {{ pickedProblem.summary }}
                 </p>
               </div>
-              <NuxtLink :to="getProblemPath(pickedProblem)" class="ui-button ui-button-outline ui-button-size-sm w-full shrink-0 sm:w-auto">
+              <NuxtLink :to="getProblemPath(pickedProblem)" class="ui-button ui-button-outline ui-button-size-sm w-full shrink-0 sm:w-auto" @click="rememberProblemReturn(pickedProblem)">
                 {{ text('문제 풀러 가기', 'Open problem') }}
               </NuxtLink>
             </div>

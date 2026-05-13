@@ -10,7 +10,7 @@ const {
   getTierClass,
   hasProblemTier,
 } = useUi()
-const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
+const { getProblemDisplayNumber, getProblemPath, rememberProblemReturn } = useProblemNavigation()
 await fetchMe()
 
 if (!user.value) {
@@ -89,7 +89,7 @@ const pagination = computed(() => data.value?.pagination ?? { page: 1, pageSize,
               </div>
             </div>
             <div class="flex shrink-0 flex-wrap gap-2">
-              <NuxtLink :to="getProblemPath(problem)" class="ui-button ui-button-outline ui-button-size-sm">
+              <NuxtLink :to="getProblemPath(problem)" class="ui-button ui-button-outline ui-button-size-sm" @click="rememberProblemReturn(problem)">
                 {{ text('보기', 'View') }}
               </NuxtLink>
               <NuxtLink :to="getProblemPath(problem, '/edit')" class="ui-button ui-button-outline ui-button-size-sm">

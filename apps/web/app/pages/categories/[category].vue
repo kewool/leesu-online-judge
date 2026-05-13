@@ -6,7 +6,7 @@ const router = useRouter()
 const { user } = useSession()
 const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
-const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
+const { getProblemDisplayNumber, getProblemPath, rememberProblemReturn } = useProblemNavigation()
 
 type ProblemTrack = 'ALGORITHM' | 'AI_ML'
 
@@ -134,13 +134,13 @@ if (import.meta.client) {
 }
 
 const { data, refresh } = await useAsyncData(
-  () => `category-page-${categoryId.value}-${queryString.value}`,
+  'category-page',
   () => useApi<any>(`/problems?${queryString.value}`),
   { watch: [queryString, categoryId, () => user.value?.id ?? 'guest'] },
 )
 
 const { data: categoryData } = await useAsyncData(
-  () => `category-detail-${selectedTrack.value}-${categoryId.value}`,
+  'category-detail',
   async () => {
     const response = await useApi<any>(
       `/problem-tags?id=${encodeURIComponent(categoryId.value)}&track=${selectedTrack.value}&page=1&pageSize=1`,
@@ -294,7 +294,7 @@ function clearFilters() {
               <td class="p-4 align-middle font-mono text-sm">{{ getProblemDisplayNumber(problem) }}</td>
               <td class="p-4 align-middle">
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  <NuxtLink :to="getProblemPath(problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                  <NuxtLink :to="getProblemPath(problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]" @click="rememberProblemReturn(problem)">
                     {{ problem.title }}
                   </NuxtLink>
                   <ProblemTierBadge :tier="problem.problemTier" />

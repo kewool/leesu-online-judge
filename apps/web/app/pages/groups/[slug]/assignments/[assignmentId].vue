@@ -15,30 +15,40 @@ const { data, refresh } = await useAsyncData(
   () => useApi<any>(`/groups/${slug.value}/assignments/${assignmentId.value}`),
   { watch: [slug, assignmentId] },
 )
+const { data: submissionsData, refresh: refreshSubmissions } = await useAsyncData(
+  () => `group-assignment-submissions-${slug.value}-${assignmentId.value}-${groupData.value?.group?.canManage ? 'manage' : 'view'}`,
+  () => groupData.value?.group?.canManage
+    ? useApi<any>(`/groups/${slug.value}/assignments/${assignmentId.value}/submissions`)
+    : Promise.resolve({ items: [] }),
+  { watch: [slug, assignmentId, groupData] },
+)
 
 const group = computed(() => groupData.value?.group)
 const assignment = computed(() => data.value?.assignment)
 const progress = computed(() => data.value?.progress)
 const myProgress = computed(() => progress.value?.members?.[0])
+const submissions = computed(() => submissionsData.value?.items ?? [])
 const editing = ref(false)
 const saving = ref(false)
 const closing = ref(false)
 const deleting = ref(false)
+const loadingSubmissionId = ref('')
+const selectedSubmission = ref<any>(null)
 const editForm = reactive({
   title: '',
   description: '',
   status: 'DRAFT',
   startsAt: '',
   dueAt: '',
+  lateUntil: '',
   allowLateSubmissions: false,
-  freshSolveRequired: false,
+  freshSolveRequired: true,
   showMemberProgress: true,
   problems: '',
 })
 
 const canCloseAssignment = computed(() => {
-  const status = assignment.value?.status
-  return !!group.value?.canManage && status !== 'CLOSED' && status !== 'ARCHIVED'
+  return !!group.value?.canManage && !assignment.value?.closedAt && assignment.value?.status !== 'ARCHIVED'
 })
 
 useHead(() => ({ title: assignment.value ? `${assignment.value.title} | Leesu Online Judge` : 'Assignment' }))
@@ -51,8 +61,9 @@ watch(assignment, (value) => {
     status: value.status ?? 'DRAFT',
     startsAt: toDateTimeLocal(value.startsAt),
     dueAt: toDateTimeLocal(value.dueAt),
+    lateUntil: toDateTimeLocal(value.lateUntil),
     allowLateSubmissions: !!value.allowLateSubmissions,
-    freshSolveRequired: !!value.freshSolveRequired,
+    freshSolveRequired: value.freshSolveRequired !== false,
     showMemberProgress: value.showMemberProgress !== false,
     problems: (value.items ?? []).map((item: any) => item.problem?.number).filter(Boolean).join(' '),
   })
@@ -91,6 +102,7 @@ async function saveAssignment() {
         startsAt: editForm.startsAt || undefined,
         dueAt: editForm.dueAt || undefined,
         allowLateSubmissions: editForm.allowLateSubmissions,
+        lateUntil: editForm.allowLateSubmissions ? editForm.lateUntil || undefined : undefined,
         freshSolveRequired: editForm.freshSolveRequired,
         showMemberProgress: editForm.showMemberProgress,
         items: parseProblems(),
@@ -107,10 +119,7 @@ async function closeAssignment() {
   if (!assignment.value || !canCloseAssignment.value || closing.value) return
   closing.value = true
   try {
-    const result = await useApi<any>(`/groups/${slug.value}/assignments/${assignment.value.number}`, {
-      method: 'PATCH',
-      body: { status: 'CLOSED' },
-    })
+    const result = await useApi<any>(`/groups/${slug.value}/assignments/${assignment.value.number}/close`, { method: 'POST' })
     if (data.value?.assignment) {
       data.value = {
         ...data.value,
@@ -118,8 +127,23 @@ async function closeAssignment() {
       }
     }
     await refresh()
+    await refreshSubmissions()
   } finally {
     closing.value = false
+  }
+}
+
+function timingLabel(timing?: string) {
+  if (timing === 'LATE') return text('늦은 제출', 'Late')
+  return text('정시', 'Regular')
+}
+
+async function viewAssignmentSubmission(submissionId: string) {
+  loadingSubmissionId.value = submissionId
+  try {
+    selectedSubmission.value = await useApi<any>(`/groups/${slug.value}/assignments/${assignmentId.value}/submissions/${submissionId}`)
+  } finally {
+    loadingSubmissionId.value = ''
   }
 }
 
@@ -161,7 +185,7 @@ async function deleteAssignment() {
         </div>
       </div>
 
-      <section class="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <section class="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <div class="border border-border p-3">
           <div class="text-sm text-muted-foreground">{{ text('시작', 'Start') }}</div>
           <div class="font-medium">{{ formatDate(assignment.startsAt) }}</div>
@@ -171,12 +195,20 @@ async function deleteAssignment() {
           <div class="font-medium">{{ formatDate(assignment.dueAt) }}</div>
         </div>
         <div class="border border-border p-3">
+          <div class="text-sm text-muted-foreground">{{ text('늦은 제출 종료', 'Late until') }}</div>
+          <div class="font-medium">{{ formatDate(assignment.lateUntil) }}</div>
+        </div>
+        <div class="border border-border p-3">
           <div class="text-sm text-muted-foreground">{{ text('문제 수', 'Problems') }}</div>
           <div class="font-medium">{{ assignment.items?.length ?? 0 }}</div>
         </div>
         <div class="border border-border p-3">
           <div class="text-sm text-muted-foreground">{{ text('마감 후 인정', 'Late solves') }}</div>
           <div class="font-medium">{{ assignment.allowLateSubmissions ? text('예', 'Yes') : text('아니오', 'No') }}</div>
+        </div>
+        <div class="border border-border p-3">
+          <div class="text-sm text-muted-foreground">{{ text('마감 처리', 'Closed at') }}</div>
+          <div class="font-medium">{{ formatDate(assignment.closedAt) }}</div>
         </div>
       </section>
 
@@ -221,6 +253,48 @@ async function deleteAssignment() {
           </tbody>
         </table>
       </div>
+
+      <section v-if="group?.canManage" class="ui-card mt-6">
+        <div class="ui-card-header">
+          <div class="ui-card-title">{{ text('제출 기록', 'Submissions') }}</div>
+          <div class="ui-card-description">{{ text('그룹 멤버가 이 과제 문제에 제출한 기록입니다.', 'Submissions by group members for this assignment.') }}</div>
+        </div>
+        <div class="ui-card-content p-0">
+          <div v-if="submissions.length === 0" class="p-4 text-sm text-muted-foreground">{{ text('제출 기록이 없습니다.', 'No submissions.') }}</div>
+          <table v-else class="w-full text-sm">
+            <thead>
+              <tr class="border-b">
+                <th class="p-3 text-left">{{ text('사용자', 'User') }}</th>
+                <th class="p-3 text-left">{{ text('문제', 'Problem') }}</th>
+                <th class="p-3 text-left">{{ text('결과', 'Result') }}</th>
+                <th class="p-3 text-left">{{ text('구분', 'Timing') }}</th>
+                <th class="p-3 text-right">{{ text('제출 시각', 'Submitted') }}</th>
+                <th class="p-3 text-right">{{ text('코드', 'Code') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="submission in submissions" :key="submission.id" class="border-b">
+                <td class="p-3">{{ submission.user.displayName }} (@{{ submission.user.handle }})</td>
+                <td class="p-3">#{{ getProblemDisplayNumber(submission.problem) }} {{ submission.problem.title }}</td>
+                <td class="p-3">{{ submission.verdict }}</td>
+                <td class="p-3">
+                  <span class="ui-badge" :class="submission.timing === 'LATE' ? 'ui-badge-secondary' : 'ui-badge-outline'">{{ timingLabel(submission.timing) }}</span>
+                </td>
+                <td class="p-3 text-right">{{ formatDate(submission.submittedAt) }}</td>
+                <td class="p-3 text-right">
+                  <button class="text-sm underline" :disabled="loadingSubmissionId === submission.id" @click="viewAssignmentSubmission(submission.id)">
+                    {{ loadingSubmissionId === submission.id ? text('불러오는 중', 'Loading') : text('보기', 'View') }}
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="selectedSubmission" class="border-t border-border p-4">
+            <div class="mb-2 text-sm font-medium">#{{ selectedSubmission.submission?.problem?.number }} {{ selectedSubmission.submission?.problem?.title }}</div>
+            <pre class="max-h-[480px] overflow-auto bg-muted p-4 text-xs"><code>{{ selectedSubmission.sourceCode }}</code></pre>
+          </div>
+        </div>
+      </section>
 
       <section v-if="progress?.members?.length > 1" class="ui-card mt-6">
         <div class="ui-card-header">

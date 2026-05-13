@@ -84,7 +84,7 @@ if (import.meta.client) {
 }
 
 const { data, refresh } = await useAsyncData(
-  () => `categories-page-${queryString.value}`,
+  'categories-page',
   () => useApi<any>(`/problem-tags?${queryString.value}`),
   { watch: [queryString] },
 )

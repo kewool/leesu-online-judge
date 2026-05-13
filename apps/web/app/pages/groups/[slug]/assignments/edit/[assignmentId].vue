@@ -31,8 +31,9 @@ const form = reactive({
   status: 'DRAFT',
   startsAt: '',
   dueAt: '',
+  lateUntil: '',
   allowLateSubmissions: false,
-  freshSolveRequired: false,
+  freshSolveRequired: true,
   showMemberProgress: true,
   selectedProblems: [] as Array<{ number: number; track?: string | null; trackNumber?: number | null; visibility?: string | null; title: string; problemTier?: string | null; required?: boolean; score?: number | null }>,
 })
@@ -45,8 +46,9 @@ watch(assignment, (value) => {
     status: value.status ?? 'DRAFT',
     startsAt: toDateTimeLocal(value.startsAt),
     dueAt: toDateTimeLocal(value.dueAt),
+    lateUntil: toDateTimeLocal(value.lateUntil),
     allowLateSubmissions: !!value.allowLateSubmissions,
-    freshSolveRequired: !!value.freshSolveRequired,
+    freshSolveRequired: value.freshSolveRequired !== false,
     showMemberProgress: value.showMemberProgress !== false,
     selectedProblems: (value.items ?? []).map((item: any) => ({
       number: item.problem.number,
@@ -87,6 +89,7 @@ async function importProblemSet() {
 
 async function saveAssignment() {
   if (!assignment.value || !form.title.trim() || form.selectedProblems.length === 0) return
+  if (form.allowLateSubmissions && (!form.dueAt || !form.lateUntil)) return
 
   saving.value = true
   try {
@@ -99,6 +102,7 @@ async function saveAssignment() {
         startsAt: form.startsAt || undefined,
         dueAt: form.dueAt || undefined,
         allowLateSubmissions: form.allowLateSubmissions,
+        lateUntil: form.allowLateSubmissions ? form.lateUntil || undefined : undefined,
         freshSolveRequired: form.freshSolveRequired,
         showMemberProgress: form.showMemberProgress,
         items: form.selectedProblems.map((problem, index) => ({
@@ -174,6 +178,10 @@ async function saveAssignment() {
               <input v-model="form.allowLateSubmissions" type="checkbox" />
               {{ text('마감 이후 정답도 진행률에 포함', 'Count solves after deadline') }}
             </label>
+            <label v-if="form.allowLateSubmissions" class="grid gap-1 text-sm">
+              <span class="text-muted-foreground">{{ text('늦은 제출 종료 시각', 'Late submission end time') }}</span>
+              <input v-model="form.lateUntil" class="ui-input" type="datetime-local" required />
+            </label>
             <label class="flex items-center gap-2 text-sm">
               <input v-model="form.freshSolveRequired" type="checkbox" />
               {{ text('시작 이후 제출만 인정', 'Require fresh solves') }}
@@ -191,7 +199,7 @@ async function saveAssignment() {
           <button
             type="submit"
             class="ui-button ui-button-default ui-button-size-default w-full sm:w-auto"
-            :disabled="saving || !form.title.trim() || form.selectedProblems.length === 0"
+            :disabled="saving || !form.title.trim() || form.selectedProblems.length === 0 || (form.allowLateSubmissions && (!form.dueAt || !form.lateUntil))"
           >
             {{ saving ? text('저장 중...', 'Saving...') : text('저장', 'Save') }}
           </button>

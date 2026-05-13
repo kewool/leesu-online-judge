@@ -6,7 +6,18 @@ const router = useRouter()
 const { user, loaded } = useSession()
 const { text } = useLocale()
 const { getTierClass, hasProblemTier, problemTierScale } = useUi()
-const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
+const { getProblemDisplayNumber, getProblemPath, rememberProblemReturn } = useProblemNavigation()
+const problemListStorageKey = 'loj:last-problem-list:ALGORITHM'
+
+watch(
+  () => route.fullPath,
+  (fullPath) => {
+    if (import.meta.client) {
+      sessionStorage.setItem(problemListStorageKey, fullPath)
+    }
+  },
+  { immediate: true },
+)
 
 const sortOptions = computed(() => [
   { value: 'number_asc', label: text('번호 오름차순', 'Number ascending') },
@@ -147,8 +158,8 @@ if (import.meta.client) {
   )
 }
 
-const { data, pending, refresh } = useLazyAsyncData(
-  () => `problems-page-${viewerCacheKey.value}-${queryString.value}`,
+const { data, pending, refresh } = await useAsyncData(
+  'problems-page',
   () => useApi<any>(`/problems?${queryString.value}`),
   { watch: [queryString, viewerCacheKey] },
 )
@@ -364,6 +375,7 @@ function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
             :key="problem.id"
             :to="getProblemPath(problem)"
             class="block border border-border p-4 transition-colors hover:bg-muted/50"
+            @click="rememberProblemReturn(problem)"
           >
             <div class="mb-3 flex items-start justify-between gap-3">
               <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -450,7 +462,7 @@ function getJudgeStrategyBadge(problem: { judgeStrategy?: string | null }) {
                 <td class="p-4 align-middle font-mono text-sm">{{ getProblemDisplayNumber(problem) }}</td>
                 <td class="p-4 align-middle">
                   <div class="flex min-w-0 flex-wrap items-center gap-2">
-                    <NuxtLink :to="getProblemPath(problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                    <NuxtLink :to="getProblemPath(problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]" @click="rememberProblemReturn(problem)">
                       {{ problem.title }}
                     </NuxtLink>
                     <ProblemTierBadge :tier="problem.problemTier" />

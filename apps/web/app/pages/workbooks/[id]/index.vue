@@ -10,7 +10,7 @@ const route = useRoute()
 const { user, fetchMe } = useSession()
 const { text } = useLocale()
 const { formatDate, getTierClass, hasProblemTier } = useUi()
-const { getProblemDisplayNumber, getProblemPath } = useProblemNavigation()
+const { getProblemDisplayNumber, getProblemPath, rememberProblemReturn } = useProblemNavigation()
 
 await fetchMe()
 
@@ -224,7 +224,7 @@ async function deleteWorkbook() {
               <td class="p-4 align-middle font-mono text-sm text-muted-foreground">#{{ getProblemDisplayNumber(item.problem) }}</td>
               <td class="p-4 align-middle">
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
-                  <NuxtLink :to="getProblemPath(item.problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]">
+                  <NuxtLink :to="getProblemPath(item.problem)" class="break-keep font-medium hover:underline [overflow-wrap:anywhere]" @click="rememberProblemReturn(item.problem)">
                     {{ item.problem.title }}
                   </NuxtLink>
                   <ProblemTierBadge :tier="item.problem.problemTier" />

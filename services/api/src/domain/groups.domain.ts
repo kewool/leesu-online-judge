@@ -50,6 +50,11 @@ import { CurrentUser, Public, Roles, type AuthenticatedUser } from '../common/au
 import { apiConfig } from '../common/config';
 import { MailService } from '../common/mail.service';
 import { MainPrismaService } from '../common/prisma.service';
+import { StorageService } from '../common/storage.service';
+import {
+  serializeSubmissionMemoryKb,
+  serializeSubmissionRuntimeMs,
+} from './submission-metrics';
 import { getProblemScoring } from './scoring';
 
 const RESERVED_GROUP_SLUGS = new Set([
@@ -344,6 +349,10 @@ class CreateAssignmentDto {
   allowLateSubmissions?: boolean;
 
   @IsOptional()
+  @IsDateString()
+  lateUntil?: string;
+
+  @IsOptional()
   @IsBoolean()
   freshSolveRequired?: boolean;
 
@@ -388,6 +397,10 @@ class UpdateAssignmentDto {
   @IsOptional()
   @IsBoolean()
   allowLateSubmissions?: boolean;
+
+  @IsOptional()
+  @IsDateString()
+  lateUntil?: string;
 
   @IsOptional()
   @IsBoolean()
@@ -442,6 +455,7 @@ export class GroupsService {
   constructor(
     private readonly prisma: MainPrismaService,
     private readonly mailService: MailService,
+    private readonly storage: StorageService,
   ) {}
 
   async list(query: Record<string, string | undefined>, user?: AuthenticatedUser) {
@@ -1475,7 +1489,7 @@ export class GroupsService {
           description: cleanOptionalText(dto.description),
           startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
           endsAt: dto.endsAt ? new Date(dto.endsAt) : null,
-          freshSolveRequired: dto.freshSolveRequired ?? false,
+          freshSolveRequired: dto.freshSolveRequired ?? true,
           showMemberProgress: dto.showMemberProgress ?? true,
           createdByUserId: actor.sub,
           items: {
@@ -1661,7 +1675,7 @@ export class GroupsService {
     assertAuthenticated(actor);
     const group = await this.loadGroupBySlug(slug, actor, groupContentInclude(actor));
     assertCanManageGroupContent(group, actor);
-    assertAssignmentDates(dto.startsAt, dto.dueAt);
+    assertAssignmentDates(dto.startsAt, dto.dueAt, dto.allowLateSubmissions, dto.lateUntil);
     const problemIds = dto.items ? await this.resolveProblemItems(group.id, actor, dto.items) : [];
     const assignment = await this.prisma.$transaction(async (tx) => {
       const number = await nextGroupResourceNumber(tx, group.id, 'assignment');
@@ -1675,7 +1689,8 @@ export class GroupsService {
           startsAt: dto.startsAt ? new Date(dto.startsAt) : null,
           dueAt: dto.dueAt ? new Date(dto.dueAt) : null,
           allowLateSubmissions: dto.allowLateSubmissions ?? false,
-          freshSolveRequired: dto.freshSolveRequired ?? false,
+          lateUntil: dto.allowLateSubmissions && dto.lateUntil ? new Date(dto.lateUntil) : null,
+          freshSolveRequired: dto.freshSolveRequired ?? true,
           showMemberProgress: dto.showMemberProgress ?? true,
           createdByUserId: actor.sub,
           items: {
@@ -1721,13 +1736,18 @@ export class GroupsService {
     assertAuthenticated(actor);
     const group = await this.loadGroupBySlug(slug, actor, groupContentInclude(actor));
     assertCanManageGroupContent(group, actor);
-    assertAssignmentDates(dto.startsAt, dto.dueAt);
     const assignmentNumber = parseGroupResourceNumber(assignmentId, 'Assignment');
     const assignment = await this.prisma.groupAssignment.findFirst({
       where: { groupId: group.id, number: assignmentNumber, deletedAt: null },
-      select: { id: true, number: true },
+      select: { id: true, number: true, startsAt: true, dueAt: true, allowLateSubmissions: true, lateUntil: true },
     });
     if (!assignment) throw new NotFoundException('Assignment does not exist.');
+    assertAssignmentDates(
+      dto.startsAt === undefined ? assignment.startsAt?.toISOString() : dto.startsAt,
+      dto.dueAt === undefined ? assignment.dueAt?.toISOString() : dto.dueAt,
+      dto.allowLateSubmissions ?? assignment.allowLateSubmissions,
+      dto.lateUntil === undefined ? assignment.lateUntil?.toISOString() : dto.lateUntil,
+    );
     const problemIds = dto.items ? await this.resolveProblemItems(group.id, actor, dto.items) : null;
     const updated = await this.prisma.$transaction(async (tx) => {
       if (problemIds) {
@@ -1742,8 +1762,17 @@ export class GroupsService {
           startsAt: dto.startsAt === undefined ? undefined : dto.startsAt ? new Date(dto.startsAt) : null,
           dueAt: dto.dueAt === undefined ? undefined : dto.dueAt ? new Date(dto.dueAt) : null,
           allowLateSubmissions: dto.allowLateSubmissions,
+          lateUntil:
+            dto.allowLateSubmissions === false
+              ? null
+              : dto.lateUntil === undefined
+                ? undefined
+                : dto.lateUntil
+                  ? new Date(dto.lateUntil)
+                  : null,
           freshSolveRequired: dto.freshSolveRequired,
           showMemberProgress: dto.showMemberProgress,
+          ...(dto.status === GroupAssignmentStatus.CLOSED ? { closedAt: new Date(), closedByUserId: actor.sub } : {}),
           items: problemIds
             ? {
                 create: problemIds.map((item, index) => ({
@@ -1855,6 +1884,110 @@ export class GroupsService {
     });
     if (!assignment) throw new NotFoundException('Assignment does not exist.');
     return { progress: await this.computeAssignmentProgress(assignment, group, actor) };
+  }
+
+  async closePractice(slug: string, practiceId: string, actor: AuthenticatedUser | undefined) {
+    assertAuthenticated(actor);
+    const group = await this.loadGroupBySlug(slug, actor, groupContentInclude(actor));
+    assertCanManageGroupContent(group, actor);
+    const practiceNumber = parseGroupResourceNumber(practiceId, 'Practice');
+    const practice = await this.prisma.groupPractice.findFirst({
+      where: { groupId: group.id, number: practiceNumber, deletedAt: null },
+      select: { id: true, number: true, closedAt: true },
+    });
+    if (!practice) throw new NotFoundException('Practice does not exist.');
+    const closedAt = practice.closedAt ?? new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const result = await tx.groupPractice.update({
+        where: { id: practice.id },
+        data: { closedAt, closedByUserId: actor.sub },
+        include: practiceDetailInclude(actor),
+      });
+      await createGroupAuditLog(tx, group.id, actor.sub, 'practice.closed', {
+        practiceId: practice.id,
+        practiceNumber: practice.number,
+      });
+      return result;
+    });
+    return { practice: serializePractice(updated, actor) };
+  }
+
+  async closeAssignment(slug: string, assignmentId: string, actor: AuthenticatedUser | undefined) {
+    assertAuthenticated(actor);
+    const group = await this.loadGroupBySlug(slug, actor, groupContentInclude(actor));
+    assertCanManageGroupContent(group, actor);
+    const assignmentNumber = parseGroupResourceNumber(assignmentId, 'Assignment');
+    const assignment = await this.prisma.groupAssignment.findFirst({
+      where: { groupId: group.id, number: assignmentNumber, deletedAt: null },
+      select: { id: true, number: true, closedAt: true },
+    });
+    if (!assignment) throw new NotFoundException('Assignment does not exist.');
+    const closedAt = assignment.closedAt ?? new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const result = await tx.groupAssignment.update({
+        where: { id: assignment.id },
+        data: { status: GroupAssignmentStatus.CLOSED, closedAt, closedByUserId: actor.sub },
+        include: assignmentDetailInclude(actor),
+      });
+      await createGroupAuditLog(tx, group.id, actor.sub, 'assignment.closed', {
+        assignmentId: assignment.id,
+        assignmentNumber: assignment.number,
+      });
+      return result;
+    });
+    return { assignment: serializeAssignment(updated, actor) };
+  }
+
+  async listPracticeSubmissions(slug: string, practiceId: string, query: Record<string, string | undefined>, actor: AuthenticatedUser | undefined) {
+    assertAuthenticated(actor);
+    const group = await this.loadGroupBySlug(slug, actor, groupContentInclude(actor));
+    assertCanManageGroupContent(group, actor);
+    const practiceNumber = parseGroupResourceNumber(practiceId, 'Practice');
+    const practice = await this.prisma.groupPractice.findFirst({
+      where: { groupId: group.id, number: practiceNumber, deletedAt: null },
+      include: practiceDetailInclude(actor),
+    });
+    if (!practice) throw new NotFoundException('Practice does not exist.');
+    return this.listResourceSubmissions(group.id, practice, 'practice', query);
+  }
+
+  async detailPracticeSubmission(slug: string, practiceId: string, submissionId: string, actor: AuthenticatedUser | undefined) {
+    assertAuthenticated(actor);
+    const group = await this.loadGroupBySlug(slug, actor, groupContentInclude(actor));
+    assertCanManageGroupContent(group, actor);
+    const practiceNumber = parseGroupResourceNumber(practiceId, 'Practice');
+    const practice = await this.prisma.groupPractice.findFirst({
+      where: { groupId: group.id, number: practiceNumber, deletedAt: null },
+      include: practiceDetailInclude(actor),
+    });
+    if (!practice) throw new NotFoundException('Practice does not exist.');
+    return this.detailResourceSubmission(group.id, practice, 'practice', submissionId, actor);
+  }
+
+  async listAssignmentSubmissions(slug: string, assignmentId: string, query: Record<string, string | undefined>, actor: AuthenticatedUser | undefined) {
+    assertAuthenticated(actor);
+    const group = await this.loadGroupBySlug(slug, actor, groupContentInclude(actor));
+    assertCanManageGroupContent(group, actor);
+    const assignmentNumber = parseGroupResourceNumber(assignmentId, 'Assignment');
+    const assignment = await this.prisma.groupAssignment.findFirst({
+      where: { groupId: group.id, number: assignmentNumber, deletedAt: null },
+      include: assignmentDetailInclude(actor),
+    });
+    if (!assignment) throw new NotFoundException('Assignment does not exist.');
+    return this.listResourceSubmissions(group.id, assignment, 'assignment', query);
+  }
+
+  async detailAssignmentSubmission(slug: string, assignmentId: string, submissionId: string, actor: AuthenticatedUser | undefined) {
+    assertAuthenticated(actor);
+    const group = await this.loadGroupBySlug(slug, actor, groupContentInclude(actor));
+    assertCanManageGroupContent(group, actor);
+    const assignmentNumber = parseGroupResourceNumber(assignmentId, 'Assignment');
+    const assignment = await this.prisma.groupAssignment.findFirst({
+      where: { groupId: group.id, number: assignmentNumber, deletedAt: null },
+      include: assignmentDetailInclude(actor),
+    });
+    if (!assignment) throw new NotFoundException('Assignment does not exist.');
+    return this.detailResourceSubmission(group.id, assignment, 'assignment', submissionId, actor);
   }
 
   async listBoards(slug: string, user?: AuthenticatedUser) {
@@ -1999,6 +2132,107 @@ export class GroupsService {
     });
   }
 
+  private async listResourceSubmissions(
+    groupId: string,
+    resource: PracticeWithItems | AssignmentWithItems,
+    kind: 'practice' | 'assignment',
+    query: Record<string, string | undefined>,
+  ) {
+    const page = Math.max(1, Number(query.page ?? '1'));
+    const pageSize = Math.min(100, Math.max(1, Number(query.pageSize ?? '30')));
+    const memberUserIds = await this.loadActiveGroupMemberUserIds(groupId);
+    const problemIds = resource.items.map((item) => item.problemId);
+    const requestedUserId = query.userId && memberUserIds.includes(query.userId) ? query.userId : null;
+    const requestedProblemId = query.problemId && problemIds.includes(query.problemId) ? query.problemId : null;
+    const window = kind === 'assignment'
+      ? assignmentSubmissionWindow(resource as AssignmentWithItems)
+      : practiceSubmissionWindow(resource as PracticeWithItems);
+    const where: Prisma.SubmissionWhereInput = {
+      userId: requestedUserId ?? { in: memberUserIds },
+      problemId: requestedProblemId ?? { in: problemIds },
+      kind: SubmissionKind.NORMAL,
+      submittedAt: {
+        gte: window.from,
+        ...(window.to ? { lte: window.to } : {}),
+      },
+      ...(query.verdict && isSubmissionVerdict(query.verdict) ? { verdict: query.verdict } : {}),
+    };
+
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.submission.findMany({
+        where,
+        include: groupSubmissionInclude,
+        orderBy: { submittedAt: 'desc' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.submission.count({ where }),
+    ]);
+
+    return {
+      items: items.map((submission) => serializeGroupSubmission(submission, kind === 'assignment' ? resource as AssignmentWithItems : null)),
+      pagination: { page, pageSize, total },
+      window: { from: window.from, to: window.to },
+    };
+  }
+
+  private async detailResourceSubmission(
+    groupId: string,
+    resource: PracticeWithItems | AssignmentWithItems,
+    kind: 'practice' | 'assignment',
+    submissionId: string,
+    actor: AuthenticatedUser,
+  ) {
+    const memberUserIds = await this.loadActiveGroupMemberUserIds(groupId);
+    const problemIds = resource.items.map((item) => item.problemId);
+    const window = kind === 'assignment'
+      ? assignmentSubmissionWindow(resource as AssignmentWithItems)
+      : practiceSubmissionWindow(resource as PracticeWithItems);
+    const submission = await this.prisma.submission.findFirst({
+      where: {
+        id: submissionId,
+        userId: { in: memberUserIds },
+        problemId: { in: problemIds },
+        kind: SubmissionKind.NORMAL,
+        submittedAt: {
+          gte: window.from,
+          ...(window.to ? { lte: window.to } : {}),
+        },
+      },
+      include: {
+        ...groupSubmissionInclude,
+        testcaseResults: { orderBy: { caseIndex: 'asc' } },
+        subtaskResults: { orderBy: { subtaskIndex: 'asc' } },
+      },
+    });
+    if (!submission) throw new NotFoundException('Submission does not exist in this group resource.');
+
+    await createGroupAuditLog(this.prisma, groupId, actor.sub, `${kind}.submission_source.viewed`, {
+      submissionId: submission.id,
+      targetUserId: submission.userId,
+      problemId: submission.problemId,
+    });
+
+    return {
+      submission: serializeGroupSubmission(submission, kind === 'assignment' ? resource as AssignmentWithItems : null),
+      sourceCode: await this.storage.getSubmissionText(submission.sourceStorageKey),
+      testcaseResults: submission.testcaseResults?.map((item) => ({
+        ...item,
+        runtimeMs: serializeSubmissionRuntimeMs(item.runtimeMs, item.verdict),
+        memoryKb: serializeSubmissionMemoryKb(item.memoryKb, item.verdict),
+      })) ?? [],
+      subtaskResults: submission.subtaskResults ?? [],
+    };
+  }
+
+  private async loadActiveGroupMemberUserIds(groupId: string) {
+    const members = await this.prisma.groupMember.findMany({
+      where: { groupId, status: GroupMemberStatus.ACTIVE },
+      select: { userId: true },
+    });
+    return members.map((member) => member.userId);
+  }
+
   private async computePracticeProgress(practice: PracticeWithItems, group: GroupLike, actor: AuthenticatedUser) {
     const canManage = canManageGroupContent(group, actor);
     const memberRows = await this.prisma.groupMember.findMany({
@@ -2013,9 +2247,10 @@ export class GroupsService {
     });
     const problemIds = practice.items.map((item) => item.problemId);
     const userIds = memberRows.map((member) => member.userId);
+    const window = practiceSubmissionWindow(practice);
     const submittedAt: Prisma.DateTimeFilter = {};
-    if (practice.freshSolveRequired && practice.startsAt) submittedAt.gte = practice.startsAt;
-    if (practice.endsAt) submittedAt.lte = practice.endsAt;
+    if (practice.freshSolveRequired) submittedAt.gte = window.from;
+    if (window.to) submittedAt.lte = window.to;
     const accepted = await this.prisma.submission.findMany({
       where: {
         userId: { in: userIds },
@@ -2044,6 +2279,7 @@ export class GroupsService {
       freshSolveRequired: practice.freshSolveRequired,
       startsAt: practice.startsAt,
       endsAt: practice.endsAt,
+      closedAt: practice.closedAt ?? null,
       members: memberRows.map((member) => {
         const solvedProblemIds = problemIds.filter((problemId) => solved.has(`${member.userId}:${problemId}`));
         const requiredSolved = requiredProblemIds.filter((problemId) => solved.has(`${member.userId}:${problemId}`));
@@ -2060,9 +2296,10 @@ export class GroupsService {
 
   private async computeMyPracticeProgress(practice: PracticeWithItems, actor: AuthenticatedUser) {
     const problemIds = practice.items.map((item) => item.problemId);
+    const window = practiceSubmissionWindow(practice);
     const submittedAt: Prisma.DateTimeFilter = {};
-    if (practice.freshSolveRequired && practice.startsAt) submittedAt.gte = practice.startsAt;
-    if (practice.endsAt) submittedAt.lte = practice.endsAt;
+    if (practice.freshSolveRequired) submittedAt.gte = window.from;
+    if (window.to) submittedAt.lte = window.to;
     const accepted = await this.prisma.submission.findMany({
       where: {
         userId: actor.sub,
@@ -2106,9 +2343,11 @@ export class GroupsService {
     });
     const problemIds = assignment.items.map((item) => item.problemId);
     const userIds = memberRows.map((member) => member.userId);
+    const window = assignmentSubmissionWindow(assignment);
+    const regularTo = assignmentRegularSubmissionTo(assignment);
     const submittedAt: Prisma.DateTimeFilter = {};
-    if (assignment.freshSolveRequired && assignment.startsAt) submittedAt.gte = assignment.startsAt;
-    if (assignment.dueAt && !assignment.allowLateSubmissions) submittedAt.lte = assignment.dueAt;
+    if (assignment.freshSolveRequired) submittedAt.gte = window.from;
+    if (regularTo) submittedAt.lte = regularTo;
     const accepted = await this.prisma.submission.findMany({
       where: {
         userId: { in: userIds },
@@ -2146,6 +2385,8 @@ export class GroupsService {
       startsAt: assignment.startsAt,
       dueAt: assignment.dueAt,
       allowLateSubmissions: assignment.allowLateSubmissions,
+      lateUntil: assignment.lateUntil ?? null,
+      closedAt: assignment.closedAt ?? null,
       deadlinePassed,
       members: memberRows.map((member) => {
         const solvedProblemIds = problemIds.filter((problemId) => solved.has(`${member.userId}:${problemId}`));
@@ -2168,9 +2409,11 @@ export class GroupsService {
 
   private async computeMyAssignmentProgress(assignment: AssignmentWithItems, actor: AuthenticatedUser) {
     const problemIds = assignment.items.map((item) => item.problemId);
+    const window = assignmentSubmissionWindow(assignment);
+    const regularTo = assignmentRegularSubmissionTo(assignment);
     const submittedAt: Prisma.DateTimeFilter = {};
-    if (assignment.freshSolveRequired && assignment.startsAt) submittedAt.gte = assignment.startsAt;
-    if (assignment.dueAt && !assignment.allowLateSubmissions) submittedAt.lte = assignment.dueAt;
+    if (assignment.freshSolveRequired) submittedAt.gte = window.from;
+    if (regularTo) submittedAt.lte = regularTo;
     const accepted = await this.prisma.submission.findMany({
       where: {
         userId: actor.sub,
@@ -2398,6 +2641,21 @@ export class GroupsController {
     return this.groupsService.practiceProgress(slug, practiceId, user);
   }
 
+  @Post(':slug/practices/:practiceId/close')
+  closePractice(@Param('slug') slug: string, @Param('practiceId') practiceId: string, @CurrentUser() user: AuthenticatedUser | undefined) {
+    return this.groupsService.closePractice(slug, practiceId, user);
+  }
+
+  @Get(':slug/practices/:practiceId/submissions')
+  listPracticeSubmissions(@Param('slug') slug: string, @Param('practiceId') practiceId: string, @Query() query: Record<string, string | undefined>, @CurrentUser() user: AuthenticatedUser | undefined) {
+    return this.groupsService.listPracticeSubmissions(slug, practiceId, query, user);
+  }
+
+  @Get(':slug/practices/:practiceId/submissions/:submissionId')
+  detailPracticeSubmission(@Param('slug') slug: string, @Param('practiceId') practiceId: string, @Param('submissionId') submissionId: string, @CurrentUser() user: AuthenticatedUser | undefined) {
+    return this.groupsService.detailPracticeSubmission(slug, practiceId, submissionId, user);
+  }
+
   @Public()
   @Get(':slug/assignments')
   listAssignments(@Param('slug') slug: string, @CurrentUser() user?: AuthenticatedUser) {
@@ -2438,6 +2696,21 @@ export class GroupsController {
   @Get(':slug/assignments/:assignmentId/progress')
   assignmentProgress(@Param('slug') slug: string, @Param('assignmentId') assignmentId: string, @CurrentUser() user: AuthenticatedUser | undefined) {
     return this.groupsService.assignmentProgress(slug, assignmentId, user);
+  }
+
+  @Post(':slug/assignments/:assignmentId/close')
+  closeAssignment(@Param('slug') slug: string, @Param('assignmentId') assignmentId: string, @CurrentUser() user: AuthenticatedUser | undefined) {
+    return this.groupsService.closeAssignment(slug, assignmentId, user);
+  }
+
+  @Get(':slug/assignments/:assignmentId/submissions')
+  listAssignmentSubmissions(@Param('slug') slug: string, @Param('assignmentId') assignmentId: string, @Query() query: Record<string, string | undefined>, @CurrentUser() user: AuthenticatedUser | undefined) {
+    return this.groupsService.listAssignmentSubmissions(slug, assignmentId, query, user);
+  }
+
+  @Get(':slug/assignments/:assignmentId/submissions/:submissionId')
+  detailAssignmentSubmission(@Param('slug') slug: string, @Param('assignmentId') assignmentId: string, @Param('submissionId') submissionId: string, @CurrentUser() user: AuthenticatedUser | undefined) {
+    return this.groupsService.detailAssignmentSubmission(slug, assignmentId, submissionId, user);
   }
 
   @Public()
@@ -2485,8 +2758,10 @@ type GroupLike = {
 
 type PracticeWithItems = {
   id: string;
+  createdAt: Date;
   startsAt: Date | null;
   endsAt: Date | null;
+  closedAt?: Date | null;
   freshSolveRequired: boolean;
   showMemberProgress: boolean;
   items: Array<{ problemId: string; required: boolean; problem?: { createdById: string } }>;
@@ -2494,9 +2769,12 @@ type PracticeWithItems = {
 
 type AssignmentWithItems = {
   id: string;
+  createdAt: Date;
   startsAt: Date | null;
   dueAt: Date | null;
   allowLateSubmissions: boolean;
+  lateUntil?: Date | null;
+  closedAt?: Date | null;
   freshSolveRequired: boolean;
   showMemberProgress: boolean;
   items: Array<{ problemId: string; required: boolean; score: number | null; problem?: { createdById: string } }>;
@@ -2610,6 +2888,28 @@ function assignmentDetailInclude(user?: AuthenticatedUser) {
     },
   } satisfies Prisma.GroupAssignmentInclude;
 }
+
+const groupSubmissionInclude = {
+  problem: {
+    select: {
+      id: true,
+      number: true,
+      track: true,
+      trackNumber: true,
+      title: true,
+      visibility: true,
+      deletedAt: true,
+    },
+  },
+  user: {
+    select: {
+      id: true,
+      handle: true,
+      displayName: true,
+      excludeFromSubmissionStatus: true,
+    },
+  },
+} satisfies Prisma.SubmissionInclude;
 
 function problemSummarySelect(user?: AuthenticatedUser) {
   return {
@@ -2769,6 +3069,8 @@ function serializePractice(practice: any, user?: AuthenticatedUser) {
     description: practice.description,
     startsAt: practice.startsAt,
     endsAt: practice.endsAt,
+    closedAt: practice.closedAt,
+    closedByUserId: practice.closedByUserId,
     freshSolveRequired: practice.freshSolveRequired,
     showMemberProgress: practice.showMemberProgress,
     createdBy: practice.createdBy,
@@ -2792,6 +3094,9 @@ function serializeAssignment(assignment: any, user?: AuthenticatedUser) {
     startsAt: assignment.startsAt,
     dueAt: assignment.dueAt,
     allowLateSubmissions: assignment.allowLateSubmissions,
+    lateUntil: assignment.lateUntil,
+    closedAt: assignment.closedAt,
+    closedByUserId: assignment.closedByUserId,
     freshSolveRequired: assignment.freshSolveRequired,
     showMemberProgress: assignment.showMemberProgress,
     createdBy: assignment.createdBy,
@@ -2803,6 +3108,39 @@ function serializeAssignment(assignment: any, user?: AuthenticatedUser) {
       score: item.score,
     })) ?? [],
     _count: assignment._count,
+  };
+}
+
+function serializeGroupSubmission(submission: any, assignment: AssignmentWithItems | null) {
+  const verdict = submission.verdict as SubmissionVerdict;
+  const timing = assignment ? classifyAssignmentSubmission(submission.submittedAt, assignment) : 'REGULAR';
+  return {
+    id: submission.id,
+    userId: submission.userId,
+    problemId: submission.problemId,
+    languageKey: submission.languageKey,
+    sourceLength: submission.sourceLength,
+    status: submission.status,
+    verdict,
+    score: submission.score,
+    runtimeMs: serializeSubmissionRuntimeMs(submission.runtimeMs, verdict),
+    memoryKb: serializeSubmissionMemoryKb(submission.memoryKb, verdict),
+    compilerOutput: submission.compilerOutput,
+    submittedAt: submission.submittedAt,
+    startedAt: submission.startedAt,
+    finishedAt: submission.finishedAt,
+    timing,
+    countsForProgress: timing === 'REGULAR' && verdict === SubmissionVerdict.ACCEPTED,
+    problem: {
+      id: submission.problem.id,
+      number: submission.problemNumberSnapshot ?? submission.problem.number,
+      track: submission.problem.track,
+      trackNumber: submission.problem.trackNumber,
+      title: submission.problemTitleSnapshot ?? submission.problem.title,
+      visibility: submission.problem.visibility,
+      isDeleted: submission.problem.deletedAt != null,
+    },
+    user: submission.user,
   };
 }
 
@@ -2826,6 +3164,10 @@ function serializeProblemItem(item: any, user?: AuthenticatedUser) {
       isSolvedByMe: !!user && (problem.createdById === user.sub || !!problem.submissions?.length),
     },
   };
+}
+
+function isSubmissionVerdict(value: string): value is SubmissionVerdict {
+  return Object.values(SubmissionVerdict).includes(value as SubmissionVerdict);
 }
 
 function normalizeSlug(slug: string) {
@@ -2981,11 +3323,53 @@ function assertPracticeDates(startsAt?: string, endsAt?: string) {
   }
 }
 
-function assertAssignmentDates(startsAt?: string, dueAt?: string) {
-  if (!startsAt || !dueAt) return;
-  if (new Date(dueAt).getTime() <= new Date(startsAt).getTime()) {
+function assertAssignmentDates(startsAt?: string, dueAt?: string, allowLateSubmissions?: boolean, lateUntil?: string) {
+  if (startsAt && dueAt && new Date(dueAt).getTime() <= new Date(startsAt).getTime()) {
     throw new BadRequestException('Assignment due time must be later than start time.');
   }
+  if (!allowLateSubmissions) return;
+  if (!dueAt) {
+    throw new BadRequestException('Due time is required when late submissions are allowed.');
+  }
+  if (!lateUntil) {
+    throw new BadRequestException('Late submission end time is required when late submissions are allowed.');
+  }
+  if (new Date(lateUntil).getTime() <= new Date(dueAt).getTime()) {
+    throw new BadRequestException('Late submission end time must be later than due time.');
+  }
+}
+
+function practiceSubmissionWindow(practice: Pick<PracticeWithItems, 'createdAt' | 'startsAt' | 'endsAt' | 'closedAt'>) {
+  return {
+    from: practice.startsAt ?? practice.createdAt,
+    to: earliestDate(practice.closedAt ?? null, practice.endsAt ?? null),
+  };
+}
+
+function assignmentSubmissionWindow(
+  assignment: Pick<AssignmentWithItems, 'createdAt' | 'startsAt' | 'dueAt' | 'lateUntil' | 'closedAt'>,
+) {
+  return {
+    from: assignment.startsAt ?? assignment.createdAt,
+    to: earliestDate(assignment.closedAt ?? null, assignment.lateUntil ?? null, assignment.dueAt ?? null),
+  };
+}
+
+function assignmentRegularSubmissionTo(
+  assignment: Pick<AssignmentWithItems, 'dueAt' | 'closedAt'>,
+) {
+  return earliestDate(assignment.closedAt ?? null, assignment.dueAt ?? null);
+}
+
+function earliestDate(...dates: Array<Date | null | undefined>) {
+  const values = dates.filter((date): date is Date => date instanceof Date);
+  if (values.length === 0) return null;
+  return values.reduce((earliest, date) => (date.getTime() < earliest.getTime() ? date : earliest));
+}
+
+function classifyAssignmentSubmission(submittedAt: Date, assignment: Pick<AssignmentWithItems, 'dueAt'>) {
+  if (!assignment.dueAt) return 'REGULAR';
+  return submittedAt.getTime() <= assignment.dueAt.getTime() ? 'REGULAR' : 'LATE';
 }
 
 function isSelect(value: Prisma.GroupSelect | Prisma.GroupInclude) {
