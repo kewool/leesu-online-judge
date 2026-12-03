@@ -68,7 +68,7 @@ After changing WSL config, run `wsl --shutdown`, restart Docker Desktop, and rec
 
 The work tmpfs must be executable because C/C++ binaries are compiled and run from it. The root compose service therefore mounts `/run/loj-fastrunner` with `exec,nosuid,nodev`.
 
-Current WSL2 caveat: DOMjudge judgehost may not run under WSL kernel 5.15 + cgroup v2 because DOMjudge requires `memory.peak`. `loj-fastrunner` falls back to sampled `memory.current`, so direct fast-runner execution still works locally. Very short native submissions can still under-report display memory on kernels without `memory.peak`; production kernels should be checked with a trivial C++ submission after deployment.
+On WSL2 kernels without cgroup v2 `memory.peak`, FastRunner samples `memory.current`. Very short native submissions can still under-report display memory on kernels without `memory.peak`; production kernels should be checked with a trivial C++ submission after deployment.
 
 API shape:
 

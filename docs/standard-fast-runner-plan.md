@@ -1,5 +1,7 @@
 # STANDARD Fast Runner Production Design
 
+> Historical design. The DOMjudge rollout and fallback described below were superseded. See [Judging Infrastructure](judging-infra.md) for the current stack.
+
 This document defines the production-grade design for a BOJ-like fast runner for `STANDARD` problems.
 
 The goal is not to ship a reduced first cut and improve it later. The fast runner must meet the correctness, isolation, measurement, and operational bar before it is enabled for any production traffic. Partial implementations may exist only in development or shadow mode.

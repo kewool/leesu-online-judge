@@ -1,2 +1,0 @@
-example_problems/hello/submissions/compiler_error/bogus-filename/test-file name#\.bogus ext
-example_problems/hello/submissions/compiler_error/bogus-filename/test-file name\#.c

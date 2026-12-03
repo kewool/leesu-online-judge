@@ -1,22 +1,3 @@
-x-domjudge-judgehost-env: &domjudge-judgehost-env
-  CONTAINER_TIMEZONE: Asia/Seoul
-  DOMSERVER_BASEURL: http://domjudge-domserver/
-  JUDGEDAEMON_USERNAME: judgehost
-  JUDGEDAEMON_PASSWORD: domjudge-judgehost
-  DOMJUDGE_CREATE_WRITABLE_TEMP_DIR: 1
-
-x-domjudge-judgehost-base: &domjudge-judgehost-base
-  image: local/domjudge/judgehost:9.0.0-local
-  restart: unless-stopped
-  privileged: true
-  depends_on:
-    domjudge-domserver:
-      condition: service_healthy
-  environment:
-    <<: *domjudge-judgehost-env
-  volumes:
-    - /sys/fs/cgroup:/sys/fs/cgroup:rw
-
 services:
   main-db:
     image: postgres:16
@@ -87,81 +68,6 @@ services:
       - "9001:9001"
     volumes:
       - minio-data:/data
-
-  domjudge-mariadb:
-    image: mariadb:11.4
-    profiles: ["domjudge"]
-    restart: unless-stopped
-    environment:
-      MYSQL_ROOT_PASSWORD: domjudge
-      MYSQL_USER: domjudge
-      MYSQL_PASSWORD: djpw
-      MYSQL_DATABASE: domjudge
-    command: --max-connections=1000 --max-allowed-packet=512M --innodb_snapshot_isolation=OFF
-    healthcheck:
-      test: ["CMD-SHELL", "mariadb-admin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
-      interval: 5s
-      timeout: 5s
-      retries: 30
-    ports:
-      - "13306:3306"
-    volumes:
-      - domjudge-mariadb-data:/var/lib/mysql
-
-  domjudge-domserver:
-    image: local/domjudge/domserver:9.0.0-local
-    profiles: ["domjudge"]
-    restart: unless-stopped
-    hostname: domjudge-domserver
-    depends_on:
-      domjudge-mariadb:
-        condition: service_healthy
-    environment:
-      CONTAINER_TIMEZONE: Asia/Seoul
-      MYSQL_HOST: domjudge-mariadb
-      MYSQL_PORT: 3306
-      MYSQL_ROOT_PASSWORD: domjudge
-      MYSQL_USER: domjudge
-      MYSQL_PASSWORD: djpw
-      MYSQL_DATABASE: domjudge
-      DJ_DB_INSTALL_BARE: 0
-      INITIAL_ADMIN_PASSWORD: domjudge-admin
-      JUDGEDAEMON_USERNAME: judgehost
-      JUDGEDAEMON_PASSWORD: domjudge-judgehost
-    ports:
-      - "12345:80"
-
-  domjudge-judgehost-0:
-    <<: *domjudge-judgehost-base
-    profiles: ["domjudge"]
-    hostname: judgedaemon-0
-    environment:
-      <<: *domjudge-judgehost-env
-      DAEMON_ID: 0
-
-  domjudge-judgehost-1:
-    <<: *domjudge-judgehost-base
-    profiles: ["domjudge"]
-    hostname: judgedaemon-1
-    environment:
-      <<: *domjudge-judgehost-env
-      DAEMON_ID: 1
-
-  domjudge-judgehost-2:
-    <<: *domjudge-judgehost-base
-    profiles: ["domjudge"]
-    hostname: judgedaemon-2
-    environment:
-      <<: *domjudge-judgehost-env
-      DAEMON_ID: 2
-
-  domjudge-judgehost-3:
-    <<: *domjudge-judgehost-base
-    profiles: ["domjudge"]
-    hostname: judgedaemon-3
-    environment:
-      <<: *domjudge-judgehost-env
-      DAEMON_ID: 3
 
   loj-sandboxd:
     build:
@@ -322,5 +228,4 @@ volumes:
   main-db-data:
   judge-meta-db-data:
   minio-data:
-  domjudge-mariadb-data:
   loj-fastrunner-cache:

@@ -5,7 +5,7 @@ Use a single command to build fresh images, push them to ECR, run Prisma migrati
 `npm run deploy:ecs` is now the default entrypoint:
 
 - `orchestrator`, `api`, `web` -> blue/green by default
-- `fastrunner`, `judge0-server`, `judge0-worker`, `domjudge-server`, `domjudge-judgehost` -> rolling deploy
+- `fastrunner`, `judge0-server`, `judge0-worker` -> rolling deploy
 - mixed requests run rolling services first, then blue/green services
 
 ## Default target
@@ -15,6 +15,8 @@ Use a single command to build fresh images, push them to ECR, run Prisma migrati
 - judge cluster: `loj-prod-judge-cluster`
 - migrate subnets: `loj-prod-app-a`, `loj-prod-app-b`
 - migrate security group: `loj-prod-sg-orchestrator`
+- new FastRunner service: `loj-prod-judge-a` and `loj-prod-judge-b` with security group `loj-prod-sg-judge`
+- override the FastRunner network with `--fastrunner-subnets` and `--fastrunner-security-groups`
 
 ## Example
 
@@ -48,7 +50,6 @@ npm run deploy:ecs -- -- --services orchestrator,api --tag 20260417-2 --skip-bui
 npm run deploy:ecs -- -- --services orchestrator,api --tag 20260417-2 --skip-migrate
 npm run deploy:ecs -- -- --services api,web --tag 20260417-2
 npm run deploy:ecs -- -- --services api,web --tag 20260417-2 --keep-previous-slot
-npm run deploy:ecs -- -- --services fastrunner --tag 20260417-2 --retire-domjudge
 npm run deploy:ecs -- -- --services judge0-server,judge0-worker --tag 20260417-2 --no-wait
 npm run deploy:ecs:rolling -- -- --services orchestrator,judge0-server --tag 20260417-2
 npm run deploy:ecs:blue-green -- -- --services api,web --tag 20260417-2
@@ -61,6 +62,5 @@ npm run deploy:ecs:blue-green -- -- --services api,web --tag 20260417-2
 - Blue/green deploys now scale the previous slot down automatically after traffic switches.
 - Use `--keep-previous-slot` if you want to keep the old slot around for rollback.
 - Use `npm run deploy:ecs:rolling` if you explicitly want the old rolling-only path.
-- `--retire-domjudge` scales `domjudge-server` and `domjudge-judgehost` to 0 before `fastrunner` rollout so the single judge instance has room for the new runner.
 - If the migration changed, do not skip the migrate step.
 - The command assumes AWS CLI and Docker are available locally.

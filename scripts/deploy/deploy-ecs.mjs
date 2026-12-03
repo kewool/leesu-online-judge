@@ -12,14 +12,11 @@ const DEFAULT_SERVICE_CONNECT_NAMESPACE =
   process.env.ECS_SERVICE_CONNECT_NAMESPACE ?? 'loj-internal'
 const DEFAULT_SUBNET_NAMES = ['loj-prod-app-a', 'loj-prod-app-b']
 const DEFAULT_MIGRATE_SECURITY_GROUP = 'loj-prod-sg-orchestrator'
-const DOMJUDGE_SECRET_NAME = process.env.DOMJUDGE_SECRET_NAME ?? 'loj-prod-domjudge-env'
+const DEFAULT_FASTRUNNER_SUBNET_NAMES = ['loj-prod-judge-a', 'loj-prod-judge-b']
+const DEFAULT_FASTRUNNER_SECURITY_GROUP = 'loj-prod-sg-judge'
 const ORCHESTRATOR_SECRET_NAME =
   process.env.ORCHESTRATOR_SECRET_NAME ?? 'loj-prod-orchestrator-env'
 const FASTRUNNER_SECRET_NAME = 'loj-prod-fastrunner-env'
-const DOMJUDGE_SERVER_BASE_URL =
-  process.env.DOMJUDGE_SERVER_BASE_URL ?? 'http://domjudge-server/'
-const DEFAULT_DOMJUDGE_JUDGEHOST_DAEMON_COUNT = 4
-const DEFAULT_DOMJUDGE_JUDGEHOST_MEMORY = '7168'
 const DEFAULT_FASTRUNNER_CPU = '2048'
 const DEFAULT_FASTRUNNER_MEMORY = '3072'
 const DEFAULT_FASTRUNNER_HOST_CHECK_INTERVAL_MS = 30 * 1000
@@ -45,8 +42,6 @@ const DEPLOY_ORDER = [
   'web',
   'judge0-server',
   'judge0-worker',
-  'domjudge-server',
-  'domjudge-judgehost',
   'fastrunner',
 ]
 
@@ -90,24 +85,6 @@ const SERVICE_CONFIG = {
     container: 'judge0-worker',
     service: 'judge0-worker',
     clusterKey: 'judge',
-  },
-  'domjudge-server': {
-    repository: 'loj/domjudge-server',
-    taskDefinition: 'loj-prod-domjudge-server-task',
-    container: 'domjudge-server',
-    service: 'domjudge-server',
-    clusterKey: 'judge',
-    domjudgeImage: 'domserver',
-    logGroup: '/ecs/loj-prod-domjudge-server',
-  },
-  'domjudge-judgehost': {
-    repository: 'loj/domjudge-judgehost',
-    taskDefinition: 'loj-prod-domjudge-judgehost-task',
-    container: 'domjudge-judgehost',
-    service: 'domjudge-judgehost',
-    clusterKey: 'judge',
-    domjudgeImage: 'judgehost',
-    logGroup: '/ecs/loj-prod-domjudge-judgehost',
   },
   fastrunner: {
     dockerfile: 'infra/loj-fastrunner/Dockerfile',
@@ -355,29 +332,6 @@ function buildAndPushImage(region, accountId, service, tag, options = {}) {
     assertEcrImageTagDoesNotExist(region, service, tag)
   }
 
-  if (config.domjudgeImage) {
-    const buildNamespace = `${accountId}.dkr.ecr.${region}.amazonaws.com/loj/domjudge-build`
-    const buildArgs = [
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      'infra/domjudge/build.ps1',
-      '-Version',
-      tag,
-      '-Namespace',
-      buildNamespace,
-      config.domjudgeImage === 'domserver' ? '-DomserverOnly' : '-JudgehostOnly',
-    ]
-
-    console.log(`Building ${service} -> ${image}`)
-    run('powershell', buildArgs)
-    run('docker', ['tag', `${buildNamespace}/${config.domjudgeImage}:${tag}`, image])
-    console.log(`Pushing ${service} -> ${image}`)
-    run('docker', ['push', image])
-
-    return image
-  }
-
   console.log(`Building ${service} -> ${image}`)
   run('docker', ['build', '-f', config.dockerfile, '-t', image, config.context ?? '.'])
   console.log(`Pushing ${service} -> ${image}`)
@@ -434,7 +388,7 @@ function resolveSecretArn(region, secretName) {
   ])
 }
 
-function domjudgeLogConfiguration(region, logGroup) {
+function ecsLogConfiguration(region, logGroup) {
   return {
     logDriver: 'awslogs',
     options: {
@@ -458,127 +412,6 @@ function ensureCloudWatchLogGroup(region, logGroup) {
   ])
 }
 
-function domjudgeServerDefinition(region, container, image) {
-  const secretArn = resolveSecretArn(region, DOMJUDGE_SECRET_NAME)
-  return {
-    ...container,
-    image,
-    command: undefined,
-    entryPoint: undefined,
-    portMappings: [
-      {
-        containerPort: 80,
-        hostPort: 80,
-        protocol: 'tcp',
-        name: 'domjudge-server',
-        appProtocol: 'http',
-      },
-    ],
-    environment: [
-      { name: 'CONTAINER_TIMEZONE', value: 'Asia/Seoul' },
-      { name: 'DJ_DB_INSTALL_BARE', value: '0' },
-    ],
-    secrets: secretEntries(secretArn, [
-      'MYSQL_HOST',
-      'MYSQL_PORT',
-      'MYSQL_DATABASE',
-      'MYSQL_USER',
-      'MYSQL_PASSWORD',
-      'MYSQL_ROOT_USER',
-      'MYSQL_ROOT_PASSWORD',
-      'INITIAL_ADMIN_PASSWORD',
-      'JUDGEDAEMON_USERNAME',
-      'JUDGEDAEMON_PASSWORD',
-    ]),
-    mountPoints: [],
-    volumesFrom: [],
-    privileged: false,
-    healthCheck: {
-      command: ['CMD-SHELL', 'curl -fsS http://localhost/api/v4/contests >/dev/null || exit 1'],
-      interval: 30,
-      timeout: 5,
-      retries: 5,
-      startPeriod: 120,
-    },
-    logConfiguration: domjudgeLogConfiguration(region, SERVICE_CONFIG['domjudge-server'].logGroup),
-  }
-}
-
-function domjudgeJudgehostDaemonCount() {
-  return parsePositiveInteger(
-    readArg(
-      '--domjudge-judgehost-daemons',
-      process.env.DOMJUDGE_JUDGEHOST_DAEMONS ?? String(DEFAULT_DOMJUDGE_JUDGEHOST_DAEMON_COUNT),
-    ),
-    '--domjudge-judgehost-daemons',
-  )
-}
-
-function domjudgeJudgehostTaskCpu(daemonCount) {
-  return String(
-    parsePositiveInteger(
-      readArg(
-        '--domjudge-judgehost-cpu',
-        process.env.DOMJUDGE_JUDGEHOST_TASK_CPU ?? String(daemonCount * 1024),
-      ),
-      '--domjudge-judgehost-cpu',
-    ),
-  )
-}
-
-function domjudgeJudgehostTaskMemory() {
-  return String(
-    parsePositiveInteger(
-      readArg(
-        '--domjudge-judgehost-memory',
-        process.env.DOMJUDGE_JUDGEHOST_TASK_MEMORY ?? DEFAULT_DOMJUDGE_JUDGEHOST_MEMORY,
-      ),
-      '--domjudge-judgehost-memory',
-    ),
-  )
-}
-
-function domjudgeJudgehostDefinition(region, container, image, daemonId) {
-  const secretArn = resolveSecretArn(region, DOMJUDGE_SECRET_NAME)
-
-  return {
-    ...container,
-    name: `domjudge-judgehost-${daemonId}`,
-    image,
-    command: [
-      '/bin/bash',
-      '-lc',
-      `hostname judgedaemon-${daemonId} && echo "127.0.1.1 judgedaemon-${daemonId}" >> /etc/hosts && exec /scripts/start.sh`,
-    ],
-    entryPoint: undefined,
-    portMappings: [],
-    environment: [
-      { name: 'CONTAINER_TIMEZONE', value: 'Asia/Seoul' },
-      { name: 'DOMSERVER_BASEURL', value: DOMJUDGE_SERVER_BASE_URL },
-      { name: 'DAEMON_ID', value: String(daemonId) },
-      { name: 'DOMJUDGE_CREATE_WRITABLE_TEMP_DIR', value: '1' },
-    ],
-    secrets: secretEntries(secretArn, ['JUDGEDAEMON_USERNAME', 'JUDGEDAEMON_PASSWORD']),
-    mountPoints: [
-      {
-        sourceVolume: 'domjudge-cgroup',
-        containerPath: '/sys/fs/cgroup',
-        readOnly: false,
-      },
-    ],
-    volumesFrom: [],
-    privileged: true,
-    healthCheck: undefined,
-    logConfiguration: domjudgeLogConfiguration(region, SERVICE_CONFIG['domjudge-judgehost'].logGroup),
-  }
-}
-
-function domjudgeJudgehostDefinitions(region, container, image, daemonCount) {
-  return Array.from({ length: daemonCount }, (_, daemonId) =>
-    domjudgeJudgehostDefinition(region, container, image, daemonId),
-  )
-}
-
 function fastrunnerTaskCpu() {
   return String(
     parsePositiveInteger(
@@ -598,7 +431,7 @@ function fastrunnerTaskMemory() {
 }
 
 function fastrunnerLogConfiguration(region) {
-  return domjudgeLogConfiguration(region, SERVICE_CONFIG.fastrunner.logGroup)
+  return ecsLogConfiguration(region, SERVICE_CONFIG.fastrunner.logGroup)
 }
 
 const FASTRUNNER_COMMON_SECRET_ENV_NAMES = [
@@ -800,46 +633,6 @@ function applyServiceTaskOverrides(region, service, input, image) {
     return input
   }
 
-  if (service === 'domjudge-server') {
-    input.containerDefinitions = input.containerDefinitions.map((container) =>
-      container.name === SERVICE_CONFIG[service].container
-        ? domjudgeServerDefinition(region, container, image)
-        : container,
-    )
-    input.volumes = []
-    return input
-  }
-
-  if (service === 'domjudge-judgehost') {
-    const templateContainer =
-      input.containerDefinitions.find((container) => container.name === SERVICE_CONFIG[service].container) ??
-      input.containerDefinitions.find((container) =>
-        container.name.startsWith(`${SERVICE_CONFIG[service].container}-`),
-      )
-
-    if (!templateContainer) {
-      throw new Error(`Unable to find a template container for ${service}.`)
-    }
-
-    const daemonCount = domjudgeJudgehostDaemonCount()
-    input.cpu = domjudgeJudgehostTaskCpu(daemonCount)
-    input.memory = domjudgeJudgehostTaskMemory()
-    input.containerDefinitions = domjudgeJudgehostDefinitions(
-      region,
-      templateContainer,
-      image,
-      daemonCount,
-    )
-    input.volumes = [
-      {
-        name: 'domjudge-cgroup',
-        host: {
-          sourcePath: '/sys/fs/cgroup',
-        },
-      },
-    ]
-    return input
-  }
 
   input.containerDefinitions = input.containerDefinitions.map((container) =>
     container.name === SERVICE_CONFIG[service].container
@@ -884,7 +677,7 @@ function registerTaskDefinitionRevision(region, service, image) {
   return registered.taskDefinition.taskDefinitionArn
 }
 
-function discoverSubnetIds(region, explicitSubnets) {
+function discoverSubnetIds(region, explicitSubnets, subnetNames = DEFAULT_SUBNET_NAMES) {
   if (explicitSubnets.length > 0) {
     return explicitSubnets
   }
@@ -893,7 +686,7 @@ function discoverSubnetIds(region, explicitSubnets) {
     'ec2',
     'describe-subnets',
     '--filters',
-    `Name=tag:Name,Values=${DEFAULT_SUBNET_NAMES.join(',')}`,
+    `Name=tag:Name,Values=${subnetNames.join(',')}`,
   ])
 
   const ids = described.Subnets.map((subnet) => ({
@@ -906,13 +699,17 @@ function discoverSubnetIds(region, explicitSubnets) {
     .map((item) => item.id)
 
   if (ids.length === 0) {
-    throw new Error('Unable to discover app subnets for the migrate task.')
+    throw new Error('Unable to discover subnets named ' + subnetNames.join(', '))
   }
 
   return ids
 }
 
-function discoverSecurityGroups(region, explicitSecurityGroups) {
+function discoverSecurityGroups(
+  region,
+  explicitSecurityGroups,
+  groupName = DEFAULT_MIGRATE_SECURITY_GROUP,
+) {
   if (explicitSecurityGroups.length > 0) {
     return explicitSecurityGroups
   }
@@ -921,12 +718,12 @@ function discoverSecurityGroups(region, explicitSecurityGroups) {
     'ec2',
     'describe-security-groups',
     '--filters',
-    `Name=group-name,Values=${DEFAULT_MIGRATE_SECURITY_GROUP}`,
+    `Name=group-name,Values=${groupName}`,
   ])
 
   const ids = described.SecurityGroups.map((group) => group.GroupId)
   if (ids.length === 0) {
-    throw new Error('Unable to discover the orchestrator security group for the migrate task.')
+    throw new Error('Unable to discover security group ' + groupName)
   }
 
   return ids
@@ -1451,15 +1248,18 @@ function fastrunnerServiceConnectConfiguration() {
 }
 
 function createFastrunnerService(region, cluster, serviceName, taskDefinitionArn, options = {}) {
-  const template =
-    describeService(region, cluster, 'domjudge-judgehost') ??
-    describeService(region, cluster, 'domjudge-server')
-
-  if (!template) {
-    throw new Error(
-      'Unable to create fastrunner service because no DOMjudge template service exists in the judge cluster.',
-    )
-  }
+  const subnets = discoverSubnetIds(
+    region,
+    parseList(readArg('--fastrunner-subnets', process.env.ECS_FASTRUNNER_SUBNETS)),
+    DEFAULT_FASTRUNNER_SUBNET_NAMES,
+  )
+  const securityGroups = discoverSecurityGroups(
+    region,
+    parseList(readArg('--fastrunner-security-groups', process.env.ECS_FASTRUNNER_SECURITY_GROUPS)),
+    DEFAULT_FASTRUNNER_SECURITY_GROUP,
+  )
+  const described = awsJson(region, ['ecs', 'describe-clusters', '--clusters', cluster])
+  const capacityProviderStrategy = described.clusters?.[0]?.defaultCapacityProviderStrategy
 
   const input = {
     cluster,
@@ -1467,21 +1267,21 @@ function createFastrunnerService(region, cluster, serviceName, taskDefinitionArn
     taskDefinition: taskDefinitionArn,
     desiredCount: 1,
     deploymentConfiguration: options.deploymentConfiguration ?? fastrunnerDeploymentConfiguration(),
-    networkConfiguration: template.networkConfiguration,
+    networkConfiguration: {
+      awsvpcConfiguration: { subnets, securityGroups, assignPublicIp: 'DISABLED' },
+    },
     healthCheckGracePeriodSeconds: 0,
     schedulingStrategy: 'REPLICA',
-    placementConstraints: template.placementConstraints ?? [],
-    placementStrategy: template.placementStrategy ?? [],
-    propagateTags: template.propagateTags ?? 'NONE',
-    enableECSManagedTags: template.enableECSManagedTags ?? true,
+    propagateTags: 'NONE',
+    enableECSManagedTags: true,
     enableExecuteCommand: false,
     serviceConnectConfiguration: fastrunnerServiceConnectConfiguration(),
   }
 
-  if (template.capacityProviderStrategy?.length) {
-    input.capacityProviderStrategy = template.capacityProviderStrategy
-  } else if (template.launchType) {
-    input.launchType = template.launchType
+  if (capacityProviderStrategy?.length) {
+    input.capacityProviderStrategy = capacityProviderStrategy
+  } else {
+    input.launchType = 'EC2'
   }
 
   console.log(`Creating service ${serviceName} -> ${taskDefinitionArn}`)
@@ -1500,36 +1300,6 @@ function deployService(region, cluster, service, serviceName, taskDefinitionArn,
   }
 
   updateService(region, cluster, service, serviceName, taskDefinitionArn, options)
-}
-
-function scaleServiceDesired(region, cluster, serviceName, desiredCount) {
-  if (!describeService(region, cluster, serviceName)) {
-    return
-  }
-
-  console.log(`Scaling service ${serviceName} -> desiredCount ${desiredCount}`)
-  run(resolveAwsCli(), [
-    '--region',
-    region,
-    'ecs',
-    'update-service',
-    '--cluster',
-    cluster,
-    '--service',
-    serviceName,
-    '--desired-count',
-    String(desiredCount),
-    '--query',
-    'service.serviceName',
-    '--output',
-    'text',
-  ])
-}
-
-function retireDomjudgeServices(region, cluster) {
-  for (const serviceName of ['domjudge-judgehost', 'domjudge-server']) {
-    scaleServiceDesired(region, cluster, serviceName, 0)
-  }
 }
 
 function sleep(milliseconds) {
@@ -1677,7 +1447,6 @@ Options:
   --judge-cluster       Judge ECS cluster name (default: loj-prod-judge-cluster)
   --service-connect-namespace Service Connect namespace for fastrunner (default: loj-internal)
   --services            Required comma-separated subset: orchestrator,api,web,judge0-server,judge0-worker
-                        DOMjudge services: domjudge-server,domjudge-judgehost
                         FastRunner service: fastrunner
   --subnets             Optional comma-separated migrate subnet ids
   --security-groups     Optional comma-separated migrate security group ids
@@ -1686,17 +1455,13 @@ Options:
   --web-service         Override ECS service name for web
   --judge0-server-service Override ECS service name for judge0-server
   --judge0-worker-service Override ECS service name for judge0-worker
-  --domjudge-server-service Override ECS service name for domjudge-server
-  --domjudge-judgehost-service Override ECS service name for domjudge-judgehost
-  --domjudge-judgehost-daemons Number of judgedaemons in one judgehost task (default: 4)
-  --domjudge-judgehost-cpu Task CPU units for domjudge-judgehost (default: daemons * 1024)
-  --domjudge-judgehost-memory Task memory MiB for domjudge-judgehost (default: 7168)
+  --fastrunner-subnets   Optional comma-separated subnet IDs when creating a FastRunner service
+  --fastrunner-security-groups Optional comma-separated security group IDs for that service
   --fastrunner-cpu      Task CPU units for fastrunner (default: 2048)
   --fastrunner-memory   Task memory MiB for fastrunner (default: 3072)
                         Container runtime config is read from Secrets Manager secret loj-prod-fastrunner-env.
   --fastrunner-host-check-interval-ms Judge host validation interval during fastrunner rollout (default: 30000)
   --skip-fastrunner-host-validation Disable judge host validation/quarantine before fastrunner rollout
-  --retire-domjudge     Scale domjudge-server and domjudge-judgehost to 0 before fastrunner rollout
   --skip-build          Skip docker build/push
   --allow-image-tag-overwrite Allow docker push to overwrite an existing ECR tag
   --skip-migrate        Skip ECS migration task
@@ -1801,14 +1566,6 @@ if (services.includes('orchestrator')) {
     clusterNames.orchestrator,
     serviceNames.orchestrator,
   )
-}
-
-if (services.includes('fastrunner') && hasFlag('--retire-domjudge')) {
-  if (shouldWait) {
-    retireDomjudgeServices(region, judgeCluster)
-  } else {
-    console.warn('--retire-domjudge was skipped because --no-wait was set.')
-  }
 }
 
 console.log(`Deployment completed with tag ${tag}.`)

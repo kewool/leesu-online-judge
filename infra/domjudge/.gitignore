@@ -1,5 +1,0 @@
-.build/
-.env
-packaging/docker/domjudge.tar.gz
-packaging/docker/chroot.tar.gz
-packaging/docker/judgehost.tar.gz

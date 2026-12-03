@@ -1443,10 +1443,6 @@ export class ProblemsService {
       throw normalizeProblemUniqueConstraintError(error);
     }
 
-    if (problem.judgeDataStatus === ProblemJudgeDataStatus.READY) {
-      await this.syncProblemToJudgeBackend(problem.number);
-    }
-
     const rejudge = shouldRejudgeAfterRepublish
       ? await this.createAndDispatchProblemRejudgeTask({
           problemId: problem.id,
@@ -3090,47 +3086,6 @@ export class ProblemsService {
     }
 
     return problem;
-  }
-
-  private async syncProblemToJudgeBackend(problemNumber: number) {
-    const syncUrl = `${stripTrailingSlash(apiConfig.urls.orchestrator)}/internal/problems/${problemNumber}/sync-domjudge`;
-
-    try {
-      const response = await fetch(syncUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-internal-token': apiConfig.internalServiceToken,
-        },
-      });
-
-      if (!response.ok) {
-        const responseBody = await response.text();
-        this.logger.error(
-          `Problem DOMjudge sync failed with ${response.status} for problem #${problemNumber}. url=${syncUrl} body=${truncateForLog(responseBody)}`,
-        );
-        throw new BadGatewayException(
-          'Failed to sync problem to judge backend.',
-        );
-      }
-
-      return (await response.json()) as {
-        synced: boolean;
-        skipped?: boolean;
-        problemId?: string | null;
-        syncHash?: string;
-      };
-    } catch (error) {
-      if (error instanceof BadGatewayException) {
-        throw error;
-      }
-
-      this.logger.error(
-        `Problem DOMjudge sync request threw for problem #${problemNumber}. url=${syncUrl} error=${error instanceof Error ? error.message : String(error)}`,
-        error instanceof Error ? error.stack : undefined,
-      );
-      throw new BadGatewayException('Failed to sync problem to judge backend.');
-    }
   }
 
   private async prepareJudgeRevision(revisionId: string) {

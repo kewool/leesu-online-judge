@@ -1,5 +1,7 @@
 # ECS Optimized AL2023 Migration
 
+> Historical migration notes. See [AWS ECS Deploy](aws-ecs-deploy.md) for the current FastRunner rollout.
+
 This document records the required migration away from the Amazon ECS Optimized Amazon Linux 2 AMI for the EC2-backed judge cluster.
 
 ## Why This Exists

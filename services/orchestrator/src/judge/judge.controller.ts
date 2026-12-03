@@ -25,11 +25,16 @@ export class JudgeController {
     return this.judgeService.enqueueRejudge(taskId);
   }
 
+  // Older API slots still call this endpoint during a rolling upgrade.
   @Post('problems/:problemNumber/sync-domjudge')
-  async syncDomjudgeProblem(@Param('problemNumber') problemNumber: string) {
-    return this.judgeService.syncDomjudgeProblem(
-      parseProblemNumber(problemNumber),
-    );
+  syncDomjudgeProblem(@Param('problemNumber') problemNumber: string) {
+    parseProblemNumber(problemNumber);
+    return {
+      synced: false,
+      skipped: true,
+      reason: 'DOMjudge has been removed.',
+      problemId: null,
+    };
   }
 
   @Post('problem-judge-revisions/:revisionId/prepare')

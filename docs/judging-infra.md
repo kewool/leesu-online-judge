@@ -14,7 +14,7 @@ The platform splits public application traffic from internal judging work:
 - `main-db` stores application state and final submission records.
 - `judge-meta-db` stores platform judge execution metadata.
 
-DOMjudge remains as a legacy/fallback backend in code, but the default runtime path is `JUDGE_BACKEND=fast-runner`.
+FastRunner is the default judging backend. Judge0 is available as an explicit alternative.
 
 In local development, these services are wired together through [`docker-compose.yml`](</C:/Users/kewool/Downloads/online_judge/docker-compose.yml>).
 

@@ -1,3 +1,0 @@
-#!/bin/bash
-sudo phpdismod xdebug
-sudo supervisorctl restart php
