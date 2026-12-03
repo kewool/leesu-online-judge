@@ -15,34 +15,6 @@ const currentYear = new Date().getFullYear();
         <div class="text-sm text-muted-foreground">
           {{ text("우리는 낭만을 응원합니다.", "We root for romance.") }}
         </div>
-        <div
-          class="flex flex-wrap gap-x-4 gap-y-1 text-xs leading-5 text-muted-foreground"
-        >
-          <span>{{
-            text("상호: [removed]", "Business: [removed]")
-          }}</span>
-          <span>{{
-            text("대표: [removed]", "Representative: [removed]")
-          }}</span>
-          <span>{{
-            text(
-              "사업자등록번호: [removed]",
-              "Business registration no.: [removed]",
-            )
-          }}</span>
-          <span>
-            {{ text("문의:", "Support:") }}
-            <a href="mailto:[removed]" class="hover:text-foreground"
-              >[removed]</a
-            >
-          </span>
-          <span>
-            {{ text("개인정보 문의:", "Privacy:") }}
-            <a href="mailto:[removed]" class="hover:text-foreground"
-              >[removed]</a
-            >
-          </span>
-        </div>
         <div class="text-xs text-muted-foreground">
           &copy; {{ currentYear }} Leesu Online Judge. All rights reserved.
         </div>

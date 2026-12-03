@@ -198,47 +198,7 @@ const { text } = useLocale();
 
         <section class="space-y-3">
           <h2 class="text-xl font-semibold">
-            {{
-              text("8. 서비스 제공자 정보", "8. Service Provider Information")
-            }}
-          </h2>
-          <ul
-            class="list-disc space-y-2 pl-5 text-sm leading-7 text-muted-foreground"
-          >
-            <li>
-              {{
-                text("상호: [removed]", "Business: [removed]")
-              }}
-            </li>
-            <li>
-              {{ text("대표자: [removed]", "Representative: [removed]") }}
-            </li>
-            <li>
-              {{
-                text(
-                  "사업자등록번호: [removed]",
-                  "Business registration no.: [removed]",
-                )
-              }}
-            </li>
-            <li>
-              {{ text("서비스 문의:", "Service support:") }}
-              <a href="mailto:[removed]" class="hover:text-foreground"
-                >[removed]</a
-              >
-            </li>
-            <li>
-              {{ text("개인정보 문의:", "Privacy inquiries:") }}
-              <a href="mailto:[removed]" class="hover:text-foreground"
-                >[removed]</a
-              >
-            </li>
-          </ul>
-        </section>
-
-        <section class="space-y-3">
-          <h2 class="text-xl font-semibold">
-            {{ text("9. 효력과 적용", "9. Effect and Application") }}
+            {{ text("8. 효력과 적용", "8. Effect and Application") }}
           </h2>
           <p class="text-sm leading-7 text-muted-foreground">
             {{

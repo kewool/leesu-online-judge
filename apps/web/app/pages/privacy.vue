@@ -239,49 +239,6 @@ const { text } = useLocale();
             </li>
           </ul>
         </section>
-
-        <section class="space-y-3">
-          <h2 class="text-xl font-semibold">
-            {{ text("7. 문의", "7. Contact") }}
-          </h2>
-          <ul
-            class="list-disc space-y-2 pl-5 text-sm leading-7 text-muted-foreground"
-          >
-            <li>
-              {{
-                text(
-                  "개인정보 보호책임자: [removed]",
-                  "Privacy officer: [removed]",
-                )
-              }}
-            </li>
-            <li>
-              {{ text("개인정보 문의:", "Privacy inquiries:") }}
-              <a href="mailto:[removed]" class="hover:text-foreground"
-                >[removed]</a
-              >
-            </li>
-            <li>
-              {{ text("서비스 일반 문의:", "General support:") }}
-              <a href="mailto:[removed]" class="hover:text-foreground"
-                >[removed]</a
-              >
-            </li>
-            <li>
-              {{
-                text("상호: [removed]", "Business: [removed]")
-              }}
-            </li>
-            <li>
-              {{
-                text(
-                  "사업자등록번호: [removed]",
-                  "Business registration no.: [removed]",
-                )
-              }}
-            </li>
-          </ul>
-        </section>
       </div>
     </main>
   </div>
